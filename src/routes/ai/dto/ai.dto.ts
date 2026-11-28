@@ -27,6 +27,17 @@ export class AiDeviceRequestDto {
   @IsString()
   @MaxLength(80)
   clientName?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Where the approval page sends the browser after the answer: HTTPS, or HTTP on loopback',
+    example: 'https://mcp.example.net/oauth/return?attempt=0f6c…',
+    maxLength: 2048,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  returnUrl?: string;
 }
 
 /** RFC 8628's answer, in its own field names, which OAuth clients read as they are. */
@@ -77,6 +88,8 @@ export class AiTokenErrorDto {
 export class AiDeviceDescriptionDto {
   @ApiProperty() clientName!: string;
   @ApiProperty() expiresAt!: Date;
+  @ApiProperty({ type: String, nullable: true, description: 'Where to go once answered' })
+  returnUrl!: string | null;
 }
 
 export class AiGrantDto {

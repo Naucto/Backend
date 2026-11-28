@@ -30,6 +30,9 @@ model AiDeviceCode {
   // What the person types: short, unambiguous, unique while it lives.
   userCode       String    @unique
   clientName     String
+  // Where the approval page sends the browser once the person answered (an MCP server that
+  // asked on behalf of a client in that same browser), set by whoever created the code.
+  returnUrl      String?
   expiresAt      DateTime
   lastPolledAt   DateTime?
   // Set by the person who approves or refuses it.

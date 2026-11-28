@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { ConflictException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, UnauthorizedException } from '@nestjs/common';
 
 import { uuidOf } from '../../../test/uuid';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -120,6 +120,32 @@ describe('AiService: connecting an assistant with a code', () => {
       projectId: uuidOf(5),
       userId: OWNER,
     });
+  });
+
+  it('keeps the return page its creator named, and refuses one that is not safe', async () => {
+    const asked = await service.startDevice({
+      clientName: 'Codex',
+      returnUrl: 'https://mcp.example.net/oauth/return?attempt=abc',
+    });
+    await expect(service.describeDevice(asked.user_code)).resolves.toMatchObject({
+      returnUrl: 'https://mcp.example.net/oauth/return?attempt=abc',
+    });
+    const plain = await service.startDevice({});
+    await expect(service.describeDevice(plain.user_code)).resolves.toMatchObject({
+      returnUrl: null,
+    });
+    await expect(
+      service.startDevice({ returnUrl: 'http://127.0.0.1:4321/oauth/return' }),
+    ).resolves.toBeDefined();
+    for (const returnUrl of [
+      'http://evil.example/oauth/return',
+      'javascript:alert(1)',
+      'https://user:pass@mcp.example.net/',
+      'https://mcp.example.net/#x',
+      'not a url',
+    ]) {
+      await expect(service.startDevice({ returnUrl })).rejects.toBeInstanceOf(BadRequestException);
+    }
   });
 
   it('refuses what the owner refused', async () => {

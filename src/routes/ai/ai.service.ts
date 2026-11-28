@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 
 import {
+  BadRequestException,
   ConflictException,
   HttpException,
   HttpStatus,
@@ -43,6 +44,28 @@ const ACCESS = /^Bearer (naucto_at_[a-f0-9]{64})$/;
 const hash = (text: string): string => createHash('sha256').update(text).digest('hex');
 const token = (kind: 'at' | 'rt' | 'dc'): string =>
   `naucto_${kind}_${randomBytes(32).toString('hex')}`;
+
+const LOOPBACK = new Set(['127.0.0.1', '[::1]', 'localhost']);
+
+/**
+ * The page the approval sends the browser back to. Only the one who created the code names it, so
+ * a link someone else crafts cannot redirect the person anywhere. HTTPS, or HTTP on loopback, never
+ * with credentials or a fragment.
+ */
+function returnUrlOf(value: string): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new BadRequestException('returnUrl is not a URL');
+  }
+  const secure =
+    url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK.has(url.hostname));
+  if (!secure || url.username || url.password || url.hash) {
+    throw new BadRequestException('returnUrl must be HTTPS, or HTTP on loopback');
+  }
+  return url.href;
+}
 
 /** XXXX-XXXX from the unambiguous alphabet. */
 function userCodeOf(): string {
@@ -94,6 +117,7 @@ export class AiService {
   // ---- the device flow ----------------------------------------------------------------------
 
   async startDevice(request: AiDeviceRequestDto): Promise<AiDeviceAuthorizationDto> {
+    const returnUrl = request.returnUrl === undefined ? null : returnUrlOf(request.returnUrl);
     const deviceCode = token('dc');
     const userCode = userCodeOf();
     await this.prisma.aiDeviceCode.create({
@@ -101,6 +125,7 @@ export class AiService {
         deviceCodeHash: hash(deviceCode),
         userCode,
         clientName: (request.clientName ?? 'Assistant').slice(0, 80),
+        returnUrl,
         expiresAt: new Date(Date.now() + DEVICE_CODE_SECONDS * 1000),
       },
     });
@@ -121,14 +146,20 @@ export class AiService {
   }
 
   /** What the person is asked to approve, while the code is still waiting. */
-  async describeDevice(userCode: string): Promise<{ clientName: string; expiresAt: Date }> {
+  async describeDevice(
+    userCode: string,
+  ): Promise<{ clientName: string; expiresAt: Date; returnUrl: string | null }> {
     const code = await this.prisma.aiDeviceCode.findUnique({
       where: { userCode: userCode.toUpperCase() },
     });
     if (!code || code.approved !== null || code.expiresAt.getTime() <= Date.now()) {
       throw new NotFoundException('No such code, or it expired or was already answered');
     }
-    return { clientName: code.clientName, expiresAt: code.expiresAt };
+    return {
+      clientName: code.clientName,
+      expiresAt: code.expiresAt,
+      returnUrl: code.returnUrl ?? null,
+    };
   }
 
   async answerDevice(userCode: string, userId: string, approved: boolean): Promise<void> {
