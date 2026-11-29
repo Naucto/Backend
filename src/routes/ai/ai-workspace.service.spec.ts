@@ -15,11 +15,11 @@ const b64 = (text: string): string => Buffer.from(text).toString('base64');
 
 describe('AiWorkspaceService', () => {
   const tx = {
-    aiWorkspace: { updateMany: jest.fn() },
+    aiWorkspace: { updateManyAndReturn: jest.fn() },
     project: { updateMany: jest.fn() },
   };
   const prisma = {
-    aiWorkspace: { findUnique: jest.fn(), upsert: jest.fn(), updateMany: jest.fn() },
+    aiWorkspace: { findUnique: jest.fn(), upsert: jest.fn(), updateManyAndReturn: jest.fn() },
     $transaction: jest.fn((run: (client: typeof tx) => Promise<unknown>) => run(tx)),
   };
   const ai = { authorize: jest.fn() };
@@ -56,13 +56,23 @@ describe('AiWorkspaceService', () => {
   });
 
   it('refuses a write made against a revision since replaced', async () => {
-    prisma.aiWorkspace.updateMany.mockResolvedValue({ count: 0 });
+    prisma.aiWorkspace.updateManyAndReturn.mockResolvedValue([]);
     await expect(
       service.write(PROJECT, { revision: 2, snapshot: b64('next') }),
     ).rejects.toBeInstanceOf(ConflictException);
-    expect(prisma.aiWorkspace.updateMany).toHaveBeenCalledWith(
+    expect(prisma.aiWorkspace.updateManyAndReturn).toHaveBeenCalledWith(
       expect.objectContaining({ where: { projectId: PROJECT, revision: 2 } }),
     );
+  });
+
+  it('answers a write with its own revision, whatever another client wrote since', async () => {
+    prisma.aiWorkspace.updateManyAndReturn.mockResolvedValue([
+      { revision: 4, updatedAt: held.updatedAt },
+    ]);
+    prisma.aiWorkspace.findUnique.mockResolvedValue({ ...held, revision: 5 });
+    await expect(
+      service.write(PROJECT, { revision: 3, snapshot: b64('mine') }),
+    ).resolves.toMatchObject({ revision: 4, snapshot: b64('mine') });
   });
 
   it('refuses an empty or oversized state', async () => {
@@ -76,7 +86,9 @@ describe('AiWorkspaceService', () => {
   });
 
   it('hands a review its own document as the next base, and adds what the kept changes touched', async () => {
-    tx.aiWorkspace.updateMany.mockResolvedValue({ count: 1 });
+    tx.aiWorkspace.updateManyAndReturn.mockResolvedValue([
+      { revision: 4, updatedAt: held.updatedAt },
+    ]);
     await service.review(PROJECT, USER, {
       revision: 3,
       base: b64('reviewed'),
@@ -85,7 +97,9 @@ describe('AiWorkspaceService', () => {
     });
     expect(ai.authorize).toHaveBeenCalledWith(PROJECT, USER);
     const write = (
-      tx.aiWorkspace.updateMany.mock.calls[0] as [{ data: { base: Uint8Array; draft: Uint8Array } }]
+      tx.aiWorkspace.updateManyAndReturn.mock.calls[0] as [
+        { data: { base: Uint8Array; draft: Uint8Array } },
+      ]
     )[0];
     expect(Buffer.from(write.data.base).toString()).toBe('reviewed');
     expect(Buffer.from(write.data.draft).toString()).toBe('pending');

@@ -104,12 +104,13 @@ export class AiWorkspaceService {
     await this.ai.authorize(projectId, userId);
     const base = new Uint8Array(this.decode(review.base));
     const draft = new Uint8Array(this.decode(review.draft));
-    await this.prisma.$transaction(async (tx) => {
-      const written = await tx.aiWorkspace.updateMany({
+    return this.prisma.$transaction(async (tx) => {
+      const [written] = await tx.aiWorkspace.updateManyAndReturn({
         where: { projectId, revision: review.revision },
         data: { base, draft, revision: { increment: 1 } },
+        select: { revision: true, updatedAt: true },
       });
-      if (written.count !== 1) {
+      if (!written) {
         throw new ConflictException(STALE);
       }
       for (const category of review.categories) {
@@ -118,8 +119,8 @@ export class AiWorkspaceService {
           data: { aiCategories: { push: category } },
         });
       }
+      return { ...written, base: review.base, draft: review.draft };
     });
-    return this.forEditor(projectId, userId);
   }
 
   async read(projectId: string, source: AiSaveSource = 'draft'): Promise<AiSaveDto> {
@@ -146,13 +147,15 @@ export class AiWorkspaceService {
     await this.open(projectId);
     const draft = new Uint8Array(this.decode(write.snapshot));
     const base = write.base === undefined ? undefined : new Uint8Array(this.decode(write.base));
-    const written = await this.prisma.aiWorkspace.updateMany({
+    // Answered from the write itself: read again, it could be the write of another client.
+    const [written] = await this.prisma.aiWorkspace.updateManyAndReturn({
       where: { projectId, revision: write.revision },
       data: { draft, ...(base ? { base } : {}), revision: { increment: 1 } },
+      select: { revision: true, updatedAt: true },
     });
-    if (written.count !== 1) {
+    if (!written) {
       throw new ConflictException(STALE);
     }
-    return this.read(projectId);
+    return { source: 'draft', ...written, snapshot: write.snapshot };
   }
 }
