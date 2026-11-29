@@ -6,7 +6,6 @@ import {
   IsBase64,
   IsIn,
   IsInt,
-  IsObject,
   IsOptional,
   IsString,
   MaxLength,
@@ -193,33 +192,6 @@ export class AiSaveWriteDto {
   base?: string;
 }
 
-export class AiJobCreateDto {
-  @ApiProperty({ example: 'sprite' }) @IsString() @MaxLength(40) kind!: string;
-  @ApiProperty({ type: Object }) @IsObject() request!: Record<string, unknown>;
-}
-
-export class AiJobCompleteDto {
-  @ApiProperty({ type: Object }) @IsObject() result!: Record<string, unknown>;
-  @ApiProperty() @IsString() @MaxLength(200) model!: string;
-}
-
-export class AiJobFailDto {
-  @ApiProperty() @IsString() @MaxLength(300) error!: string;
-}
-
-export class AiJobDto {
-  @ApiProperty({ format: 'uuid' }) id!: string;
-  @ApiProperty() kind!: string;
-  @ApiProperty({ enum: ['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'CANCELLED'] }) state!: string;
-  @ApiProperty({ type: Object }) request!: unknown;
-  @ApiProperty({ type: Object, nullable: true }) result!: unknown;
-  @ApiProperty({ type: String, nullable: true }) error!: string | null;
-  @ApiProperty({ type: String, nullable: true }) model!: string | null;
-  @ApiProperty() cancelRequested!: boolean;
-  @ApiProperty() createdAt!: Date;
-  @ApiProperty() updatedAt!: Date;
-}
-
 export class AiDeclarationCreateDto {
   @ApiProperty({ enum: AI_CATEGORIES, isArray: true })
   @IsArray()
@@ -241,8 +213,4 @@ export class AiDeclarationDto {
 export class AiProvenanceDto {
   @ApiProperty({ enum: AI_CATEGORIES, isArray: true }) categories!: string[];
   @ApiProperty({ type: [AiDeclarationDto] }) declarations!: AiDeclarationDto[];
-}
-
-export class AiJobStartDto {
-  @ApiProperty() run!: boolean;
 }

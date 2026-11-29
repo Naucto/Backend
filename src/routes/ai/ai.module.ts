@@ -9,12 +9,12 @@ import {
   AiProjectController,
 } from './ai.controller';
 import { AiService } from './ai.service';
-import { AiJobsService } from './ai-jobs.service';
+import { AiProvenanceService } from './ai-provenance.service';
 import { AiWorkspaceService } from './ai-workspace.service';
 
 @Module({
   imports: [PrismaModule, ProjectModule],
   controllers: [AiOAuthController, AiGrantsController, AiProjectController, AiMcpController],
-  providers: [AiService, AiWorkspaceService, AiJobsService],
+  providers: [AiService, AiWorkspaceService, AiProvenanceService],
 })
 export class AiModule {}

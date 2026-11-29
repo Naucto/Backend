@@ -75,7 +75,6 @@ model Project {
   releaseViews  ReleaseView[]
   collectionItems CollectionItem[]
   aiWorkspace     AiWorkspace?
-  aiJobs          AiJob[]
   aiDeclarations  AiDeclaration[]
 
   // What AI made part of this game, as CODE, SPRITES, MAPS, MUSIC, SFX or MULTIPLAYER: added when

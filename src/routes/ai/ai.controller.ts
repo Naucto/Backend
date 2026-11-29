@@ -17,7 +17,7 @@ import { Public, RequiresAuth } from '../../auth/access/access.decorators';
 import { RequestWithUser } from '../../auth/auth.types';
 import { ParseIdPipe } from '../../common/pipes/parse-id.pipe';
 import { AiService, AiTokenError } from './ai.service';
-import { AiJobsService } from './ai-jobs.service';
+import { AiProvenanceService } from './ai-provenance.service';
 import { AiWorkspaceService } from './ai-workspace.service';
 import {
   AiConnectionDto,
@@ -27,11 +27,6 @@ import {
   AiDeviceDescriptionDto,
   AiDeviceRequestDto,
   AiGrantDto,
-  AiJobCompleteDto,
-  AiJobCreateDto,
-  AiJobDto,
-  AiJobFailDto,
-  AiJobStartDto,
   AiProvenanceDto,
   AiReachableProjectDto,
   AiSaveDto,
@@ -148,7 +143,7 @@ export class AiGrantsController {
 export class AiProjectController {
   constructor(
     private readonly workspace: AiWorkspaceService,
-    private readonly jobs: AiJobsService,
+    private readonly provenances: AiProvenanceService,
   ) {}
 
   @Get('workspace')
@@ -186,30 +181,6 @@ export class AiProjectController {
     });
   }
 
-  @Get('jobs')
-  @ApiOperation({ summary: 'The project’s generation jobs' })
-  @ApiParam({ name: 'id', format: 'uuid' })
-  @ApiResponse({ status: HttpStatus.OK, type: [AiJobDto] })
-  async listJobs(
-    @Req() req: RequestWithUser,
-    @Param('id', ParseIdPipe) id: string,
-  ): Promise<AiJobDto[]> {
-    return this.jobs.list(id, req.user.id);
-  }
-
-  @Post('jobs/:jobId/cancel')
-  @ApiOperation({ summary: 'Cancel a queued job, or drop a running one’s result' })
-  @ApiParam({ name: 'id', format: 'uuid' })
-  @ApiParam({ name: 'jobId', format: 'uuid' })
-  @ApiResponse({ status: HttpStatus.CREATED, type: AiJobDto })
-  async cancelJob(
-    @Req() req: RequestWithUser,
-    @Param('id', ParseIdPipe) id: string,
-    @Param('jobId', ParseIdPipe) jobId: string,
-  ): Promise<AiJobDto> {
-    return this.jobs.cancelAsEditor(id, req.user.id, jobId);
-  }
-
   @Post('declarations')
   @ApiOperation({ summary: 'Say AI was used outside the assistant' })
   @ApiParam({ name: 'id', format: 'uuid' })
@@ -219,7 +190,7 @@ export class AiProjectController {
     @Param('id', ParseIdPipe) id: string,
     @Body() dto: AiDeclarationCreateDto,
   ): Promise<AiDeclarationDto> {
-    return this.jobs.declare(id, req.user.id, dto.categories, dto.note);
+    return this.provenances.declare(id, req.user.id, dto.categories, dto.note);
   }
 
   @Get('provenance')
@@ -230,7 +201,7 @@ export class AiProjectController {
     @Req() req: RequestWithUser,
     @Param('id', ParseIdPipe) id: string,
   ): Promise<AiProvenanceDto> {
-    return this.jobs.provenance(id, req.user.id);
+    return this.provenances.provenance(id, req.user.id);
   }
 }
 
@@ -245,7 +216,6 @@ export class AiMcpController {
   constructor(
     private readonly ai: AiService,
     private readonly workspace: AiWorkspaceService,
-    private readonly jobs: AiJobsService,
   ) {}
 
   @Get('connection')
@@ -291,90 +261,5 @@ export class AiMcpController {
   ): Promise<AiSaveDto> {
     const { projectId } = await this.ai.connection(auth, project);
     return this.workspace.write(projectId, dto);
-  }
-
-  @Post('jobs')
-  @ApiOperation({ summary: 'Queue a generation job within the project’s hourly quota' })
-  @ApiResponse({ status: HttpStatus.CREATED, type: AiJobDto })
-  async createJob(
-    @Body() dto: AiJobCreateDto,
-    @Headers('authorization') auth?: string,
-    @Headers('x-naucto-project') project?: string,
-  ): Promise<AiJobDto> {
-    return this.jobs.create(await this.ai.connection(auth, project), dto.kind, dto.request);
-  }
-
-  @Get('jobs/:jobId')
-  @ApiOperation({ summary: 'A generation job of the project' })
-  @ApiParam({ name: 'jobId', format: 'uuid' })
-  @ApiResponse({ status: HttpStatus.OK, type: AiJobDto })
-  async getJob(
-    @Param('jobId', ParseIdPipe) jobId: string,
-    @Headers('authorization') auth?: string,
-    @Headers('x-naucto-project') project?: string,
-  ): Promise<AiJobDto> {
-    const { projectId } = await this.ai.connection(auth, project);
-    return this.jobs.get(projectId, jobId);
-  }
-
-  @Post('jobs/:jobId/cancel')
-  @ApiOperation({ summary: 'Cancel a generation job of the project' })
-  @ApiParam({ name: 'jobId', format: 'uuid' })
-  @ApiResponse({ status: HttpStatus.CREATED, type: AiJobDto })
-  async cancelJob(
-    @Param('jobId', ParseIdPipe) jobId: string,
-    @Headers('authorization') auth?: string,
-    @Headers('x-naucto-project') project?: string,
-  ): Promise<AiJobDto> {
-    const { projectId } = await this.ai.connection(auth, project);
-    return this.jobs.cancel(projectId, jobId);
-  }
-
-  @Post('jobs/:jobId/claim')
-  @ApiOperation({ summary: 'Generation service only: start a queued job unless it was cancelled' })
-  @ApiParam({ name: 'jobId', format: 'uuid' })
-  @ApiResponse({ status: HttpStatus.CREATED, type: AiJobStartDto })
-  async claimJob(
-    @Param('jobId', ParseIdPipe) jobId: string,
-    @Headers('authorization') auth?: string,
-    @Headers('x-naucto-project') project?: string,
-    @Headers('x-naucto-ai-service') service?: string,
-  ): Promise<AiJobStartDto> {
-    this.jobs.assertService(service);
-    const { projectId } = await this.ai.connection(auth, project);
-    return { run: await this.jobs.claim(projectId, jobId) };
-  }
-
-  @Post('jobs/:jobId/complete')
-  @ApiOperation({ summary: 'Generation service only: store a result and the model that made it' })
-  @ApiParam({ name: 'jobId', format: 'uuid' })
-  @ApiResponse({ status: HttpStatus.CREATED, type: AiJobDto })
-  async completeJob(
-    @Param('jobId', ParseIdPipe) jobId: string,
-    @Body() dto: AiJobCompleteDto,
-    @Headers('authorization') auth?: string,
-    @Headers('x-naucto-project') project?: string,
-    @Headers('x-naucto-ai-service') service?: string,
-  ): Promise<AiJobDto> {
-    this.jobs.assertService(service);
-    const { projectId } = await this.ai.connection(auth, project);
-    return this.jobs.complete(projectId, jobId, dto.result, dto.model);
-  }
-
-  @Post('jobs/:jobId/fail')
-  @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Generation service only: record a failure, without provider details' })
-  @ApiParam({ name: 'jobId', format: 'uuid' })
-  @ApiResponse({ status: HttpStatus.NO_CONTENT })
-  async failJob(
-    @Param('jobId', ParseIdPipe) jobId: string,
-    @Body() dto: AiJobFailDto,
-    @Headers('authorization') auth?: string,
-    @Headers('x-naucto-project') project?: string,
-    @Headers('x-naucto-ai-service') service?: string,
-  ): Promise<void> {
-    this.jobs.assertService(service);
-    const { projectId } = await this.ai.connection(auth, project);
-    await this.jobs.fail(projectId, jobId, dto.error);
   }
 }

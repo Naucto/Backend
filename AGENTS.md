@@ -551,9 +551,6 @@ on the client side only: the routes answer whatever the flag says.
   base) and the changes still waiting (the next draft), so a refused change is not offered again.
 - `Project.aiCategories` says what AI made part of a game. A review and a declaration only add to
   it.
-- Generation jobs (`AiJob`) are queued with a key and finished by the generation service alone,
-  which proves itself with `AI_SERVICE_SECRET`: a result the assistant could write would name a
-  model nobody ran.
 
 ## Conventions (not all enforced by tooling — follow these)
 

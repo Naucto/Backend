@@ -31,7 +31,7 @@ import {
   AiProjectController,
 } from './routes/ai/ai.controller';
 import { AiService } from './routes/ai/ai.service';
-import { AiJobsService } from './routes/ai/ai-jobs.service';
+import { AiProvenanceService } from './routes/ai/ai-provenance.service';
 import { AiWorkspaceService } from './routes/ai/ai-workspace.service';
 import { AdminAnalyticsController } from './routes/analytics/admin-analytics.controller';
 import { AnalyticsIngestController } from './routes/analytics/analytics-ingest.controller';
@@ -188,7 +188,7 @@ const nullProvider = (token: InjectionToken): Provider => ({
     nullProvider(ModerationLogService),
     nullProvider(AiService),
     nullProvider(AiWorkspaceService),
-    nullProvider(AiJobsService),
+    nullProvider(AiProvenanceService),
   ],
 })
 export class SwaggerAppModule {}
