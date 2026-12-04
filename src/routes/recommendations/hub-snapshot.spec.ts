@@ -1,5 +1,6 @@
 import { uuidOf, uuidsOf as games } from '../../../test/uuid';
 import { HUB_COLLECTIONS_SIZE, HUB_SHELF_SIZE } from './hub-limits';
+import { HUB_PERIODS, HubPeriod } from './hub-period';
 import {
   composeSnapshot,
   HubCandidate,
@@ -10,13 +11,22 @@ import {
 const DAY = '2026-11-20';
 const NEXT_DAY = '2026-11-21';
 
-/** A game on the hub with an author of its own, a little activity and no tag. */
+/** The same score over every period. */
+const over = (score: number): Record<HubPeriod, number> => ({
+  '7d': score,
+  '30d': score,
+  '90d': score,
+  '365d': score,
+});
+
+/** A game on the hub with an author of its own, a little of every score and no tag. */
 const game = (id: number, overrides: Partial<HubCandidate> = {}): HubCandidate => ({
   id: uuidOf(id),
   authorId: uuidOf(1000 + id),
   tags: [],
-  lifetime: 50,
+  popularity: over(50),
   activity: 5,
+  trending: 5,
   daysOut: 200,
   ...overrides,
 });
@@ -66,52 +76,108 @@ describe('composeSnapshot', () => {
     );
   });
 
-  it('opens every shelf on other games the next day, when the pool is larger than a page', () => {
+  it('draws the shelves it draws on other games the next day, when the pool is larger than a page', () => {
     const candidates = catalogue(60, () => ({ tags: ['arcade'], daysOut: 10 }));
 
     const today = composeSnapshot(candidates, [], DAY, null);
     const tomorrow = composeSnapshot(candidates, [], NEXT_DAY, today);
 
-    expect(firstPage(tomorrow.popular.games)).not.toEqual(firstPage(today.popular.games));
-    expect(firstPage(tomorrow.trending.games)).not.toEqual(firstPage(today.trending.games));
     expect(firstPage(tomorrow.rising)).not.toEqual(firstPage(today.rising));
     expect(firstPage(tomorrow.tags[0]!.games)).not.toEqual(firstPage(today.tags[0]!.games));
-    expect([...firstPage(tomorrow.popular.games)].sort()).not.toEqual(
-      [...firstPage(today.popular.games)].sort(),
-    );
   });
 
-  it('draws within the three best pages of a shelf, never below', () => {
-    const candidates = catalogue(100, (id) => ({ lifetime: id }));
+  describe('popular and trending', () => {
+    it('rank the games by score, the best first, and the same way the next day', () => {
+      const candidates = catalogue(60, (id) => ({ popularity: over(id), trending: 100 - id }));
 
-    const { popular } = composeSnapshot(candidates, [], DAY, null);
+      const today = composeSnapshot(candidates, [], DAY, null);
+      const tomorrow = composeSnapshot(candidates, [], NEXT_DAY, today);
 
-    expect(popular.games).toHaveLength(3 * HUB_SHELF_SIZE);
-    expect([...popular.games].sort()[0]).toBe(uuidOf(100 - 3 * HUB_SHELF_SIZE + 1));
-    expect(popular.total).toBe(100);
-  });
+      expect(firstPage(today.popular['30d'])).toEqual(
+        Array.from({ length: HUB_SHELF_SIZE }, (_, index) => uuidOf(60 - index)),
+      );
+      expect(firstPage(today.trending)).toEqual(
+        Array.from({ length: HUB_SHELF_SIZE }, (_, index) => uuidOf(1 + index)),
+      );
+      expect(tomorrow.popular).toEqual(today.popular);
+      expect(tomorrow.trending).toEqual(today.trending);
+    });
 
-  it('holds at most two games of an author on a page, however many of them lead the scores', () => {
-    const candidates = catalogue(120, (id) =>
-      id <= 20 ? { authorId: uuidOf(7), lifetime: 500, activity: 500 } : {},
-    );
-    const authorOf = new Map(candidates.map((candidate) => [candidate.id, candidate.authorId]));
+    it('rank each period by the score of that period', () => {
+      const candidates = [
+        game(1, { popularity: { '7d': 9, '30d': 20, '90d': 20, '365d': 400 } }),
+        game(2, { popularity: { '7d': 5, '30d': 30, '90d': 30, '365d': 30 } }),
+        game(3, { popularity: { '7d': 0, '30d': 0, '90d': 80, '365d': 90 } }),
+      ];
 
-    const { popular, trending } = composeSnapshot(candidates, [], DAY, null);
+      const { popular } = composeSnapshot(candidates, [], DAY, null);
 
-    for (const shelf of [popular.games, trending.games]) {
-      expect(shelf).toHaveLength(3 * HUB_SHELF_SIZE);
-      for (let start = 0; start < shelf.length; start += HUB_SHELF_SIZE) {
-        const prolific = shelf
-          .slice(start, start + HUB_SHELF_SIZE)
-          .filter((id) => authorOf.get(id) === uuidOf(7));
-        expect(prolific.length).toBeLessThanOrEqual(2);
+      expect(popular).toEqual({
+        '7d': games(1, 2),
+        '30d': games(2, 1),
+        '90d': games(3, 2, 1),
+        '365d': games(1, 3, 2),
+      });
+    });
+
+    it('leave out a game without a score, whatever it scores elsewhere', () => {
+      const candidates = [
+        game(1, { trending: 0 }),
+        game(2, { popularity: over(0), activity: 900 }),
+        game(3),
+      ];
+
+      const { popular, trending } = composeSnapshot(candidates, [], DAY, null);
+
+      expect(trending).toEqual(games(2, 3));
+      for (const period of HUB_PERIODS) {
+        expect(popular[period]).toEqual(games(1, 3));
       }
-    }
+    });
+
+    it('let one game lead both when it leads both scores', () => {
+      const candidates = catalogue(60, (id) => ({ popularity: over(id), trending: id }));
+
+      const { popular, trending } = composeSnapshot(candidates, [], DAY, null);
+
+      expect(trending[0]).toBe(uuidOf(60));
+      expect(popular['30d'][0]).toBe(uuidOf(60));
+    });
+
+    it('keep twenty pages of a period and three of trending', () => {
+      const candidates = catalogue(600);
+
+      const { popular, trending } = composeSnapshot(candidates, [], DAY, null);
+
+      expect(popular['365d']).toHaveLength(20 * HUB_SHELF_SIZE);
+      expect(trending).toHaveLength(3 * HUB_SHELF_SIZE);
+    });
+
+    it('hold at most two games of an author on a page, however many of them lead the scores', () => {
+      const candidates = catalogue(120, (id) =>
+        id <= 20 ? { authorId: uuidOf(7), popularity: over(500), trending: 500 } : {},
+      );
+      const authorOf = new Map(candidates.map((candidate) => [candidate.id, candidate.authorId]));
+
+      const { popular, trending } = composeSnapshot(candidates, [], DAY, null);
+
+      // The catalogue fills three pages with other authors. Its last page takes who is left.
+      for (const shelf of [popular['30d'], trending]) {
+        for (let start = 0; start < 3 * HUB_SHELF_SIZE; start += HUB_SHELF_SIZE) {
+          const prolific = shelf
+            .slice(start, start + HUB_SHELF_SIZE)
+            .filter((id) => authorOf.get(id) === uuidOf(7));
+          expect(prolific.length).toBeLessThanOrEqual(2);
+        }
+      }
+    });
   });
 
   it('halves the chances of the game that opened a shelf the day before', () => {
-    const openers = consecutiveDays(catalogue(2), 600).map((snapshot) => snapshot.popular.games[0]);
+    const openers = consecutiveDays(
+      catalogue(2, () => ({ daysOut: 10 })),
+      600,
+    ).map((snapshot) => snapshot.rising[0]);
     const repeats = openers.filter(
       (opener, index) => index > 0 && opener === openers[index - 1],
     ).length;
@@ -120,39 +186,6 @@ describe('composeSnapshot', () => {
     // with it.
     expect(repeats).toBeGreaterThan(160);
     expect(repeats).toBeLessThan(240);
-  });
-
-  describe('trending and popular', () => {
-    it('never open on the same game', () => {
-      for (const snapshot of consecutiveDays(catalogue(10), 60)) {
-        expect(snapshot.trending.games[0]).not.toBe(snapshot.popular.games[0]);
-      }
-    });
-
-    it('show a first page each, without a game in common, when the catalogue has two pages', () => {
-      const { popular, trending } = composeSnapshot(catalogue(60), [], DAY, null);
-      const popularFirst = new Set(firstPage(popular.games));
-
-      expect(firstPage(trending.games).filter((id) => popularFirst.has(id))).toEqual([]);
-    });
-
-    it('keep the best trending games on the first page of a small catalogue', () => {
-      const candidates = catalogue(30, (id) => ({ activity: id === 30 ? 10_000 : 1 }));
-
-      for (const snapshot of consecutiveDays(candidates, 20)) {
-        expect(firstPage(snapshot.trending.games)).toContain(uuidOf(30));
-      }
-    });
-  });
-
-  it('lists as trending only the games something happened to', () => {
-    const candidates = [game(1, { activity: 0 }), game(2), game(3, { activity: 0 }), game(4)];
-
-    const { trending, popular } = composeSnapshot(candidates, [], DAY, null);
-
-    expect([...trending.games].sort()).toEqual(games(2, 4));
-    expect(trending.total).toBe(2);
-    expect(popular.games).toHaveLength(4);
   });
 
   it('lists as new and rising only the games out for thirty days at most', () => {
@@ -214,7 +247,7 @@ describe('composeSnapshot', () => {
       const candidates = catalogue(6, (id) => ({
         tags: ['arcade'],
         activity: id === 6 ? 300 : 0,
-        lifetime: 10,
+        popularity: over(10),
       }));
 
       const openers = consecutiveDays(candidates, 200).map(
@@ -229,8 +262,8 @@ describe('composeSnapshot', () => {
 
   it('answers empty shelves for an empty hub', () => {
     expect(composeSnapshot([], [], DAY, null)).toEqual({
-      popular: { total: 0, games: [] },
-      trending: { total: 0, games: [] },
+      popular: { '7d': [], '30d': [], '90d': [], '365d': [] },
+      trending: [],
       rising: [],
       tags: [],
       collections: { total: 0, ids: [] },

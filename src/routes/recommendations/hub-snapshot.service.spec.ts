@@ -18,22 +18,31 @@ const catalogued = (id: number, overrides: object = {}): object => ({
   userId: uuidOf(100 + id),
   tags: ['draft-tag'],
   publishedTags: ['arcade'],
-  viewCount: 10 * id,
-  likes: 0,
   publishedAt: new Date('2026-11-01T00:00:00Z'),
   firstPublishedAt: new Date('2026-10-21T00:00:00Z'),
-  _count: { forks: 0, comments: 0 },
+  collaborators: [],
   ...overrides,
 });
 
-const signal = (projectId: number, ageDays: number, plays: number): object => ({
-  projectId: uuidOf(projectId),
-  ageDays,
-  plays,
-  likes: 0,
-  comments: 0,
-  forks: 0,
-});
+/** The author the catalogue gives a game. */
+const authorOf = (game: number): string => uuidOf(100 + game);
+
+/** The day `ageDays` before the one computed. */
+const dayOf = (ageDays: number): Date => new Date(TODAY.getTime() - ageDays * DAY_MS);
+
+/** A view of a game: who saw it, and how many days before the day computed. */
+interface View {
+  game: number;
+  viewerKey: string;
+  ageDays: number;
+}
+
+/** `count` browsers that each opened a game once, `ageDays` ago. */
+const viewed = (game: number, ageDays: number, count: number): View[] =>
+  Array.from({ length: count }, (_, viewer) => ({ game, viewerKey: `v:${viewer}`, ageDays }));
+
+/** The version a row is written under. */
+const VERSION = 2;
 
 describe('HubSnapshotService', () => {
   /** The snapshot rows the table holds, by the millisecond of their day. */
@@ -41,7 +50,13 @@ describe('HubSnapshotService', () => {
 
   const prisma = {
     project: { findMany: jest.fn() },
-    $queryRaw: jest.fn(),
+    releaseView: { groupBy: jest.fn(), findMany: jest.fn() },
+    analyticsAnonTally: { groupBy: jest.fn() },
+    analyticsPlayDay: { findMany: jest.fn() },
+    analyticsRollup: { groupBy: jest.fn() },
+    like: { findMany: jest.fn() },
+    comment: { findMany: jest.fn() },
+    collectionItem: { findMany: jest.fn() },
     hubSnapshot: {
       findUnique: jest.fn(),
       upsert: jest.fn(),
@@ -51,14 +66,52 @@ describe('HubSnapshotService', () => {
   const recommendations = { electGameOfTheWeek: jest.fn() };
   const collections = { listedWithGames: jest.fn() };
   let service: HubSnapshotService;
+  /** The views the table holds. */
+  let views: View[];
 
   beforeEach(() => {
     jest.resetAllMocks();
     rows = new Map();
+    views = [...viewed(3, 1, 20), ...viewed(5, 1, 4), ...viewed(5, 4, 4)];
     prisma.project.findMany.mockResolvedValue(
       Array.from({ length: 40 }, (_, index) => catalogued(index + 1)),
     );
-    prisma.$queryRaw.mockResolvedValue([signal(3, 1, 20), signal(5, 1, 4), signal(5, 4, 4)]);
+    // The table answers its three readings: views counted per game over some days, the views of
+    // some viewers, and the last day each viewer saw each game.
+    prisma.releaseView.groupBy.mockImplementation(
+      async ({ by, where }: { by: string[]; where: { day: { gte: Date; lt: Date } } }) => {
+        const asked = views.filter(
+          ({ ageDays }) => dayOf(ageDays) >= where.day.gte && dayOf(ageDays) < where.day.lt,
+        );
+        const grouped = new Map<string, View[]>();
+        for (const view of asked) {
+          const key = by.includes('viewerKey') ? `${view.game}:${view.viewerKey}` : `${view.game}`;
+          grouped.set(key, [...(grouped.get(key) ?? []), view]);
+        }
+        return [...grouped.values()].map((group) => ({
+          projectId: uuidOf(group[0]!.game),
+          viewerKey: group[0]!.viewerKey,
+          _count: { _all: group.length },
+          _max: { day: dayOf(Math.min(...group.map(({ ageDays }) => ageDays))) },
+        }));
+      },
+    );
+    prisma.releaseView.findMany.mockImplementation(
+      async ({ where }: { where: { viewerKey: { in: string[] } } }) =>
+        views
+          .filter(({ viewerKey }) => where.viewerKey.in.includes(viewerKey))
+          .map(({ game, viewerKey, ageDays }) => ({
+            projectId: uuidOf(game),
+            viewerKey,
+            day: dayOf(ageDays),
+          })),
+    );
+    prisma.analyticsAnonTally.groupBy.mockResolvedValue([]);
+    prisma.analyticsPlayDay.findMany.mockResolvedValue([]);
+    prisma.analyticsRollup.groupBy.mockResolvedValue([]);
+    prisma.like.findMany.mockResolvedValue([]);
+    prisma.comment.findMany.mockResolvedValue([]);
+    prisma.collectionItem.findMany.mockResolvedValue([]);
     prisma.hubSnapshot.findUnique.mockImplementation(
       async ({ where }: { where: { day: Date } }) => rows.get(where.day.getTime()) ?? null,
     );
@@ -106,24 +159,141 @@ describe('HubSnapshotService', () => {
       expect(update).toEqual({ computedAt: create.computedAt, payload: create.payload });
     });
 
-    it('draws another hub the next day', async () => {
+    it('ranks the games people played over each period, the most played first', async () => {
       await service.refresh(NOW);
-      await service.refresh(new Date(NOW.getTime() + DAY_MS));
 
-      const [today, tomorrow] = [...rows.values()].map(
-        (row) => (row.payload as { popular: { games: string[] } }).popular.games,
-      );
-      expect(tomorrow?.slice(0, 24)).not.toEqual(today?.slice(0, 24));
+      const payload = rows.get(TODAY.getTime())?.payload as {
+        popular: Record<string, string[]>;
+        trending: string[];
+      };
+      expect(payload.popular).toEqual({
+        '7d': games(3, 5),
+        '30d': games(3, 5),
+        '90d': games(3, 5),
+        '365d': games(3, 5),
+      });
+      expect(payload.trending).toEqual(games(3, 5));
     });
 
-    it('reads only the seven whole days before the day it computes', async () => {
+    it('gives no score to a game fewer than three people played', async () => {
+      views = [...viewed(3, 1, 2), ...viewed(3, 2, 2), ...viewed(3, 3, 2)];
+
+      await service.refresh(NOW);
+
+      const payload = rows.get(TODAY.getTime())?.payload as {
+        popular: Record<string, string[]>;
+        trending: string[];
+      };
+      expect(payload.popular['30d']).toEqual([]);
+      expect(payload.trending).toEqual([]);
+    });
+
+    it('counts nothing an author did with their own game', async () => {
+      const own = `u:${authorOf(3)}`;
+      views = [
+        ...viewed(3, 1, 2),
+        ...[1, 2, 3, 4].map((ageDays) => ({ game: 3, viewerKey: own, ageDays })),
+        ...viewed(5, 1, 3),
+        { game: 5, viewerKey: own, ageDays: 1 },
+      ];
+      const yesterday = new Date('2026-11-19T12:00:00Z');
+      prisma.like.findMany.mockResolvedValue([
+        { projectId: uuidOf(3), userId: authorOf(3), createdAt: yesterday },
+      ]);
+      prisma.comment.findMany.mockResolvedValue([
+        { projectId: uuidOf(3), authorId: authorOf(3), createdAt: yesterday },
+      ]);
+      prisma.project.findMany.mockImplementation(async ({ where }: { where: object }) =>
+        'forkedFromId' in where
+          ? [{ forkedFromId: uuidOf(3), userId: authorOf(3), createdAt: yesterday }]
+          : [catalogued(3), catalogued(5)],
+      );
+
+      await service.refresh(NOW);
+
+      // Without its author, game 3 has two players. The same person counts on someone else's.
+      const payload = rows.get(TODAY.getTime())?.payload as { popular: Record<string, string[]> };
+      expect(payload.popular['7d']).toEqual(games(5));
+    });
+
+    it('counts thirty minutes of a play at most, and none an author played', async () => {
+      views = [...viewed(3, 1, 3), ...viewed(5, 1, 3)];
+      const play = (game: number, minutes: number, userId: string | null = null): object => ({
+        day: dayOf(1),
+        activeMs: BigInt(minutes * 60_000),
+        play: { releaseId: uuidOf(game), session: { visitor: { userId } } },
+      });
+      prisma.analyticsPlayDay.findMany.mockResolvedValue([
+        play(3, 300),
+        play(3, 60, authorOf(3)),
+        play(5, 20),
+        play(5, 20, authorOf(3)),
+      ]);
+
+      await service.refresh(NOW);
+
+      const payload = rows.get(TODAY.getTime())?.payload as { popular: Record<string, string[]> };
+      expect(payload.popular['7d']).toEqual(games(5, 3));
+    });
+
+    it('counts a comment once per person and per day', async () => {
+      views = [...viewed(3, 1, 3), ...viewed(5, 1, 3)];
+      const comment = (game: number, person: number, at: string): object => ({
+        projectId: uuidOf(game),
+        authorId: uuidOf(person),
+        createdAt: new Date(at),
+      });
+      prisma.comment.findMany.mockResolvedValue([
+        ...['08:00', '09:00', '10:00', '11:00'].map((time) =>
+          comment(3, 900, `2026-11-19T${time}:00Z`),
+        ),
+        comment(5, 900, '2026-11-18T08:00:00Z'),
+        comment(5, 900, '2026-11-19T08:00:00Z'),
+      ]);
+
+      await service.refresh(NOW);
+
+      const payload = rows.get(TODAY.getTime())?.payload as { popular: Record<string, string[]> };
+      expect(payload.popular['7d']).toEqual(games(5, 3));
+    });
+
+    it('adds the plays and the time of browsers that declined analytics', async () => {
+      views = [];
+      prisma.analyticsAnonTally.groupBy.mockImplementation(
+        async ({ where }: { where: { minute: { gte: Date; lt: Date } } }) =>
+          where.minute.gte.getTime() === dayOf(1).getTime()
+            ? [{ releaseId: uuidOf(3), _sum: { playsStarted: 4, playMs: 600_000n } }]
+            : [],
+      );
+
+      await service.refresh(NOW);
+
+      const payload = rows.get(TODAY.getTime())?.payload as { popular: Record<string, string[]> };
+      expect(payload.popular['7d']).toEqual(games(3));
+    });
+
+    it('reads a year of whole days before the day it computes, and raw analytics as far back as they are kept', async () => {
       await service.refresh(new Date('2026-11-20T18:00:00Z'));
 
-      const [, ...bound] = prisma.$queryRaw.mock.calls[0] as [unknown, ...unknown[]];
-      const days = bound.filter((value) => value instanceof Date);
-      expect(new Set(days.map((value) => value.toISOString()))).toEqual(
-        new Set(['2026-11-20T00:00:00.000Z', '2026-11-13T00:00:00.000Z']),
+      const year = { gte: new Date('2025-11-20T00:00:00Z'), lt: TODAY };
+      const kept = new Date('2026-08-22T00:00:00Z');
+      expect(prisma.like.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { createdAt: year } }),
       );
+      expect(prisma.releaseView.groupBy).toHaveBeenCalledWith(
+        expect.objectContaining({ by: ['projectId', 'viewerKey'], where: { day: year } }),
+      );
+      expect(prisma.analyticsPlayDay.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { day: { gte: kept, lt: TODAY } } }),
+      );
+      const tallied = prisma.analyticsAnonTally.groupBy.mock.calls.map(
+        ([{ where }]: [{ where: { minute: { gte: Date } } }]) => where.minute.gte.getTime(),
+      );
+      expect(Math.min(...tallied)).toBe(kept.getTime());
+      const rolledUp = prisma.analyticsRollup.groupBy.mock.calls.map(
+        ([{ where }]: [{ where: { periodStart: object } }]) => where.periodStart,
+      );
+      expect(rolledUp).toEqual([{ gte: year.gte, lt: kept }]);
     });
 
     it('files a game under its released tags, else under the tags of its draft', async () => {
@@ -155,7 +325,7 @@ describe('HubSnapshotService', () => {
       expect(payload.rising).toEqual(games(1));
     });
 
-    it('hands the vote the trending games first, then the most played', async () => {
+    it('hands the vote the games that move most first', async () => {
       prisma.project.findMany.mockResolvedValue([catalogued(1), catalogued(3), catalogued(5)]);
 
       await service.refresh(NOW);
@@ -178,8 +348,11 @@ describe('HubSnapshotService', () => {
     it('leaves out the anonymous plays counted outside a game', async () => {
       await service.refresh(NOW);
 
-      const [, ...bound] = prisma.$queryRaw.mock.calls[0] as [unknown, ...unknown[]];
-      expect(bound).toContain(NO_RELEASE_ID);
+      expect(prisma.analyticsAnonTally.groupBy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ releaseId: { not: NO_RELEASE_ID } }),
+        }),
+      );
     });
 
     it('drops the snapshots older than sixty days', async () => {
@@ -190,14 +363,17 @@ describe('HubSnapshotService', () => {
       });
     });
 
-    it('halves the weight of the game that opened a shelf in the row of the day before', async () => {
-      prisma.project.findMany.mockResolvedValue([catalogued(1), catalogued(2, { viewCount: 10 })]);
+    it('halves the weight of what opened a shelf in the row of the day before', async () => {
+      collections.listedWithGames.mockResolvedValue([
+        { id: 'one', ownerId: uuidOf(1), games: games(1, 2, 3) },
+        { id: 'two', ownerId: uuidOf(2), games: games(1, 2, 3) },
+      ]);
       const openers: unknown[] = [];
 
       for (let offset = 0; offset < 300; offset++) {
         await service.refresh(new Date(NOW.getTime() + offset * DAY_MS));
         const row = rows.get(TODAY.getTime() + offset * DAY_MS);
-        openers.push((row?.payload as { popular: { games: string[] } }).popular.games[0]);
+        openers.push((row?.payload as { collections: { ids: string[] } }).collections.ids[0]);
       }
 
       const repeats = openers.filter((opener, index) => index > 0 && opener === openers[index - 1]);
@@ -219,11 +395,12 @@ describe('HubSnapshotService', () => {
 
   describe('today', () => {
     it('answers the stored row of the day without computing anything', async () => {
-      const payload = {
-        popular: { total: 1, games: games(9) },
-        collections: { total: 1, ids: ['one'] },
-      };
-      rows.set(TODAY.getTime(), { day: TODAY, computedAt: NOW, payload });
+      const payload = { trending: games(9), collections: { total: 1, ids: ['one'] } };
+      rows.set(TODAY.getTime(), {
+        day: TODAY,
+        computedAt: NOW,
+        payload: { version: VERSION, ...payload },
+      });
 
       await expect(service.today(new Date('2026-11-20T15:00:00Z'))).resolves.toEqual({
         day: '2026-11-20',
@@ -233,14 +410,24 @@ describe('HubSnapshotService', () => {
       expect(recommendations.electGameOfTheWeek).not.toHaveBeenCalled();
     });
 
-    it('reads a row written before collections had a shelf as a day without any', async () => {
-      const payload = { popular: { total: 1, games: games(9) } };
-      rows.set(TODAY.getTime(), { day: TODAY, computedAt: NOW, payload });
-
-      await expect(service.today(NOW)).resolves.toEqual({
-        day: '2026-11-20',
-        payload: { ...payload, collections: { total: 0, ids: [] } },
+    it('draws the day again when its row is of an earlier version', async () => {
+      rows.set(TODAY.getTime(), {
+        day: TODAY,
+        computedAt: NOW,
+        payload: { popular: { total: 1, games: games(9) } },
       });
+
+      const { payload } = await service.today(NOW);
+
+      expect(payload.popular['30d']).toEqual(games(3, 5));
+      expect(prisma.hubSnapshot.upsert).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers a day it just computed as it answers one read from its row', async () => {
+      const computed = await service.today(NOW);
+
+      await expect(service.today(NOW)).resolves.toEqual(computed);
+      expect(prisma.hubSnapshot.upsert).toHaveBeenCalledTimes(1);
     });
 
     it('computes a day that has no row yet, once for everyone asking meanwhile', async () => {
@@ -282,7 +469,7 @@ describe('HubSnapshotService', () => {
 
     it('leaves a day that has its snapshot alone', async () => {
       jest.setSystemTime(NOW);
-      rows.set(TODAY.getTime(), { day: TODAY, computedAt: NOW, payload: {} });
+      rows.set(TODAY.getTime(), { day: TODAY, computedAt: NOW, payload: { version: VERSION } });
       service.onApplicationBootstrap();
 
       await jest.advanceTimersByTimeAsync(60_000);

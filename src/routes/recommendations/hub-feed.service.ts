@@ -17,6 +17,7 @@ import {
   HubShelfPageQueryDto,
 } from './dto/hub.dto';
 import { HUB_COLLECTION_MIN_GAMES, HUB_COLLECTIONS_SIZE, HUB_SHELF_SIZE } from './hub-limits';
+import { HUB_POPULAR_PERIOD, HubPeriod } from './hub-period';
 import { COLLECTIONS_SHELF_KEY, formatShelfKey, HubShelfKey, parseShelfKey } from './hub-shelf-key';
 import { HubSnapshotPayload, ShelfPool } from './hub-snapshot';
 import { HubSnapshotService } from './hub-snapshot.service';
@@ -36,6 +37,11 @@ const HERO_RISING_DEPTH = 8;
 type Viewer = string | null;
 
 type FriendsGame = { id: string; live: boolean; friends: number; activeMs: bigint };
+
+/** The games of a shelf in order, with the period they are ranked over when it has one. */
+type Listing = ShelfPool & Pick<HubShelfDto, 'period'>;
+
+const listing = (games: string[]): Listing => ({ total: games.length, games });
 
 type HeroSource = Pick<HubHeroSlotDto, 'reason' | 'reasonGame'> & { games: HubGameDto[] };
 
@@ -84,10 +90,10 @@ export class HubFeedService {
    * Games the reader's friends are in right now, then those they played lately: the more friends
    * on a game, the earlier it comes.
    */
-  private async friendsPool(userId: string, now: Date): Promise<ShelfPool> {
+  private async friendsPool(userId: string, now: Date): Promise<Listing> {
     const friendIds = await this.friendsService.friendIdsOf(userId);
     if (friendIds.length === 0) {
-      return { total: 0, games: [] };
+      return listing([]);
     }
 
     const played = await this.prisma.analyticsUserDaily.groupBy({
@@ -118,50 +124,57 @@ export class HubFeedService {
       }
     }
 
-    const games = [...ranked.values()]
-      .sort(
-        (a, b) =>
-          Number(b.live) - Number(a.live) ||
-          b.friends - a.friends ||
-          Number(b.activeMs - a.activeMs) ||
-          compareIds(a.id, b.id),
-      )
-      .map((game) => game.id);
-
-    return { total: games.length, games };
+    return listing(
+      [...ranked.values()]
+        .sort(
+          (a, b) =>
+            Number(b.live) - Number(a.live) ||
+            b.friends - a.friends ||
+            Number(b.activeMs - a.activeMs) ||
+            compareIds(a.id, b.id),
+        )
+        .map((game) => game.id),
+    );
   }
 
-  /** The games a shelf holds today for this reader; none for a shelf the day does not have. */
+  /**
+   * The games a shelf holds today for this reader, none for a shelf the day does not have.
+   * `period` is the one popular is asked over, and says nothing to the other shelves.
+   */
   private async pool(
     key: HubShelfKey,
     payload: HubSnapshotPayload,
     viewer: Viewer,
     now: Date,
-  ): Promise<ShelfPool> {
+    period: HubPeriod = HUB_POPULAR_PERIOD,
+  ): Promise<Listing> {
     switch (key.kind) {
       case 'POPULAR':
-        return payload.popular;
+        return { ...listing(payload.popular[period]), period };
       case 'TRENDING':
-        return payload.trending;
+        return listing(payload.trending);
       case 'FRIENDS':
-        return viewer === null ? { total: 0, games: [] } : this.friendsPool(viewer, now);
+        return viewer === null ? listing([]) : this.friendsPool(viewer, now);
       case 'TAG':
-        return payload.tags.find((shelf) => shelf.tag === key.tag) ?? { total: 0, games: [] };
+        return payload.tags.find((shelf) => shelf.tag === key.tag) ?? listing([]);
     }
   }
 
   /** The first page of a shelf, or nothing when no game of it is on the hub any more. */
-  private toShelf(
-    key: HubShelfKey,
-    pool: ShelfPool,
-    games: Map<string, HubGameDto>,
-  ): HubShelfDto[] {
+  private toShelf(key: HubShelfKey, pool: Listing, games: Map<string, HubGameDto>): HubShelfDto[] {
     const shown = pool.games.slice(0, HUB_SHELF_SIZE).flatMap((id) => games.get(id) ?? []);
     if (shown.length === 0) {
       return [];
     }
 
-    return [{ ...shelfHead(key), total: pool.total, games: shown }];
+    return [
+      {
+        ...shelfHead(key),
+        ...(pool.period ? { period: pool.period } : {}),
+        total: pool.total,
+        games: shown,
+      },
+    ];
   }
 
   /** The trending games carrying a tag of `source` that this reader never opened. */
@@ -190,9 +203,10 @@ export class HubFeedService {
 
   async feed(viewer: Viewer, now = new Date()): Promise<HubResponseDto> {
     const { day, payload } = await this.snapshots.today(now);
-    const [featured, lastEdited, friends, putForward, [mostPlayed]] = await Promise.all([
+    const [featured, lastEdited, popular, friends, putForward, [mostPlayed]] = await Promise.all([
       this.recommendations.getCurrent(),
       viewer === null ? null : this.hubService.fetchLastEdited(viewer),
+      this.pool({ kind: 'POPULAR' }, payload, viewer, now),
       this.pool({ kind: 'FRIENDS' }, payload, viewer, now),
       this.collections.listedByIds(payload.collections.ids),
       // The game the reader played most over the last weeks; none without a play history.
@@ -215,15 +229,15 @@ export class HubFeedService {
       .filter((collection) => collection.gameCount >= HUB_COLLECTION_MIN_GAMES)
       .slice(0, HUB_COLLECTIONS_SIZE);
     const games = await this.gamesById([
-      ...payload.popular.games.slice(0, HUB_SHELF_SIZE),
-      ...payload.trending.games,
+      ...popular.games.slice(0, HUB_SHELF_SIZE),
+      ...payload.trending,
       ...payload.rising.slice(0, HERO_RISING_DEPTH),
       ...friends.games.slice(0, HUB_SHELF_SIZE),
       ...(mostPlayed ? [mostPlayed.releaseId] : []),
     ]);
     const listed = (ids: string[]): HubGameDto[] => ids.flatMap((id) => games.get(id) ?? []);
 
-    const trending: HeroSource = { reason: 'TRENDING', games: listed(payload.trending.games) };
+    const trending: HeroSource = { reason: 'TRENDING', games: listed(payload.trending) };
     const rising: HeroSource = { reason: 'NEW_AND_RISING', games: listed(payload.rising) };
     const played = mostPlayed && games.get(mostPlayed.releaseId);
     const because =
@@ -263,9 +277,9 @@ export class HubFeedService {
       day,
       hero,
       shelves: [
-        ...this.toShelf({ kind: 'POPULAR' }, payload.popular, games),
+        ...this.toShelf({ kind: 'POPULAR' }, popular, games),
         ...this.toShelf({ kind: 'FRIENDS' }, friends, games),
-        ...this.toShelf({ kind: 'TRENDING' }, payload.trending, games),
+        ...this.toShelf({ kind: 'TRENDING' }, listing(payload.trending), games),
         ...(collections.length > 0
           ? [
               {
@@ -297,9 +311,9 @@ export class HubFeedService {
   }
 
   /**
-   * One page of a shelf's "see all". Without a sort, a shelf drawn for the day keeps that order;
-   * a shelf that lists a whole part of the catalogue (every game, a tag) is paged from the
-   * catalogue itself, the most played first.
+   * One page of a shelf's "see all". Without a sort, a shelf the day ranked or drew keeps that
+   * order, popular over the period asked. A tag's shelf, and popular once a sort is asked, list a
+   * whole part of the catalogue and are paged from the catalogue itself, the most played first.
    */
   async shelfPage(
     rawKey: string,
@@ -308,11 +322,21 @@ export class HubFeedService {
     now = new Date(),
   ): Promise<HubShelfPageDto> {
     const key = this.requireKey(rawKey);
+    if (query.period && (key.kind !== 'POPULAR' || query.sort)) {
+      throw new BadRequestException('Only "popular" is ranked over a period, and not once sorted');
+    }
+
     const shelf = shelfHead(key);
     const drawn =
-      key.kind === 'POPULAR' || key.kind === 'TAG'
+      key.kind === 'TAG' || (key.kind === 'POPULAR' && query.sort)
         ? null
-        : await this.pool(key, (await this.snapshots.today(now)).payload, viewer, now);
+        : await this.pool(
+            key,
+            (await this.snapshots.today(now)).payload,
+            viewer,
+            now,
+            query.period,
+          );
 
     if (drawn && !query.sort) {
       const window = pageWindow(query.page, query.limit, HUB_SHELF_SIZE);
@@ -322,6 +346,7 @@ export class HubFeedService {
 
       return {
         ...shelf,
+        ...(drawn.period ? { period: drawn.period } : {}),
         total: drawn.total,
         page: window.page,
         limit: window.limit,

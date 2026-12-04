@@ -95,8 +95,13 @@ describe('HubFeedService', () => {
     jest.resetAllMocks();
     onHub = new Map(range(1, 60).map((id) => [uuidOf(id), release(id)]));
     payload = {
-      popular: { total: 60, games: idRange(1, 30) },
-      trending: { total: 12, games: idRange(31, 42) },
+      popular: {
+        '7d': idRange(1, 8),
+        '30d': idRange(1, 30),
+        '90d': idRange(1, 40),
+        '365d': idRange(1, 50),
+      },
+      trending: idRange(31, 42),
       rising: idRange(51, 60),
       tags: [
         { tag: 'arcade', total: 4, games: ids(3, 33, 35, 52) },
@@ -167,7 +172,7 @@ describe('HubFeedService', () => {
     });
 
     it('stacks fewer games rather than repeat one on a nearly empty hub', async () => {
-      payload.trending = { total: 1, games: ids(31) };
+      payload.trending = ids(31);
       payload.rising = ids(31);
 
       await expect(heroOf(null)).resolves.toEqual([['TRENDING', uuidOf(31)]]);
@@ -178,15 +183,22 @@ describe('HubFeedService', () => {
 
       expect(feed.day).toBe('2026-11-20');
       expect(feed.shelves.map(({ key, kind, total }) => [key, kind, total])).toEqual([
-        ['popular', 'POPULAR', 60],
+        ['popular', 'POPULAR', 30],
         ['trending', 'TRENDING', 12],
       ]);
       expect(feed.shelves[0]?.games.map((game) => game.id)).toEqual(idRange(1, 24));
       expect(feed.more).toEqual(['tag:arcade', 'tag:puzzle']);
     });
 
+    it('says popular is ranked over the month, and no period of another shelf', async () => {
+      const [popular, trending] = (await service.feed(null, NOW)).shelves;
+
+      expect(popular?.period).toBe('30d');
+      expect(trending).not.toHaveProperty('period');
+    });
+
     it('leaves out a shelf with nothing to show', async () => {
-      payload.trending = { total: 0, games: [] };
+      payload.trending = [];
 
       const feed = await service.feed(null, NOW);
 
@@ -194,7 +206,7 @@ describe('HubFeedService', () => {
     });
 
     it('leaves out a shelf whose games all left the hub since the day was drawn', async () => {
-      payload.trending.games.forEach((id) => onHub.delete(id));
+      payload.trending.forEach((id) => onHub.delete(id));
       onHub.delete(uuidOf(2));
 
       const feed = await service.feed(null, NOW);
@@ -547,8 +559,35 @@ describe('HubFeedService', () => {
 
     beforeEach(() => hubService.fetchPublishedGamesPaginated.mockResolvedValue(page));
 
-    it('pages every game on the hub for popular, the most played first', async () => {
-      const result = await service.shelfPage('popular', null, { page: 2, limit: 2 }, NOW);
+    it('pages the ranking of the month for popular', async () => {
+      const result = await service.shelfPage('popular', null, { page: 2, limit: 5 }, NOW);
+
+      expect(result).toMatchObject({
+        key: 'popular',
+        kind: 'POPULAR',
+        period: '30d',
+        total: 30,
+        page: 2,
+        limit: 5,
+      });
+      expect(result.games.map((game) => game.id)).toEqual(idRange(6, 10));
+      expect(hubService.fetchPublishedGamesPaginated).not.toHaveBeenCalled();
+    });
+
+    it('pages the ranking of the period asked', async () => {
+      const result = await service.shelfPage('popular', null, { period: '7d' }, NOW);
+
+      expect(result).toMatchObject({ key: 'popular', period: '7d', total: 8 });
+      expect(result.games.map((game) => game.id)).toEqual(idRange(1, 8));
+    });
+
+    it('pages every game on the hub for popular once a sort is asked', async () => {
+      const result = await service.shelfPage(
+        'popular',
+        null,
+        { page: 2, limit: 2, sort: 'popular' },
+        NOW,
+      );
 
       expect(hubService.fetchPublishedGamesPaginated).toHaveBeenCalledWith(2, 2, {}, 'popular');
       expect(result).toMatchObject({
@@ -558,9 +597,19 @@ describe('HubFeedService', () => {
         page: 2,
         limit: 2,
       });
+      expect(result).not.toHaveProperty('period');
       expect(result.games.map((game) => game.id)).toEqual(ids(4, 8));
       expect(result.games[0]).not.toHaveProperty('releaseContentHash');
       expect(snapshots.today).not.toHaveBeenCalled();
+    });
+
+    it('refuses a period on a shelf that has none, and beside a sort', async () => {
+      await expect(
+        service.shelfPage('trending', null, { period: '7d' }, NOW),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.shelfPage('popular', null, { period: '7d', sort: 'fresh' }, NOW),
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('pages every game carrying the tag for a tag, in the order asked', async () => {
@@ -575,15 +624,16 @@ describe('HubFeedService', () => {
       expect(result).toMatchObject({ key: 'tag:Action RPG', kind: 'TAG', tag: 'Action RPG' });
     });
 
-    it('pages the draw of the day for trending', async () => {
+    it('pages the ranking of the day for trending', async () => {
       const result = await service.shelfPage('trending', null, { page: 2, limit: 5 }, NOW);
 
       expect(result).toMatchObject({ key: 'trending', total: 12, page: 2, limit: 5 });
+      expect(result).not.toHaveProperty('period');
       expect(result.games.map((game) => game.id)).toEqual(idRange(36, 40));
       expect(hubService.fetchPublishedGamesPaginated).not.toHaveBeenCalled();
     });
 
-    it('orders the games of the draw as asked when a sort is given', async () => {
+    it('orders the games of the ranking as asked when a sort is given', async () => {
       await service.shelfPage('trending', null, { sort: 'name' }, NOW);
 
       expect(hubService.fetchPublishedGamesPaginated).toHaveBeenCalledWith(
