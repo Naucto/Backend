@@ -23,6 +23,7 @@ import {
   HUB_SHELF_KEYS_MAX,
   HUB_SHELF_SIZE,
 } from '../hub-limits';
+import { HUB_PERIODS, HUB_POPULAR_PERIOD, HubPeriod } from '../hub-period';
 import { HUB_SHELF_KINDS, HubShelfKind } from '../hub-shelf-key';
 
 export const HUB_REASONS = [
@@ -70,6 +71,12 @@ export class HubShelfDto {
 
   @ApiPropertyOptional({ description: 'The tag of a TAG shelf', example: 'Platformer' })
   tag?: string;
+
+  @ApiPropertyOptional({
+    enum: HUB_PERIODS,
+    description: 'The span of days a POPULAR shelf is ranked over. Absent once it is sorted',
+  })
+  period?: HubPeriod;
 
   @ApiProperty({ description: 'Games, or collections, its "see all" lists', example: 57 })
   total!: number;
@@ -162,9 +169,18 @@ export class HubShelfPageQueryDto extends PaginationQueryDto {
 
   @ApiPropertyOptional({
     enum: RELEASE_SORTS,
-    description: "Defaults to the shelf's own order: the draw of the day, or the most played",
+    description:
+      "Defaults to the shelf's own order: its ranking or its draw of the day, or the most played. A sorted `popular` lists every game on the hub",
   })
   @IsOptional()
   @IsIn(RELEASE_SORTS)
   sort?: ReleaseSort;
+
+  @ApiPropertyOptional({
+    enum: HUB_PERIODS,
+    description: `The span of days \`popular\` is ranked over, ${HUB_POPULAR_PERIOD} when left out. Refused on another shelf, and with a sort`,
+  })
+  @IsOptional()
+  @IsIn(HUB_PERIODS)
+  period?: HubPeriod;
 }

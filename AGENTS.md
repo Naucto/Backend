@@ -472,20 +472,44 @@ on the client side only: the routes answer whatever the flag says.
 - `hub-scoring.ts` holds every formula as a pure function and `hub-snapshot.ts` composes a day from
   them. A draw is seeded by the day and the shelf (`draw`), never by `Math.random`, so a spec with
   a fixed day sees the shelves a visitor would.
+- Popular and trending are ranked by score, never drawn. A score is engagement: a visit per player
+  per day, the time played (a play counts thirty minutes of a day at most), likes, comments, saves
+  into a collection and forks, each person once a day. Over a period, a day a player came back
+  counts three times a first visit. **Nothing an author does with their own game counts**, and a
+  game fewer than three plays reached over a span has no score there (`MIN_AUDIENCE`), so it is
+  listed on neither shelf. A play in a browser that declined analytics counts towards those three
+  and scores nothing, since one person may be behind all of them. Its time played is scored.
+- Popular is ranked over four periods (`hub-period.ts`: a week, a month, three months, a year).
+  The hub shows the month, and `GET /hub/shelves/popular?period=` pages any of them. Trending is
+  the decayed activity of the week multiplied by how that week compares with the three before.
+- The hero is four games, the same for everyone at a given hour, one of an author while other
+  authors have one. A game scores its trending score, multiplied by how lately it first reached
+  the hub once it has been out a day (`heroScore`: nearly tenfold then, that lift halved every
+  week), plus the points of its release (`releasePoints`: four times the best score of the day
+  the instant it comes out, half of that left after a day and half again each day more, none
+  after a week). So a game out for hours leads before anyone played it, and one long out fills a
+  place only when little came out. The day keeps a page of candidates without those points, and
+  the feed adds them at the hour it is asked, with the games that came out since the day was
+  drawn: **the hero is the one part of the hub that is not fixed by the snapshot.** A slot says
+  `NEW_AND_RISING` for thirty days after a game came out, then `TRENDING`.
+- A day reads a year back. Views, likes, comments, saves and forks are kept that long. Raw
+  analytics are not (`RAW_RETENTION_DAYS`): past them, plays by browsers that declined analytics
+  are lost, and the time played is read from the daily `playtime_ms` rollups instead.
+- A row says the version it was written under (`SNAPSHOT_VERSION`). **Bump it when a day is drawn
+  by other rules or kept in another shape**: the day in progress is then drawn again instead of
+  being read as something it is not.
 - "On the hub" is one test, `PUBLISHED` in `project-select.ts` (`PUBLISHED_SQL` in a raw query).
   **A hub query that spells the test itself misses the next condition added there.**
 - A comment that counts is one test as well, `LIVE_COMMENT` (`LIVE_COMMENT_SQL` in a raw query):
   neither deleted by its author nor hidden by moderation.
-- The same run picks the game of the week, once per UTC week: the best trending game that was not
+- The same run picks the game of the week, once per UTC week: the game that trends most and was not
   picked in the last eight weeks. Nobody picks by hand; `FeaturedRelease` keeps the history. A
   pick whose game moderation withholds ends the next time it is read.
 - One computation of a day runs at a time (held in memory, one instance): two at once would each
   pick a game of the week.
-- Nothing personal is stored in a snapshot. "Continue", "your friends play" and "because you
-  played" are read per request, from `AnalyticsUserDaily` (rows exist only for an account whose
-  browser consented to analytics) and from the presence friends already see. "Continue" is the
-  reader's own project, so it may be one moderation withholds: its card then carries `hiddenAt`,
-  which is null on every other card.
+- Nothing personal is stored in a snapshot. The "your friends play" shelf is read per request, from
+  `AnalyticsUserDaily` (rows exist only for an account whose browser consented to analytics) and
+  from the presence friends already see.
 - A card is a `HubGameDto`, built field by field by `toHubGame`: spreading a project row would hand
   out its content size and release hash. Its `coverUrl` and `clipUrl` come from the row
   (`Project.coverVersion`, `Project.clipVersion`, written at upload); a list never asks the store
@@ -634,7 +658,7 @@ See `SECURITY.md` for the disclosure policy. Rules for agents and contributors:
   (use response DTOs / Prisma `select`), and keep routes behind access control — `@Public()` must be a
   deliberate choice.
 - **Database.** Use Prisma's query builder. Where it cannot say the query (the analytics
-  rollups, the hub's ranking, an advisory lock), write a tagged `$queryRaw` / `$executeRaw` or
+  rollups, an advisory lock), write a tagged `$queryRaw` / `$executeRaw` or
   `Prisma.sql`, which send every value as a parameter; `Prisma.raw` takes a constant of the code
   and nothing a request carries. `$queryRawUnsafe` and `$executeRawUnsafe` are refused by lint
   under `src/`.

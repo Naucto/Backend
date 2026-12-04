@@ -11,9 +11,8 @@ import { FriendsService } from '../friends/friends.service';
 import { HubService } from '../project/hub.service';
 import { ReleaseProject } from '../project/project-select';
 import { HubFeedService } from './hub-feed.service';
-import { HubSnapshotPayload } from './hub-snapshot';
+import { HeroCandidate, HubSnapshotPayload } from './hub-snapshot';
 import { HubSnapshotService } from './hub-snapshot.service';
-import { RecommendationsService } from './recommendations.service';
 
 const NOW = new Date('2026-11-20T12:00:00Z');
 const ME = uuidOf(1);
@@ -56,21 +55,28 @@ const range = (from: number, to: number): number[] =>
 
 const idRange = (from: number, to: number): string[] => ids(...range(from, to));
 
+/** A game the day kept for the hero, of an author of its own, out for `daysOut` days at midnight. */
+const kept = (id: number, score: number, daysOut: number): HeroCandidate => ({
+  id: uuidOf(id),
+  authorId: uuidOf(1000 + id),
+  score,
+  daysOut,
+});
+
 describe('HubFeedService', () => {
   /** The games on the hub; an id missing from it reads as a game that left. */
   let onHub: Map<string, ReleaseProject>;
   let payload: HubSnapshotPayload;
 
   const prisma = {
-    analyticsUserDaily: { groupBy: jest.fn(), findMany: jest.fn() },
+    analyticsUserDaily: { groupBy: jest.fn() },
+    project: { findMany: jest.fn() },
   };
   const snapshots = { today: jest.fn() };
   const hubService = {
     fetchReleasesByIds: jest.fn(),
-    fetchLastEdited: jest.fn(),
     fetchPublishedGamesPaginated: jest.fn(),
   };
-  const recommendations = { getCurrent: jest.fn() };
   const friendsService = { friendIdsOf: jest.fn() };
   const presence = { get: jest.fn() };
   /** The collections of the public list; an id missing from it reads as one that left. */
@@ -95,9 +101,17 @@ describe('HubFeedService', () => {
     jest.resetAllMocks();
     onHub = new Map(range(1, 60).map((id) => [uuidOf(id), release(id)]));
     payload = {
-      popular: { total: 60, games: idRange(1, 30) },
-      trending: { total: 12, games: idRange(31, 42) },
-      rising: idRange(51, 60),
+      popular: {
+        '7d': idRange(1, 8),
+        '30d': idRange(1, 30),
+        '90d': idRange(1, 40),
+        '365d': idRange(1, 50),
+      },
+      trending: idRange(31, 42),
+      hero: [
+        ...range(51, 54).map((id) => kept(id, 500 - id, 10)),
+        ...range(31, 34).map((id) => kept(id, 100 - id, 200)),
+      ],
       tags: [
         { tag: 'arcade', total: 4, games: ids(3, 33, 35, 52) },
         { tag: 'puzzle', total: 3, games: ids(5, 6, 7) },
@@ -112,18 +126,15 @@ describe('HubFeedService', () => {
     hubService.fetchReleasesByIds.mockImplementation(async (asked: string[]) =>
       asked.flatMap((id) => onHub.get(id) ?? []),
     );
-    hubService.fetchLastEdited.mockResolvedValue(null);
-    recommendations.getCurrent.mockResolvedValue(null);
     friendsService.friendIdsOf.mockResolvedValue([]);
     presence.get.mockReturnValue(null);
     prisma.analyticsUserDaily.groupBy.mockResolvedValue([]);
-    prisma.analyticsUserDaily.findMany.mockResolvedValue([]);
+    prisma.project.findMany.mockResolvedValue([]);
 
     service = new HubFeedService(
       prisma as unknown as PrismaService,
       snapshots as unknown as HubSnapshotService,
       hubService as unknown as HubService,
-      recommendations as unknown as RecommendationsService,
       friendsService as unknown as FriendsService,
       presence as unknown as PresenceService,
       collections as unknown as CollectionsService,
@@ -134,43 +145,93 @@ describe('HubFeedService', () => {
     (await service.feed(viewer, NOW)).hero.map((slot) => [slot.reason, slot.game.id]);
 
   describe('feed, signed out', () => {
-    it('stacks the game of the week, two trending games and a new one', async () => {
-      recommendations.getCurrent.mockResolvedValue({ project: release(9) });
+    /** A game that reached the hub `hoursAgo` before now, as the hero reads it. */
+    const releasedAgo = (id: number, hoursAgo: number, author = 1000 + id): object => ({
+      id: uuidOf(id),
+      userId: uuidOf(author),
+      firstPublishedAt: new Date(NOW.getTime() - hoursAgo * 3_600_000),
+    });
+
+    it('stacks the four games that score most for the hero', async () => {
+      await expect(heroOf(null)).resolves.toEqual([
+        ['NEW_AND_RISING', uuidOf(51)],
+        ['NEW_AND_RISING', uuidOf(52)],
+        ['NEW_AND_RISING', uuidOf(53)],
+        ['NEW_AND_RISING', uuidOf(54)],
+      ]);
+    });
+
+    it('says of a game long out that it trends', async () => {
+      payload.hero = [kept(51, 50, 10), kept(31, 40, 200)];
 
       await expect(heroOf(null)).resolves.toEqual([
-        ['GAME_OF_THE_WEEK', uuidOf(9)],
+        ['NEW_AND_RISING', uuidOf(51)],
         ['TRENDING', uuidOf(31)],
-        ['TRENDING', uuidOf(32)],
+      ]);
+    });
+
+    it('puts first the games that came out since the day was drawn, the latest ahead', async () => {
+      prisma.project.findMany.mockResolvedValue([releasedAgo(59, 1), releasedAgo(60, 6)]);
+
+      await expect(heroOf(null)).resolves.toEqual([
+        ['NEW_AND_RISING', uuidOf(59)],
+        ['NEW_AND_RISING', uuidOf(60)],
+        ['NEW_AND_RISING', uuidOf(51)],
+        ['NEW_AND_RISING', uuidOf(52)],
+      ]);
+      expect(prisma.project.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            publishedAt: { not: null },
+            hiddenAt: null,
+            firstPublishedAt: { gte: new Date('2026-11-20T00:00:00Z') },
+          },
+        }),
+      );
+    });
+
+    it('counts once a game the day kept that came out since', async () => {
+      payload.hero = [kept(59, 0, -0.25), kept(51, 300, 10)];
+      prisma.project.findMany.mockResolvedValue([releasedAgo(59, 6)]);
+
+      await expect(heroOf(null)).resolves.toEqual([
+        ['NEW_AND_RISING', uuidOf(59)],
         ['NEW_AND_RISING', uuidOf(51)],
       ]);
     });
 
-    it('never shows a game twice in the hero', async () => {
-      recommendations.getCurrent.mockResolvedValue({ project: release(31) });
-      payload.rising = ids(32, 33, 55);
+    it('keeps ahead a game nobody played that has been out a day', async () => {
+      payload.hero = [kept(59, 0, 0.5), kept(51, 600, 10), kept(52, 400, 10)];
 
-      await expect(heroOf(null)).resolves.toEqual([
-        ['GAME_OF_THE_WEEK', uuidOf(31)],
-        ['TRENDING', uuidOf(32)],
-        ['TRENDING', uuidOf(33)],
-        ['NEW_AND_RISING', uuidOf(55)],
-      ]);
+      expect((await heroOf(null)).map(([, id]) => id)).toEqual(ids(59, 51, 52));
     });
 
-    it('fills the slot of a week without a pick with the next trending game', async () => {
+    it('gives a game less for its release as the days pass', async () => {
+      // Three days out at noon: an eighth of the points of its release are left.
+      payload.hero = [kept(59, 0, 2.5), kept(51, 600, 10), kept(52, 400, 10)];
+
+      expect((await heroOf(null)).map(([, id]) => id)).toEqual(ids(51, 52, 59));
+    });
+
+    it('stacks one game of an author while other authors have one', async () => {
+      prisma.project.findMany.mockResolvedValue([
+        releasedAgo(57, 1, 7),
+        releasedAgo(58, 2, 7),
+        releasedAgo(59, 3, 7),
+      ]);
+
+      expect((await heroOf(null)).map(([, id]) => id)).toEqual(ids(57, 51, 52, 53));
+    });
+
+    it('gives the place of a game that left the hub since the day was drawn to the next one', async () => {
+      onHub.delete(uuidOf(52));
+
       await expect(heroOf(null)).resolves.toEqual([
-        ['TRENDING', uuidOf(31)],
-        ['TRENDING', uuidOf(32)],
-        ['TRENDING', uuidOf(33)],
         ['NEW_AND_RISING', uuidOf(51)],
+        ['NEW_AND_RISING', uuidOf(53)],
+        ['NEW_AND_RISING', uuidOf(54)],
+        ['TRENDING', uuidOf(31)],
       ]);
-    });
-
-    it('stacks fewer games rather than repeat one on a nearly empty hub', async () => {
-      payload.trending = { total: 1, games: ids(31) };
-      payload.rising = ids(31);
-
-      await expect(heroOf(null)).resolves.toEqual([['TRENDING', uuidOf(31)]]);
     });
 
     it('opens on popular then trending, a page each, and names the tag shelves to fetch', async () => {
@@ -178,15 +239,22 @@ describe('HubFeedService', () => {
 
       expect(feed.day).toBe('2026-11-20');
       expect(feed.shelves.map(({ key, kind, total }) => [key, kind, total])).toEqual([
-        ['popular', 'POPULAR', 60],
+        ['popular', 'POPULAR', 30],
         ['trending', 'TRENDING', 12],
       ]);
       expect(feed.shelves[0]?.games.map((game) => game.id)).toEqual(idRange(1, 24));
       expect(feed.more).toEqual(['tag:arcade', 'tag:puzzle']);
     });
 
+    it('says popular is ranked over the month, and no period of another shelf', async () => {
+      const [popular, trending] = (await service.feed(null, NOW)).shelves;
+
+      expect(popular?.period).toBe('30d');
+      expect(trending).not.toHaveProperty('period');
+    });
+
     it('leaves out a shelf with nothing to show', async () => {
-      payload.trending = { total: 0, games: [] };
+      payload.trending = [];
 
       const feed = await service.feed(null, NOW);
 
@@ -194,7 +262,7 @@ describe('HubFeedService', () => {
     });
 
     it('leaves out a shelf whose games all left the hub since the day was drawn', async () => {
-      payload.trending.games.forEach((id) => onHub.delete(id));
+      payload.trending.forEach((id) => onHub.delete(id));
       onHub.delete(uuidOf(2));
 
       const feed = await service.feed(null, NOW);
@@ -274,9 +342,7 @@ describe('HubFeedService', () => {
       await service.feed(null, NOW);
 
       expect(prisma.analyticsUserDaily.groupBy).not.toHaveBeenCalled();
-      expect(prisma.analyticsUserDaily.findMany).not.toHaveBeenCalled();
       expect(friendsService.friendIdsOf).not.toHaveBeenCalled();
-      expect(hubService.fetchLastEdited).not.toHaveBeenCalled();
       expect(presence.get).not.toHaveBeenCalled();
     });
 
@@ -321,32 +387,16 @@ describe('HubFeedService', () => {
   });
 
   describe('feed, signed in', () => {
-    it('puts the project the reader last worked on second, released or not', async () => {
-      hubService.fetchLastEdited.mockResolvedValue(release(77, { publishedAt: null }));
-
-      const hero = await heroOf(ME);
-
-      expect(hero[1]).toEqual(['CONTINUE', uuidOf(77)]);
-      expect(hubService.fetchLastEdited).toHaveBeenCalledWith(ME);
+    it('stacks the hero anyone gets', async () => {
+      await expect(heroOf(ME)).resolves.toEqual(await heroOf(null));
     });
 
-    it('says of that project that moderation withholds it, rather than leaving it out', async () => {
-      const hiddenAt = new Date('2026-11-10T00:00:00Z');
-      hubService.fetchLastEdited.mockResolvedValue(release(77, { hiddenAt, coverUrl: null }));
-
-      const { hero } = await service.feed(ME, NOW);
-
-      expect(hero[1]).toMatchObject({ reason: 'CONTINUE', game: { id: uuidOf(77), hiddenAt } });
-      expect(hero[0]?.game.hiddenAt).toBeNull();
-    });
-
-    it('puts what friends play fourth and on a shelf of its own, the most shared first', async () => {
+    it('puts what friends play on a shelf of its own, the most shared first', async () => {
       friendsService.friendIdsOf.mockResolvedValue(ids(2, 3, 4));
       friendsPlayed([12, 2], [14, 2], [14, 3], [14, 4], [12, 3], [16, 4, 999_000n]);
 
       const feed = await service.feed(ME, NOW);
 
-      expect(feed.hero[3]).toMatchObject({ reason: 'FRIENDS_PLAY', game: { id: uuidOf(14) } });
       expect(feed.shelves.map((shelf) => shelf.key)).toEqual(['popular', 'friends', 'trending']);
       expect(feed.shelves[1]).toMatchObject({ kind: 'FRIENDS', total: 3 });
       expect(feed.shelves[1]?.games.map((game) => game.id)).toEqual(ids(14, 12, 16));
@@ -390,110 +440,6 @@ describe('HubFeedService', () => {
       const feed = await service.feed(ME, NOW);
 
       expect(feed.shelves.map((shelf) => shelf.key)).toEqual(['popular', 'trending']);
-      expect(feed.hero.map((slot) => slot.reason)).not.toContain('FRIENDS_PLAY');
-    });
-
-    describe('because you played', () => {
-      const iPlayedMost = (most: number, opened: number[] = [most]): void => {
-        prisma.analyticsUserDaily.groupBy.mockImplementation(async ({ by }: { by: string[] }) =>
-          by.includes('userId') ? [] : [{ releaseId: uuidOf(most), _sum: { activeMs: 500_000n } }],
-        );
-        prisma.analyticsUserDaily.findMany.mockResolvedValue(
-          opened.map((id) => ({ releaseId: uuidOf(id) })),
-        );
-      };
-
-      beforeEach(() => {
-        // The first three slots filled otherwise, so only the first trending game is taken.
-        recommendations.getCurrent.mockResolvedValue({ project: release(9) });
-        hubService.fetchLastEdited.mockResolvedValue(release(77));
-        onHub.set(uuidOf(3), release(3, { name: 'Snake', tags: ['arcade', 'solo'] }));
-        onHub.set(uuidOf(33), release(33, { tags: ['arcade'] }));
-        onHub.set(uuidOf(35), release(35, { tags: ['solo', 'retro'] }));
-        onHub.set(uuidOf(36), release(36, { tags: ['puzzle'] }));
-      });
-
-      it('puts fourth a trending game sharing a tag with the game the reader played most', async () => {
-        iPlayedMost(3);
-
-        const feed = await service.feed(ME, NOW);
-
-        expect(feed.hero[3]).toEqual({
-          reason: 'BECAUSE_YOU_PLAYED',
-          reasonGame: { id: uuidOf(3), name: 'Snake' },
-          game: expect.objectContaining({ id: uuidOf(33) }),
-        });
-      });
-
-      it('skips the games the reader already opened', async () => {
-        iPlayedMost(3, [3, 33]);
-
-        const feed = await service.feed(ME, NOW);
-
-        expect(feed.hero[3]).toMatchObject({
-          reason: 'BECAUSE_YOU_PLAYED',
-          game: { id: uuidOf(35) },
-        });
-      });
-
-      it('reads the history of the reader alone, over thirty days for the game played most', async () => {
-        iPlayedMost(3);
-
-        await service.feed(ME, NOW);
-
-        expect(prisma.analyticsUserDaily.groupBy).toHaveBeenCalledWith(
-          expect.objectContaining({
-            by: ['releaseId'],
-            where: {
-              userId: ME,
-              releaseId: { not: NO_RELEASE_ID },
-              day: { gte: new Date('2026-10-21T12:00:00Z') },
-            },
-            take: 1,
-          }),
-        );
-        expect(prisma.analyticsUserDaily.findMany).toHaveBeenCalledWith(
-          expect.objectContaining({ where: { userId: ME, releaseId: { in: ids(33, 35) } } }),
-        );
-      });
-
-      it('gives way to what friends play', async () => {
-        iPlayedMost(3);
-        friendsService.friendIdsOf.mockResolvedValue(ids(2));
-        prisma.analyticsUserDaily.groupBy.mockImplementation(async ({ by }: { by: string[] }) =>
-          by.includes('userId')
-            ? [{ releaseId: uuidOf(14), userId: uuidOf(2), _sum: { activeMs: 1n } }]
-            : [{ releaseId: uuidOf(3), _sum: { activeMs: 500_000n } }],
-        );
-
-        const feed = await service.feed(ME, NOW);
-
-        expect(feed.hero[3]).toMatchObject({ reason: 'FRIENDS_PLAY', game: { id: uuidOf(14) } });
-      });
-
-      it('falls back on a new game for a reader without a play history', async () => {
-        const feed = await service.feed(ME, NOW);
-
-        expect(feed.hero[3]).toMatchObject({ reason: 'NEW_AND_RISING', game: { id: uuidOf(51) } });
-        expect(prisma.analyticsUserDaily.findMany).not.toHaveBeenCalled();
-      });
-
-      it('falls back on a new game when the game played most left the hub', async () => {
-        iPlayedMost(999);
-
-        const feed = await service.feed(ME, NOW);
-
-        expect(feed.hero[3]).toMatchObject({ reason: 'NEW_AND_RISING' });
-      });
-
-      it('falls back on a new game when no trending game shares a tag', async () => {
-        onHub.set(uuidOf(3), release(3, { tags: ['story'] }));
-        iPlayedMost(3);
-
-        const feed = await service.feed(ME, NOW);
-
-        expect(feed.hero[3]).toMatchObject({ reason: 'NEW_AND_RISING' });
-      });
     });
   });
 
@@ -547,8 +493,35 @@ describe('HubFeedService', () => {
 
     beforeEach(() => hubService.fetchPublishedGamesPaginated.mockResolvedValue(page));
 
-    it('pages every game on the hub for popular, the most played first', async () => {
-      const result = await service.shelfPage('popular', null, { page: 2, limit: 2 }, NOW);
+    it('pages the ranking of the month for popular', async () => {
+      const result = await service.shelfPage('popular', null, { page: 2, limit: 5 }, NOW);
+
+      expect(result).toMatchObject({
+        key: 'popular',
+        kind: 'POPULAR',
+        period: '30d',
+        total: 30,
+        page: 2,
+        limit: 5,
+      });
+      expect(result.games.map((game) => game.id)).toEqual(idRange(6, 10));
+      expect(hubService.fetchPublishedGamesPaginated).not.toHaveBeenCalled();
+    });
+
+    it('pages the ranking of the period asked', async () => {
+      const result = await service.shelfPage('popular', null, { period: '7d' }, NOW);
+
+      expect(result).toMatchObject({ key: 'popular', period: '7d', total: 8 });
+      expect(result.games.map((game) => game.id)).toEqual(idRange(1, 8));
+    });
+
+    it('pages every game on the hub for popular once a sort is asked', async () => {
+      const result = await service.shelfPage(
+        'popular',
+        null,
+        { page: 2, limit: 2, sort: 'popular' },
+        NOW,
+      );
 
       expect(hubService.fetchPublishedGamesPaginated).toHaveBeenCalledWith(2, 2, {}, 'popular');
       expect(result).toMatchObject({
@@ -558,9 +531,19 @@ describe('HubFeedService', () => {
         page: 2,
         limit: 2,
       });
+      expect(result).not.toHaveProperty('period');
       expect(result.games.map((game) => game.id)).toEqual(ids(4, 8));
       expect(result.games[0]).not.toHaveProperty('releaseContentHash');
       expect(snapshots.today).not.toHaveBeenCalled();
+    });
+
+    it('refuses a period on a shelf that has none, and beside a sort', async () => {
+      await expect(
+        service.shelfPage('trending', null, { period: '7d' }, NOW),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.shelfPage('popular', null, { period: '7d', sort: 'fresh' }, NOW),
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('pages every game carrying the tag for a tag, in the order asked', async () => {
@@ -575,15 +558,16 @@ describe('HubFeedService', () => {
       expect(result).toMatchObject({ key: 'tag:Action RPG', kind: 'TAG', tag: 'Action RPG' });
     });
 
-    it('pages the draw of the day for trending', async () => {
+    it('pages the ranking of the day for trending', async () => {
       const result = await service.shelfPage('trending', null, { page: 2, limit: 5 }, NOW);
 
       expect(result).toMatchObject({ key: 'trending', total: 12, page: 2, limit: 5 });
+      expect(result).not.toHaveProperty('period');
       expect(result.games.map((game) => game.id)).toEqual(idRange(36, 40));
       expect(hubService.fetchPublishedGamesPaginated).not.toHaveBeenCalled();
     });
 
-    it('orders the games of the draw as asked when a sort is given', async () => {
+    it('orders the games of the ranking as asked when a sort is given', async () => {
       await service.shelfPage('trending', null, { sort: 'name' }, NOW);
 
       expect(hubService.fetchPublishedGamesPaginated).toHaveBeenCalledWith(

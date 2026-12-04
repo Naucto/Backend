@@ -100,8 +100,17 @@ describe('HubFeedController', () => {
     });
   });
 
-  it('refuses a page it cannot serve: an unknown sort, a size beyond the cap', async () => {
+  it('hands over the period a ranking is asked over', async () => {
+    hubFeedService.shelfPage.mockResolvedValue({});
+
+    await http().get('/hub/shelves/popular').query({ period: '90d' }).expect(HttpStatus.OK);
+
+    expect(hubFeedService.shelfPage).toHaveBeenCalledWith('popular', null, { period: '90d' });
+  });
+
+  it('refuses a page it cannot serve: an unknown sort or period, a size beyond the cap', async () => {
     await http().get('/hub/shelves/popular').query({ sort: 'best' }).expect(HttpStatus.BAD_REQUEST);
+    await http().get('/hub/shelves/popular').query({ period: '1d' }).expect(HttpStatus.BAD_REQUEST);
     await http().get('/hub/shelves/popular').query({ limit: 101 }).expect(HttpStatus.BAD_REQUEST);
 
     expect(hubFeedService.shelfPage).not.toHaveBeenCalled();
