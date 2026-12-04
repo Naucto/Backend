@@ -4,9 +4,10 @@ import {
   AgedSignals,
   draw,
   engagement,
+  heroScore,
   MIN_AUDIENCE,
   popularity,
-  risingScore,
+  releasePoints,
   Signals,
   spreadAuthors,
   total,
@@ -166,13 +167,51 @@ describe('hub scoring', () => {
     });
   });
 
-  describe('risingScore', () => {
-    it('divides the activity by the square root of the days a game has been out', () => {
-      expect(risingScore(12, 9)).toBe(4);
+  describe('heroScore', () => {
+    it('counts nearly ten times what a game scores once it has been out a day', () => {
+      expect(heroScore(12, 1)).toBeCloseTo(12 * (1 + 9 * 0.5 ** (1 / 7)));
     });
 
-    it('treats a game out for less than a day as out for one', () => {
-      expect(risingScore(12, 0.2)).toBe(12);
+    it('halves that lift every week a game has been out', () => {
+      expect(heroScore(12, 7)).toBeCloseTo(12 * 5.5);
+      expect(heroScore(12, 14)).toBeCloseTo(12 * 3.25);
+    });
+
+    it('leaves a game long out the score it has', () => {
+      expect(heroScore(12, 365)).toBeCloseTo(12);
+    });
+
+    it('multiplies nothing for a game out for less than a day', () => {
+      expect(heroScore(12, 0.9)).toBe(12);
+      expect(heroScore(12, -0.2)).toBe(12);
+    });
+  });
+
+  describe('releasePoints', () => {
+    it('is four times the best score of the day the instant a game comes out', () => {
+      expect(releasePoints(0, 100)).toBe(400);
+      expect(releasePoints(-0.3, 100)).toBe(400);
+    });
+
+    it('is still something on a hub where nothing scores', () => {
+      expect(releasePoints(0, 0)).toBe(4);
+    });
+
+    it('is less every hour of the first day, and half after it', () => {
+      const hourly = Array.from({ length: 25 }, (_, hour) => releasePoints(hour / 24, 100));
+
+      for (let hour = 1; hour <= 24; hour++) {
+        expect(hourly[hour]).toBeLessThan(hourly[hour - 1]!);
+      }
+      expect(releasePoints(3 / 24, 100)).toBeCloseTo(366.8, 1);
+      expect(releasePoints(1, 100)).toBe(200);
+    });
+
+    it('halves again every day after, and is nothing after a week', () => {
+      expect(releasePoints(2, 100)).toBe(100);
+      expect(releasePoints(3, 100)).toBe(50);
+      expect(releasePoints(6.9, 100)).toBeGreaterThan(0);
+      expect(releasePoints(7, 100)).toBe(0);
     });
   });
 

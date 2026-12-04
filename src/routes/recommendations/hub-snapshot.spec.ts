@@ -82,7 +82,6 @@ describe('composeSnapshot', () => {
     const today = composeSnapshot(candidates, [], DAY, null);
     const tomorrow = composeSnapshot(candidates, [], NEXT_DAY, today);
 
-    expect(firstPage(tomorrow.rising)).not.toEqual(firstPage(today.rising));
     expect(firstPage(tomorrow.tags[0]!.games)).not.toEqual(firstPage(today.tags[0]!.games));
   });
 
@@ -175,39 +174,63 @@ describe('composeSnapshot', () => {
 
   it('halves the chances of the game that opened a shelf the day before', () => {
     const openers = consecutiveDays(
-      catalogue(2, () => ({ daysOut: 10 })),
+      catalogue(3, () => ({ tags: ['arcade'] })),
       600,
-    ).map((snapshot) => snapshot.rising[0]);
+    ).map((snapshot) => snapshot.tags[0]!.games[0]);
     const repeats = openers.filter(
       (opener, index) => index > 0 && opener === openers[index - 1],
     ).length;
 
-    // Two games of equal weight: one opens again a day in two without the penalty, one in three
-    // with it.
-    expect(repeats).toBeGreaterThan(160);
-    expect(repeats).toBeLessThan(240);
+    // Three games of equal weight: one opens again a day in three without the penalty, one in
+    // five with it.
+    expect(repeats).toBeGreaterThan(90);
+    expect(repeats).toBeLessThan(150);
   });
 
-  it('lists as new and rising only the games out for thirty days at most', () => {
-    const candidates = [
-      game(1, { daysOut: 30 }),
-      game(2, { daysOut: 30.5 }),
-      game(3, { daysOut: 2 }),
-    ];
+  describe('hero', () => {
+    const heroOf = (candidates: HubCandidate[]): string[] =>
+      composeSnapshot(candidates, [], DAY, null).hero.map(({ id }) => id);
 
-    expect([...composeSnapshot(candidates, [], DAY, null).rising].sort()).toEqual(games(1, 3));
-  });
+    it('ranks a game just out ahead of one long out that moves more, the same way the next day', () => {
+      const candidates = [
+        game(1, { trending: 50, daysOut: 200 }),
+        game(2, { trending: 20, daysOut: 9 }),
+        game(3, { trending: 10, daysOut: 40 }),
+      ];
 
-  it('puts a new game that rises ahead of one that does not', () => {
-    const candidates = [
-      game(1, { daysOut: 4, activity: 0 }),
-      game(2, { daysOut: 4, activity: 40 }),
-      game(3, { daysOut: 4, activity: 0 }),
-    ];
+      const today = composeSnapshot(candidates, [], DAY, null);
 
-    for (const snapshot of consecutiveDays(candidates, 20)) {
-      expect(snapshot.rising[0]).toBe(uuidOf(2));
-    }
+      expect(today.hero.map(({ id }) => id)).toEqual(games(2, 1, 3));
+      expect(composeSnapshot(candidates, [], NEXT_DAY, today).hero).toEqual(today.hero);
+    });
+
+    it('ranks ahead of every game played one that came out hours before and nobody played yet', () => {
+      expect(
+        heroOf([game(1, { trending: 60, daysOut: 3 }), game(2, { trending: 0, daysOut: 0.2 })]),
+      ).toEqual(games(2, 1));
+    });
+
+    it('leaves out a game out for a week that does not trend', () => {
+      expect(heroOf([game(1, { trending: 0, daysOut: 7 }), game(2)])).toEqual(games(2));
+    });
+
+    it('keeps what a game scores without the points of its release, which move by the hour', () => {
+      const { hero } = composeSnapshot(
+        [game(1, { trending: 8, daysOut: 0.5 }), game(2, { trending: 8, daysOut: 7 })],
+        [],
+        DAY,
+        null,
+      );
+
+      expect(hero).toEqual([
+        { id: uuidOf(1), authorId: uuidOf(1001), score: 8, daysOut: 0.5 },
+        { id: uuidOf(2), authorId: uuidOf(1002), score: 44, daysOut: 7 },
+      ]);
+    });
+
+    it('keeps a page of games to choose from', () => {
+      expect(heroOf(catalogue(40))).toHaveLength(HUB_SHELF_SIZE);
+    });
   });
 
   describe('tag shelves', () => {
@@ -264,7 +287,7 @@ describe('composeSnapshot', () => {
     expect(composeSnapshot([], [], DAY, null)).toEqual({
       popular: { '7d': [], '30d': [], '90d': [], '365d': [] },
       trending: [],
-      rising: [],
+      hero: [],
       tags: [],
       collections: { total: 0, ids: [] },
     });

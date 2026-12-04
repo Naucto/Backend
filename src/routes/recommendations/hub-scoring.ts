@@ -3,7 +3,7 @@ import { createHash } from 'crypto';
 /** Days after which something a player did weighs half as much. */
 const HALF_LIFE_DAYS = 3;
 
-/** Whole days of signals behind "trending" and "new and rising". */
+/** Whole days of signals behind "trending". */
 export const TRENDING_WINDOW_DAYS = 7;
 
 /** Weeks before the trending window that say what a usual week of a game is. */
@@ -13,7 +13,25 @@ const USUAL_WEEKS = 3;
 export const USUAL_DEPTH_DAYS = TRENDING_WINDOW_DAYS + 7 * USUAL_WEEKS;
 
 /** A game stops being new this many days after it first reached the hub. */
-export const RISING_MAX_AGE_DAYS = 30;
+export const NEW_MAX_AGE_DAYS = 30;
+
+/** How many times its score a game counts for on the hero once it has been out a day. */
+const NEW_LIFT_MAX = 10;
+
+/** Days out after which what a new game is lifted by is half what it was. */
+const NEW_LIFT_HALF_LIFE_DAYS = 7;
+
+/**
+ * How many times the best score of the day a game is given the instant it comes out. At four, a
+ * game out for less than a day still holds twice that score with nobody having played it.
+ */
+const RELEASE_LEAD = 4;
+
+/** Hours out after which those points are half what they were. */
+const RELEASE_POINTS_HALF_LIFE_HOURS = 24;
+
+/** Days out after which a game has none of them left. */
+const RELEASE_POINTS_DAYS = 7;
 
 /** What the game that opened a shelf yesterday keeps of its weight today. */
 export const REPEAT_OPENER_WEIGHT = 0.5;
@@ -152,9 +170,37 @@ export function trending(days: AgedSignals[], players: number): number {
   return activity(week) * Math.min(Math.max(momentum, 1 / MOMENTUM_MAX), MOMENTUM_MAX);
 }
 
-/** Activity against the time a game has been out: a newer game rises on less. */
-export function risingScore(activityScore: number, daysOut: number): number {
-  return activityScore / Math.sqrt(Math.max(daysOut, 1));
+/**
+ * What a game scores for the hero from what players did: how much it moves now, counted up to
+ * `NEW_LIFT_MAX` times once it has been out a day and less every day after, down to once for a
+ * game long out. Under a day out it is not multiplied: so few hours of play say too little to
+ * count many times, and `releasePoints` is what puts it forward then.
+ */
+export function heroScore(trendingScore: number, daysOut: number): number {
+  if (daysOut < 1) {
+    return trendingScore;
+  }
+
+  return trendingScore * (1 + (NEW_LIFT_MAX - 1) * 0.5 ** (daysOut / NEW_LIFT_HALF_LIFE_DAYS));
+}
+
+/**
+ * What a game is given on the hero for having come out, added to its score: the most the instant
+ * it is out, less every hour, half of it left after a day and half of that after each day more,
+ * nothing after `RELEASE_POINTS_DAYS`. The points are counted in `best`, the best score of the
+ * day, so they weigh the same however much the hub is played. They move by the hour, so they are
+ * read when the hub is asked for and not kept with the day.
+ */
+export function releasePoints(daysOut: number, best: number): number {
+  if (daysOut >= RELEASE_POINTS_DAYS) {
+    return 0;
+  }
+
+  return (
+    RELEASE_LEAD *
+    Math.max(best, 1) *
+    0.5 ** ((Math.max(daysOut, 0) * 24) / RELEASE_POINTS_HALF_LIFE_HOURS)
+  );
 }
 
 /**

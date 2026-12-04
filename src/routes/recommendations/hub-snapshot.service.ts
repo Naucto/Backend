@@ -38,7 +38,7 @@ const CATCH_UP_DELAY_MS = 10_000;
  * Bumped when a day is drawn by other rules or kept in another shape. A row of an earlier version
  * is not read: the day in progress is drawn again, and the day before it rests no opener.
  */
-const SNAPSHOT_VERSION = 2;
+const SNAPSHOT_VERSION = 4;
 
 /** Every span the distinct players of a game are counted over. */
 const SPANS = [...new Set([...Object.values(PERIOD_DAYS), TRENDING_WINDOW_DAYS])];

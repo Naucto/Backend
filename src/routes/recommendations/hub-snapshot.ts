@@ -2,9 +2,9 @@ import { compareIds } from '../../common/ids';
 import { HUB_COLLECTION_MIN_GAMES, HUB_COLLECTIONS_SIZE, HUB_SHELF_SIZE } from './hub-limits';
 import { HUB_PERIODS, HubPeriod } from './hub-period';
 import {
+  heroScore,
+  releasePoints,
   REPEAT_OPENER_WEIGHT,
-  RISING_MAX_AGE_DAYS,
-  risingScore,
   spreadAuthors,
   weightedOrder,
 } from './hub-scoring';
@@ -61,8 +61,8 @@ export interface HubSnapshotPayload {
   popular: Record<HubPeriod, string[]>;
   /** The games that move most now, the best first. */
   trending: string[];
-  /** New and rising, which only the hero draws from. */
-  rising: string[];
+  /** The games the hero chooses from: a page of them, the best when the day starts first. */
+  hero: HeroCandidate[];
   /** The tag shelves of the day, in the order the page offers them. */
   tags: (ShelfPool & { tag: string })[];
   /**
@@ -70,6 +70,16 @@ export interface HubSnapshotPayload {
    * the shelf shows are kept, so one that leaves during the day has another to take its place.
    */
   collections: { total: number; ids: string[] };
+}
+
+/** A game the hero may stack, as the day keeps it. */
+export interface HeroCandidate {
+  id: string;
+  authorId: string;
+  /** What players did with it, lifted by how lately it came out. */
+  score: number;
+  /** Days since it first reached the hub when the day starts; under zero when it came out since. */
+  daysOut: number;
 }
 
 type Scored = { id: string; authorId: string; score: number };
@@ -130,7 +140,7 @@ export function composeSnapshot(
   games: HubCandidate[],
   collections: HubCollectionCandidate[],
   day: string,
-  yesterday: Pick<HubSnapshotPayload, 'rising' | 'tags' | 'collections'> | null,
+  yesterday: Pick<HubSnapshotPayload, 'tags' | 'collections'> | null,
 ): HubSnapshotPayload {
   const seed = (shelf: string): string => `${day}:${shelf}`;
   const paged = (ordered: Scored[]): string[] =>
@@ -143,15 +153,23 @@ export function composeSnapshot(
     ]),
   ) as Record<HubPeriod, string[]>;
   const trending = ranked(games, (game) => game.trending, TRENDING_PAGES);
-  const rising = paged(
-    drawPool(
-      games
-        .filter((game) => game.daysOut <= RISING_MAX_AGE_DAYS)
-        .map((game) => ({ ...game, score: risingScore(game.activity, game.daysOut) })),
-      seed('rising'),
-      yesterday?.rising[0],
-    ),
+  const heroCandidates = new Map(
+    games.map((game): [string, HeroCandidate] => [
+      game.id,
+      {
+        id: game.id,
+        authorId: game.authorId,
+        score: heroScore(game.trending, game.daysOut),
+        daysOut: game.daysOut,
+      },
+    ]),
   );
+  const best = Math.max(0, ...[...heroCandidates.values()].map((game) => game.score));
+  const hero = ranked(
+    games,
+    (game) => (heroCandidates.get(game.id)?.score ?? 0) + releasePoints(game.daysOut, best),
+    1,
+  ).flatMap((id) => heroCandidates.get(id) ?? []);
 
   const tagged = new Map<string, HubCandidate[]>();
   for (const game of games) {
@@ -208,7 +226,7 @@ export function composeSnapshot(
   return {
     popular,
     trending,
-    rising,
+    hero,
     tags,
     collections: {
       total: collections.length,

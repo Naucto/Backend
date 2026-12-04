@@ -42,7 +42,7 @@ const viewed = (game: number, ageDays: number, count: number): View[] =>
   Array.from({ length: count }, (_, viewer) => ({ game, viewerKey: `v:${viewer}`, ageDays }));
 
 /** The version a row is written under. */
-const VERSION = 2;
+const VERSION = 4;
 
 describe('HubSnapshotService', () => {
   /** The snapshot rows the table holds, by the millisecond of their day. */
@@ -310,10 +310,10 @@ describe('HubSnapshotService', () => {
       expect(payload.tags).toEqual([expect.objectContaining({ tag: 'arcade', total: 3 })]);
     });
 
-    it('counts a game as new from its first publication, not from its latest release', async () => {
+    it('counts the days a game is out from its first publication, not from its latest release', async () => {
       prisma.project.findMany.mockResolvedValue([
-        catalogued(1),
-        catalogued(2, {
+        catalogued(3),
+        catalogued(5, {
           firstPublishedAt: new Date('2026-09-01T00:00:00Z'),
           publishedAt: new Date('2026-11-19T00:00:00Z'),
         }),
@@ -321,8 +321,13 @@ describe('HubSnapshotService', () => {
 
       await service.refresh(NOW);
 
-      const payload = rows.get(TODAY.getTime())?.payload as { rising: number[] };
-      expect(payload.rising).toEqual(games(1));
+      const payload = rows.get(TODAY.getTime())?.payload as {
+        hero: { id: string; daysOut: number }[];
+      };
+      expect(payload.hero.map((game) => [game.id, game.daysOut])).toEqual([
+        [uuidOf(3), 30],
+        [uuidOf(5), 80],
+      ]);
     });
 
     it('hands the vote the games that move most first', async () => {

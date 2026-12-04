@@ -482,6 +482,16 @@ on the client side only: the routes answer whatever the flag says.
 - Popular is ranked over four periods (`hub-period.ts`: a week, a month, three months, a year).
   The hub shows the month, and `GET /hub/shelves/popular?period=` pages any of them. Trending is
   the decayed activity of the week multiplied by how that week compares with the three before.
+- The hero is four games, the same for everyone at a given hour, one of an author while other
+  authors have one. A game scores its trending score, multiplied by how lately it first reached
+  the hub once it has been out a day (`heroScore`: nearly tenfold then, that lift halved every
+  week), plus the points of its release (`releasePoints`: four times the best score of the day
+  the instant it comes out, half of that left after a day and half again each day more, none
+  after a week). So a game out for hours leads before anyone played it, and one long out fills a
+  place only when little came out. The day keeps a page of candidates without those points, and
+  the feed adds them at the hour it is asked, with the games that came out since the day was
+  drawn: **the hero is the one part of the hub that is not fixed by the snapshot.** A slot says
+  `NEW_AND_RISING` for thirty days after a game came out, then `TRENDING`.
 - A day reads a year back. Views, likes, comments, saves and forks are kept that long. Raw
   analytics are not (`RAW_RETENTION_DAYS`): past them, plays by browsers that declined analytics
   are lost, and the time played is read from the daily `playtime_ms` rollups instead.
@@ -497,11 +507,9 @@ on the client side only: the routes answer whatever the flag says.
   pick whose game moderation withholds ends the next time it is read.
 - One computation of a day runs at a time (held in memory, one instance): two at once would each
   pick a game of the week.
-- Nothing personal is stored in a snapshot. "Continue", "your friends play" and "because you
-  played" are read per request, from `AnalyticsUserDaily` (rows exist only for an account whose
-  browser consented to analytics) and from the presence friends already see. "Continue" is the
-  reader's own project, so it may be one moderation withholds: its card then carries `hiddenAt`,
-  which is null on every other card.
+- Nothing personal is stored in a snapshot. The "your friends play" shelf is read per request, from
+  `AnalyticsUserDaily` (rows exist only for an account whose browser consented to analytics) and
+  from the presence friends already see.
 - A card is a `HubGameDto`, built field by field by `toHubGame`: spreading a project row would hand
   out its content size and release hash. Its `coverUrl` and `clipUrl` come from the row
   (`Project.coverVersion`, `Project.clipVersion`, written at upload); a list never asks the store
