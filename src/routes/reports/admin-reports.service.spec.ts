@@ -3,12 +3,19 @@ import { NotFoundException } from '@nestjs/common';
 import { uuidOf } from '../../../test/uuid';
 import { ADMIN, USER, VIEWER } from '../../auth/access/roles';
 import { PrismaService } from '../../prisma/prisma.service';
+import { S3DeleteFileException } from '../s3/s3.error';
 import { S3Service } from '../s3/s3.service';
 import { AdminReportsService } from './admin-reports.service';
 
 describe('AdminReportsService', () => {
   const prisma = {
-    report: { count: jest.fn(), findMany: jest.fn(), findUnique: jest.fn(), updateMany: jest.fn() },
+    report: {
+      count: jest.fn(),
+      findMany: jest.fn(),
+      findUnique: jest.fn(),
+      updateMany: jest.fn(),
+      deleteMany: jest.fn(),
+    },
     project: { findMany: jest.fn() },
     $transaction: jest.fn((queries: Promise<unknown>[]) => Promise.all(queries)),
   };
@@ -55,6 +62,7 @@ describe('AdminReportsService', () => {
     stack: null,
     occurrences: [],
   };
+  const s3 = { deleteFile: jest.fn() };
   let service: AdminReportsService;
 
   beforeEach(() => {
@@ -64,7 +72,7 @@ describe('AdminReportsService', () => {
     ]);
     service = new AdminReportsService(
       prisma as unknown as PrismaService,
-      {} as unknown as S3Service,
+      s3 as unknown as S3Service,
     );
   });
 
@@ -147,6 +155,43 @@ describe('AdminReportsService', () => {
       where: { id: uuidOf(5) },
       data: { adminNote: null },
     });
+  });
+
+  it('deletes a report, and its screenshot before it', async () => {
+    const steps: string[] = [];
+    prisma.report.findUnique.mockResolvedValue({ screenshotKey: 'reports/7/screenshot.png' });
+    s3.deleteFile.mockImplementation(() => Promise.resolve(steps.push('file')));
+    prisma.report.deleteMany.mockImplementation(() => Promise.resolve(steps.push('row')));
+
+    await service.remove(uuidOf(7));
+
+    expect(s3.deleteFile).toHaveBeenCalledWith({ key: 'reports/7/screenshot.png' });
+    expect(prisma.report.deleteMany).toHaveBeenCalledWith({ where: { id: uuidOf(7) } });
+    expect(steps).toEqual(['file', 'row']);
+  });
+
+  it('keeps a report whose screenshot could not be deleted', async () => {
+    prisma.report.findUnique.mockResolvedValue({ screenshotKey: 'reports/7/screenshot.png' });
+    s3.deleteFile.mockRejectedValue(new S3DeleteFileException('bucket', 'key', null));
+
+    await expect(service.remove(uuidOf(7))).rejects.toBeInstanceOf(S3DeleteFileException);
+    expect(prisma.report.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('deletes a report that has no screenshot without asking the storage', async () => {
+    prisma.report.findUnique.mockResolvedValue({ screenshotKey: null });
+
+    await service.remove(uuidOf(5));
+
+    expect(s3.deleteFile).not.toHaveBeenCalled();
+    expect(prisma.report.deleteMany).toHaveBeenCalledWith({ where: { id: uuidOf(5) } });
+  });
+
+  it('answers 404 for the delete of a report that does not exist', async () => {
+    prisma.report.findUnique.mockResolvedValue(null);
+
+    await expect(service.remove(uuidOf(99))).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.report.deleteMany).not.toHaveBeenCalled();
   });
 
   it('sums ratings up by score and by role, period by period', async () => {
