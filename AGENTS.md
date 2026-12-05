@@ -372,6 +372,10 @@ order is a property of the key, and nothing an answer relies on:
 - Ratings, bug reports and crashes are all one `Report` row, told apart by `kind`. The fields of the
   other kinds stay null, and every kind shares the status, the note of the team and the admin
   routes under `/admin/reports`.
+- An admin deletes a report for good (`DELETE /admin/reports/:id`), a duplicate for instance. Its
+  screenshot goes first, so a failure leaves a report to delete again and never a file nothing
+  names. A bug report it was followed by stays, without its rating. A rating deleted leaves
+  `FeedbackPrompt` as it was: the account is not asked again.
 - A rating is 1 to 10 with optional "liked" and "improve" comments, plus reasons under 5. It needs
   an account, and the person says in the form whether they mostly play or mostly create (`role`).
 - The rating prompt asks an account once. An answer or a refusal ends it, and "not now" snoozes it

@@ -1,7 +1,9 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
   HttpStatus,
   Logger,
   Param,
@@ -103,6 +105,16 @@ export class AdminReportsController {
       { status: dto.status, adminNote: dto.adminNote },
       parseRole(req.user.role),
     );
+  }
+
+  @Delete(':id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Delete a report for good, with its screenshot' })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiResponse({ status: HttpStatus.NO_CONTENT })
+  @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'No such report' })
+  remove(@Param('id', ParseIdPipe) id: string): Promise<void> {
+    return this.reports.remove(id);
   }
 
   @Get(':id/screenshot')
