@@ -2,11 +2,8 @@ import { HttpStatus } from '@nestjs/common';
 import { ApiProperty } from '@nestjs/swagger';
 
 import { PROJECT_BLOB_MAX_BYTES, PROJECT_CONTENT_MAX_BYTES } from '../content-size';
-import { CHECKPOINT_LIMIT_CODE, PROJECT_TOO_LARGE_CODE } from '../project.error';
-import {
-  PROJECT_DEFAULT_MAX_AUTOSAVES,
-  PROJECT_DEFAULT_MAX_CHECKPOINTS,
-} from './project-field-limits';
+import { PROJECT_TOO_LARGE_CODE } from '../project.error';
+import { PROJECT_DEFAULT_MAX_VERSIONS } from './project-field-limits';
 
 export class ContentSizeBreakdownDto {
   @ApiProperty({ example: 2048, description: 'UTF-8 bytes of Lua source' })
@@ -54,44 +51,11 @@ export class ProjectLimitsDto {
   maxBlobBytes!: number;
 
   @ApiProperty({
-    example: PROJECT_DEFAULT_MAX_CHECKPOINTS,
-    description: 'Named versions a project may hold; saving under an existing name rewrites it',
+    example: PROJECT_DEFAULT_MAX_VERSIONS,
+    description:
+      'Versions a project keeps, autosaves and named ones together; past it the oldest autosave goes first, then the oldest named version',
   })
-  maxCheckpoints!: number;
-
-  @ApiProperty({
-    example: PROJECT_DEFAULT_MAX_AUTOSAVES,
-    description: 'Autosave slots kept per project, oldest pruned',
-  })
-  maxAutosaves!: number;
-}
-
-export class CheckpointLimitDto {
-  @ApiProperty({ example: HttpStatus.BAD_REQUEST })
-  statusCode!: number;
-
-  @ApiProperty({ example: 'Bad Request' })
-  error!: string;
-
-  @ApiProperty({ example: CHECKPOINT_LIMIT_CODE })
-  code!: string;
-
-  @ApiProperty({
-    example: `${PROJECT_DEFAULT_MAX_CHECKPOINTS} versions out of ${PROJECT_DEFAULT_MAX_CHECKPOINTS} - delete one to save another`,
-  })
-  message!: string;
-
-  @ApiProperty({
-    example: PROJECT_DEFAULT_MAX_CHECKPOINTS,
-    description: 'Named versions the project holds',
-  })
-  count!: number;
-
-  @ApiProperty({
-    example: PROJECT_DEFAULT_MAX_CHECKPOINTS,
-    description: 'Named versions it may hold',
-  })
-  max!: number;
+  maxVersions!: number;
 }
 
 export class ProjectSizeDto {

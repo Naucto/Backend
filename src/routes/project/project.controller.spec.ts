@@ -107,9 +107,8 @@ describe('project controllers', () => {
     jest.resetAllMocks();
     withEnv({
       JWT_SECRET: 'jwt-secret',
-      S3_MAX_AUTO_HISTORY_VERSION: '5',
+      S3_MAX_VERSIONS: '10',
       S3_AUTO_HISTORY_DELAY: '10',
-      S3_MAX_CHECKPOINTS: '5',
     });
     edge.getCDNUrl.mockImplementation((key: string) => `https://cdn.test/${key}`);
     // The signed-in user collaborates on, and created, one project only.
