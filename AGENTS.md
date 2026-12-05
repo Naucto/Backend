@@ -618,6 +618,10 @@ Development data has one way in, `npm run seed:dev` (`prisma/seed-dev.ts`). What
 needs in order to be tried locally is added there, or in a `seed-dev-<part>.ts` it calls, never
 as a script of its own that the next person has to know about.
 
+**Versions** — a change bumps no version: not `package.json`, not `client/package.json`, not
+even when the contract changes. Both stand at 1.0.0 and move only when the team cuts a release,
+in a commit that does nothing else. A feature or a fix that also moves a version is sent back.
+
 **Commits / branches** — see `CONTRIBUTING.md` (branch = Jira key; commit = `[PART] [TYPE] Message`).
 
 ## Security
@@ -661,11 +665,12 @@ See `SECURITY.md` for the disclosure policy. Rules for agents and contributors:
   them.** `npm run generate:swagger` boots the app to read the `@nestjs/swagger` decorators;
   `npm run client:build` runs it, then `@hey-api/openapi-ts` + `tsc`, and builds
   the client that `.github/workflows/api-client.yml` publishes to GitHub Packages (tags
-  `api-client/vX.Y.Z` → `latest`, `main` → `next`, PRs → `pr-N`). Bump `client/package.json`
-  `version` when the contract changes. The API contract is defined by controllers + DTOs + Swagger
-  decorators; the frontend consumes `@naucto/api-client`. **Annotate new/changed endpoints**
-  (`@ApiTags`, `@ApiOperation`, `@ApiResponse`, typed DTOs) or the generated client will be wrong;
-  `contract-coverage.spec.ts` fails on a route that has no summary, tag or declared answer.
+  `api-client/vX.Y.Z` → `latest`, `main` → `next`, PRs → `pr-N`). A change of the contract does
+  not bump `client/package.json` (see _Versions_ under Conventions). The API contract is defined
+  by controllers + DTOs + Swagger decorators; the frontend consumes `@naucto/api-client`.
+  **Annotate new/changed endpoints** (`@ApiTags`, `@ApiOperation`, `@ApiResponse`, typed DTOs) or
+  the generated client will be wrong; `contract-coverage.spec.ts` fails on a route that has no
+  summary, tag or declared answer.
 - Swagger generation runs with a **stubbed env** (`tool/generate-swagger.ts`) so it works without
   real secrets. If generation breaks after adding a module that reads new env at construction
   time, add a stub there.
