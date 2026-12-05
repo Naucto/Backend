@@ -1,9 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayUnique,
   IsArray,
-  IsBase64,
   IsIn,
   IsInt,
   IsOptional,
@@ -116,52 +116,59 @@ export class AiReachableProjectDto {
   draftUpdatedAt!: Date | null;
 }
 
-/** A whole Yjs state, as base64. */
-const SNAPSHOT = {
-  description: 'A whole Yjs state of the game, as base64',
-  format: 'byte',
-} as const;
+/** A whole Yjs state of the game, as a multipart file: the server never reads inside it. */
+const STATE_FILE = { type: 'string', format: 'binary' } as const;
+
+/** A revision as a multipart field carries it: text, read as a number. */
+const revisionOf = ({ value }: { value: unknown }): unknown =>
+  typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+
+/** Categories as a multipart form sends them: repeated, or one comma-separated field. */
+const listOf = ({ value }: { value: unknown }): unknown => {
+  if (Array.isArray(value)) {
+    return value;
+  }
+  return typeof value === 'string' ? value.split(',').filter(Boolean) : value;
+};
 
 export class AiWorkspaceDto {
-  @ApiProperty({ description: 'Names the state read; a write must send it back' })
+  @ApiProperty({ description: 'Names the state read; a write must send it back. 0 before any' })
   revision!: number;
-  @ApiProperty({
-    ...SNAPSHOT,
-    type: String,
-    nullable: true,
-    description: 'What the assistant made; null before it wrote anything',
-  })
-  draft!: string | null;
-  @ApiProperty({
-    ...SNAPSHOT,
-    type: String,
-    nullable: true,
-    description: 'The user state the draft was made from',
-  })
-  base!: string | null;
-  @ApiProperty({ type: Date, nullable: true }) updatedAt!: Date | null;
+  @ApiProperty({ type: Date, nullable: true, description: 'Null before the assistant wrote' })
+  updatedAt!: Date | null;
 }
 
-export class AiWorkspaceReviewDto {
-  @ApiProperty() @IsInt() @Min(0) revision!: number;
+/** The two parts of a workspace a person can read. */
+export const AI_WORKSPACE_PARTS = ['draft', 'base'] as const;
+export type AiWorkspacePart = (typeof AI_WORKSPACE_PARTS)[number];
 
-  @ApiProperty({ ...SNAPSHOT, description: 'The open document once the kept changes are in it' })
-  @IsBase64()
-  base!: string;
+export class AiWorkspaceReviewDto {
+  @ApiProperty({ type: 'integer' })
+  @Transform(revisionOf)
+  @IsInt()
+  @Min(0)
+  revision!: number;
 
   @ApiProperty({
-    ...SNAPSHOT,
-    description: 'The same, with the changes still waiting: the next draft',
+    enum: AI_CATEGORIES,
+    isArray: true,
+    description: 'What the kept changes touched, repeated or comma-separated',
   })
-  @IsBase64()
-  draft!: string;
-
-  @ApiProperty({ enum: AI_CATEGORIES, isArray: true, description: 'What the kept changes touched' })
+  @Transform(listOf)
   @IsArray()
   @ArrayUnique()
   @ArrayMaxSize(AI_CATEGORIES.length)
   @IsIn(AI_CATEGORIES, { each: true })
   categories!: AiCategory[];
+
+  @ApiProperty({ ...STATE_FILE, description: 'The open document once the kept changes are in it' })
+  base?: unknown;
+
+  @ApiProperty({
+    ...STATE_FILE,
+    description: 'The same, with the changes still waiting: the next draft',
+  })
+  draft?: unknown;
 }
 
 export class AiSaveQueryDto {
@@ -171,25 +178,27 @@ export class AiSaveQueryDto {
   source?: AiSaveSource;
 }
 
+/** What a write answers: the revision it made, which the next write sends back. */
 export class AiSaveDto {
-  @ApiProperty({ enum: AI_SAVE_SOURCES }) source!: AiSaveSource;
   @ApiProperty() revision!: number;
-  @ApiProperty(SNAPSHOT) snapshot!: string;
   @ApiProperty({ type: Date, nullable: true }) updatedAt!: Date | null;
 }
 
 export class AiSaveWriteDto {
-  @ApiProperty() @IsInt() @Min(0) revision!: number;
+  @ApiProperty({ type: 'integer' })
+  @Transform(revisionOf)
+  @IsInt()
+  @Min(0)
+  revision!: number;
 
-  @ApiProperty(SNAPSHOT) @IsBase64() snapshot!: string;
+  @ApiProperty({ ...STATE_FILE, description: 'The new draft' })
+  draft?: unknown;
 
   @ApiPropertyOptional({
-    ...SNAPSHOT,
+    ...STATE_FILE,
     description: 'A new base, after the draft took in a user save',
   })
-  @IsOptional()
-  @IsBase64()
-  base?: string;
+  base?: unknown;
 }
 
 export class AiDeclarationCreateDto {

@@ -40,15 +40,17 @@ model AiDeviceCode {
   createdAt      DateTime  @default(now())
 }
 
-// The assistant's own copy of a project: `draft` is what it made, `base` the user state it started
-// from. Both are whole Yjs states. The editor sets the draft against the open document and takes
-// changes from it one at a time; the user's own saves are never written from here.
+// The assistant's own copy of a project: the draft it made and the user state it started from,
+// two game documents kept in the bucket like every other one, as opaque blobs. The editor sets the
+// draft against the open document and takes changes from it one at a time; the user's own saves
+// are never written from here.
 model AiWorkspace {
   projectId String   @id @db.Uuid
   // Every write names the revision it read, so two writers cannot overwrite each other unseen.
   revision  Int      @default(1)
-  base      Bytes
-  draft     Bytes
+  // Where each blob is: a write puts new ones beside the old, and only then points here.
+  draftKey  String
+  baseKey   String
   updatedAt DateTime @updatedAt
   project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
 }
