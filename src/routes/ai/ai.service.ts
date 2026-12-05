@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomInt } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 
 import {
   BadRequestException,
@@ -12,6 +12,7 @@ import {
 import { AiGrant, Prisma } from '@prisma/client';
 import { isUUID } from 'class-validator';
 
+import { AssistantGrant, hashToken } from '../../auth/assistant/assistant-tokens';
 import { getOptionalEnv } from '../../config/env';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -35,13 +36,10 @@ const DEVICE_CODE_SECONDS = 15 * 60;
 const ACCESS_SECONDS = 60 * 60;
 /** How often the waiting assistant may ask; faster is told to slow down. */
 const POLL_SECONDS = 5;
-/** How often `lastUsedAt` is written: every MCP call would write otherwise, and "roughly" will do. */
-const LAST_USED_EVERY_MS = 60_000;
 /** Letters a person cannot misread for one another: no 0/O, 1/I/L, 5/S, 2/Z, 8/B. */
 const CODE_ALPHABET = 'ACDEFGHJKMNPQRTUVWXY34679';
-const ACCESS = /^Bearer (naucto_at_[a-f0-9]{64})$/;
 
-const hash = (text: string): string => createHash('sha256').update(text).digest('hex');
+const hash = hashToken;
 const token = (kind: 'at' | 'rt' | 'dc'): string =>
   `naucto_${kind}_${randomBytes(32).toString('hex')}`;
 
@@ -272,22 +270,6 @@ export class AiService {
 
   // ---- what a request reaches ----------------------------------------------------------------
 
-  private async grantOf(authorization: string | undefined): Promise<AiGrant> {
-    const access = authorization?.match(ACCESS)?.[1];
-    const grant = access
-      ? await this.prisma.aiGrant.findUnique({ where: { accessTokenHash: hash(access) } })
-      : null;
-    if (!grant || grant.revokedAt || grant.accessExpiresAt.getTime() <= Date.now()) {
-      throw new UnauthorizedException();
-    }
-    if (!grant.lastUsedAt || Date.now() - grant.lastUsedAt.getTime() > LAST_USED_EVERY_MS) {
-      void this.prisma.aiGrant
-        .update({ where: { id: grant.id }, data: { lastUsedAt: new Date() } })
-        .catch(() => undefined);
-    }
-    return grant;
-  }
-
   private ownedBy(userId: string, projectHint?: string): Prisma.ProjectWhereInput {
     if (projectHint !== undefined && projectHint !== '' && !isUUID(projectHint)) {
       throw new UnauthorizedException('This connection does not reach that project');
@@ -300,12 +282,12 @@ export class AiService {
    * owns. With several and none named, the server will not guess.
    */
   async connection(
-    authorization?: string,
+    userId: string,
+    grant: AssistantGrant,
     projectHint?: string,
   ): Promise<AiConnection & AiConnectionDto> {
-    const grant = await this.grantOf(authorization);
     const reachable = await this.prisma.project.findMany({
-      where: this.ownedBy(grant.userId, projectHint),
+      where: this.ownedBy(userId, projectHint),
       select: { id: true, name: true },
       orderBy: { id: 'asc' },
       take: 2,
@@ -325,17 +307,16 @@ export class AiService {
     }
     return {
       projectId: project.id,
-      userId: grant.userId,
+      userId,
       name: project.name,
-      expiresAt: grant.accessExpiresAt,
+      expiresAt: grant.expiresAt,
     };
   }
 
   /** Every project the connection reaches, whatever project the request names. */
-  async reachable(authorization?: string): Promise<AiReachableProjectDto[]> {
-    const grant = await this.grantOf(authorization);
+  async reachable(userId: string): Promise<AiReachableProjectDto[]> {
     const projects = await this.prisma.project.findMany({
-      where: this.ownedBy(grant.userId),
+      where: this.ownedBy(userId),
       select: { id: true, name: true, aiWorkspace: { select: { updatedAt: true } } },
       orderBy: { id: 'asc' },
     });

@@ -1,3 +1,5 @@
+import { pipeline } from 'node:stream/promises';
+
 import {
   Body,
   Controller,
@@ -6,20 +8,36 @@ import {
   Headers,
   HttpCode,
   HttpStatus,
+  NotFoundException,
   Param,
+  ParseEnumPipe,
   Post,
   Query,
   Req,
+  Res,
+  UnprocessableEntityException,
+  UploadedFiles,
 } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBody,
+  ApiOperation,
+  ApiParam,
+  ApiProduces,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import { Response } from 'express';
 
-import { Public, RequiresAuth } from '../../auth/access/access.decorators';
-import { RequestWithUser } from '../../auth/auth.types';
+import { Public, RequiresAssistant, RequiresAuth } from '../../auth/access/access.decorators';
+import { RequestFromAssistant, RequestWithUser } from '../../auth/auth.types';
 import { ParseIdPipe } from '../../common/pipes/parse-id.pipe';
+import { GameBlobsUpload } from '../project/game-blob-upload.decorator';
+import { DownloadedFile } from '../s3/s3.interface';
 import { AiService, AiTokenError } from './ai.service';
 import { AiProvenanceService } from './ai-provenance.service';
-import { AiWorkspaceService } from './ai-workspace.service';
+import { AiWorkspaceService, GameBlob } from './ai-workspace.service';
 import {
+  AI_WORKSPACE_PARTS,
   AiConnectionDto,
   AiDeclarationCreateDto,
   AiDeclarationDto,
@@ -36,8 +54,39 @@ import {
   AiTokenErrorDto,
   AiTokenRequestDto,
   AiWorkspaceDto,
+  AiWorkspacePart,
   AiWorkspaceReviewDto,
 } from './dto/ai.dto';
+
+type StateFiles = Partial<Record<'draft' | 'base', Express.Multer.File[]>>;
+
+/** A file field a request must carry, as the other game uploads ask for theirs. */
+function required(files: StateFiles | undefined, name: 'draft' | 'base'): GameBlob {
+  const [file] = files?.[name] ?? [];
+  if (!file) {
+    throw new UnprocessableEntityException(`The ${name} file is required`);
+  }
+  return file;
+}
+
+/** A game document sent back as it is kept: bytes the server never read. */
+async function sendState(
+  res: Response,
+  file: DownloadedFile,
+  headers: Record<string, string> = {},
+): Promise<void> {
+  res.set({
+    'Content-Type': 'application/octet-stream',
+    'Content-Length': String(file.contentLength),
+    'Cache-Control': 'no-store',
+    ...headers,
+  });
+  await pipeline(file.body, res);
+}
+
+const BINARY = {
+  'application/octet-stream': { schema: { type: 'string', format: 'binary' } },
+} as const;
 
 /**
  * The OAuth device flow an assistant connects with (RFC 8628): public to the session guard, since
@@ -147,7 +196,7 @@ export class AiProjectController {
   ) {}
 
   @Get('workspace')
-  @ApiOperation({ summary: 'What the assistant made, to set against the open document' })
+  @ApiOperation({ summary: 'Where the assistant’s workspace stands: the revision a review names' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiResponse({ status: HttpStatus.OK, type: AiWorkspaceDto })
   @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'Not a project of the caller’s' })
@@ -158,11 +207,35 @@ export class AiProjectController {
     return this.workspace.forEditor(id, req.user.id);
   }
 
+  @Get('workspace/:part')
+  @ApiOperation({
+    summary: 'What the assistant made (`draft`), or the user state it started from (`base`)',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiParam({ name: 'part', enum: AI_WORKSPACE_PARTS })
+  @ApiProduces('application/octet-stream')
+  @ApiResponse({ status: HttpStatus.OK, content: BINARY })
+  @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'The assistant wrote nothing yet' })
+  async workspacePart(
+    @Req() req: RequestWithUser,
+    @Param('id', ParseIdPipe) id: string,
+    @Param('part', new ParseEnumPipe(AI_WORKSPACE_PARTS)) part: AiWorkspacePart,
+    @Res() res: Response,
+  ): Promise<void> {
+    const file = await this.workspace.partForEditor(id, req.user.id, part);
+    if (!file) {
+      throw new NotFoundException('The assistant wrote nothing yet');
+    }
+    await sendState(res, file);
+  }
+
   @Post('workspace/review')
+  @GameBlobsUpload(['base', 'draft'])
   @ApiOperation({
     summary: 'Hand back the document with the kept changes in it, and the changes still waiting',
   })
   @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiBody({ type: AiWorkspaceReviewDto })
   @ApiResponse({ status: HttpStatus.CREATED, type: AiWorkspaceDto })
   @ApiResponse({
     status: HttpStatus.CONFLICT,
@@ -172,11 +245,12 @@ export class AiProjectController {
     @Req() req: RequestWithUser,
     @Param('id', ParseIdPipe) id: string,
     @Body() dto: AiWorkspaceReviewDto,
+    @UploadedFiles() files?: StateFiles,
   ): Promise<AiWorkspaceDto> {
     return this.workspace.review(id, req.user.id, {
       revision: dto.revision,
-      base: dto.base,
-      draft: dto.draft,
+      base: required(files, 'base'),
+      draft: required(files, 'draft'),
       categories: dto.categories,
     });
   }
@@ -206,60 +280,83 @@ export class AiProjectController {
 }
 
 /**
- * The Naucto MCP's routes. Public to the session guard only: every handler authenticates an
- * assistant's access token, which no other route takes, and `X-Naucto-Project` names the project.
+ * The Naucto MCP's routes, and the only ones an assistant's access token opens: the application's
+ * guard verifies it and refuses the account behind it as it would in person. `X-Naucto-Project`
+ * names the project.
  */
 @ApiTags('ai-mcp')
 @Controller('ai/mcp')
-@Public()
+@RequiresAssistant()
 export class AiMcpController {
   constructor(
     private readonly ai: AiService,
     private readonly workspace: AiWorkspaceService,
   ) {}
 
+  private connectionOf(
+    req: RequestFromAssistant,
+    project?: string,
+  ): ReturnType<AiService['connection']> {
+    return this.ai.connection(req.user.id, req.authInfo.assistantGrant, project);
+  }
+
   @Get('connection')
   @ApiOperation({ summary: 'The project a key and X-Naucto-Project point at' })
   @ApiResponse({ status: HttpStatus.OK, type: AiConnectionDto })
   async connection(
-    @Headers('authorization') auth?: string,
+    @Req() req: RequestFromAssistant,
     @Headers('x-naucto-project') project?: string,
   ): Promise<AiConnectionDto> {
-    const { projectId, userId, name, expiresAt } = await this.ai.connection(auth, project);
+    const { projectId, userId, name, expiresAt } = await this.connectionOf(req, project);
     return { projectId, userId, name, expiresAt };
   }
 
   @Get('projects')
   @ApiOperation({ summary: 'Every project the key reaches' })
   @ApiResponse({ status: HttpStatus.OK, type: [AiReachableProjectDto] })
-  async projects(@Headers('authorization') auth?: string): Promise<AiReachableProjectDto[]> {
-    return this.ai.reachable(auth);
+  async projects(@Req() req: RequestFromAssistant): Promise<AiReachableProjectDto[]> {
+    return this.ai.reachable(req.user.id);
   }
 
   @Get('workspace')
   @ApiOperation({
     summary: 'The assistant’s draft, the base it started from, or the latest user save',
+    description: 'The revision the next write names is in `X-Naucto-Revision`.',
   })
-  @ApiResponse({ status: HttpStatus.OK, type: AiSaveDto })
+  @ApiProduces('application/octet-stream')
+  @ApiResponse({ status: HttpStatus.OK, content: BINARY })
   async read(
+    @Req() req: RequestFromAssistant,
     @Query() query: AiSaveQueryDto,
-    @Headers('authorization') auth?: string,
+    @Res() res: Response,
     @Headers('x-naucto-project') project?: string,
-  ): Promise<AiSaveDto> {
-    const { projectId } = await this.ai.connection(auth, project);
-    return this.workspace.read(projectId, query.source);
+  ): Promise<void> {
+    const { projectId } = await this.connectionOf(req, project);
+    const { file, revision, updatedAt } = await this.workspace.read(projectId, query.source);
+    await sendState(res, file, {
+      'X-Naucto-Revision': String(revision),
+      'X-Naucto-Updated-At': updatedAt.toISOString(),
+    });
   }
 
   @Post('workspace')
+  @GameBlobsUpload(['draft', 'base'])
   @ApiOperation({ summary: 'Write the assistant’s draft; never the user’s project' })
+  @ApiBody({ type: AiSaveWriteDto })
   @ApiResponse({ status: HttpStatus.CREATED, type: AiSaveDto })
   @ApiResponse({ status: HttpStatus.CONFLICT, description: 'Written since it was read' })
   async write(
+    @Req() req: RequestFromAssistant,
     @Body() dto: AiSaveWriteDto,
-    @Headers('authorization') auth?: string,
+    @UploadedFiles() files?: StateFiles,
     @Headers('x-naucto-project') project?: string,
   ): Promise<AiSaveDto> {
-    const { projectId } = await this.ai.connection(auth, project);
-    return this.workspace.write(projectId, dto);
+    const { projectId } = await this.connectionOf(req, project);
+    const [base] = files?.base ?? [];
+    return this.workspace.write(projectId, {
+      revision: dto.revision,
+      draft: required(files, 'draft'),
+      ...(base ? { base } : {}),
+    });
   }
 }

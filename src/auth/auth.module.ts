@@ -4,6 +4,7 @@ import { PassportModule } from '@nestjs/passport';
 
 import { getEnv, getOptionalEnv } from '../config/env';
 import { UserModule } from '../routes/user/user.module';
+import { AssistantTokens } from './assistant/assistant-tokens';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { authLifetimes } from './auth.utils';
@@ -46,8 +47,15 @@ import { JwtStrategy } from './strategies/jwt.strategy';
       },
     }),
   ],
-  providers: [AuthService, GoogleAuthService, GithubAuthService, MicrosoftAuthService, JwtStrategy],
-  exports: [JwtModule, AuthService],
+  providers: [
+    AuthService,
+    GoogleAuthService,
+    GithubAuthService,
+    MicrosoftAuthService,
+    JwtStrategy,
+    AssistantTokens,
+  ],
+  exports: [JwtModule, AuthService, AssistantTokens],
   controllers: [AuthController],
 })
 export class AuthModule {}

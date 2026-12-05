@@ -3,7 +3,9 @@ import { createHash } from 'node:crypto';
 import { BadRequestException, ConflictException, UnauthorizedException } from '@nestjs/common';
 
 import { uuidOf } from '../../../test/uuid';
+import { AssistantTokens } from '../../auth/assistant/assistant-tokens';
 import { PrismaService } from '../../prisma/prisma.service';
+import { UserService } from '../user/user.service';
 import { AiService, AiTokenError } from './ai.service';
 
 const OWNER = uuidOf(1);
@@ -84,10 +86,20 @@ function memoryPrisma(): { prisma: PrismaService; codes: Row[]; grants: Row[]; p
 describe('AiService: connecting an assistant with a code', () => {
   let store: ReturnType<typeof memoryPrisma>;
   let service: AiService;
+  let tokens: AssistantTokens;
+  /** What the application's guard makes of a request an assistant sent, then the service. */
+  const connect = async (authorization: string, project?: string): Promise<unknown> => {
+    const { account, grant } = await tokens.verify(authorization);
+    return service.connection(account.id, grant, project);
+  };
 
   beforeEach(() => {
     store = memoryPrisma();
     service = new AiService(store.prisma);
+    const users = {
+      findOne: jest.fn(async (id: string) => ({ id, password: 'x', deletedAt: null })),
+    };
+    tokens = new AssistantTokens(store.prisma, users as unknown as UserService);
     store.projects.push({ id: uuidOf(5), name: 'Cave', userId: OWNER });
   });
 
@@ -116,7 +128,7 @@ describe('AiService: connecting an assistant with a code', () => {
     });
     await expect(service.exchangeDevice(asked.device_code)).rejects.toBeInstanceOf(AiTokenError);
 
-    await expect(service.connection(`Bearer ${tokens.access_token}`)).resolves.toMatchObject({
+    await expect(connect(`Bearer ${tokens.access_token}`)).resolves.toMatchObject({
       projectId: uuidOf(5),
       userId: OWNER,
     });
@@ -164,11 +176,11 @@ describe('AiService: connecting an assistant with a code', () => {
     await expect(service.refresh(first.refresh_token)).rejects.toMatchObject({
       code: 'invalid_grant',
     });
-    await expect(service.connection(`Bearer ${first.access_token}`)).rejects.toBeInstanceOf(
+    await expect(connect(`Bearer ${first.access_token}`)).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
     await service.revokeGrant(OWNER, store.grants[0]!.id);
-    await expect(service.connection(`Bearer ${second.access_token}`)).rejects.toBeInstanceOf(
+    await expect(connect(`Bearer ${second.access_token}`)).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
     await expect(service.refresh(second.refresh_token)).rejects.toMatchObject({
@@ -181,17 +193,13 @@ describe('AiService: connecting an assistant with a code', () => {
     const asked = await service.startDevice({});
     await service.answerDevice(asked.user_code, OWNER, true);
     const { access_token } = await service.exchangeDevice(asked.device_code);
-    await expect(service.connection(`Bearer ${access_token}`)).rejects.toBeInstanceOf(
-      ConflictException,
-    );
-    await expect(service.connection(`Bearer ${access_token}`, uuidOf(6))).resolves.toMatchObject({
+    await expect(connect(`Bearer ${access_token}`)).rejects.toBeInstanceOf(ConflictException);
+    await expect(connect(`Bearer ${access_token}`, uuidOf(6))).resolves.toMatchObject({
       projectId: uuidOf(6),
     });
-    await expect(service.connection(`Bearer ${access_token}`, uuidOf(9))).rejects.toBeInstanceOf(
+    await expect(connect(`Bearer ${access_token}`, uuidOf(9))).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
-    await expect(service.connection('Bearer some-jwt')).rejects.toBeInstanceOf(
-      UnauthorizedException,
-    );
+    await expect(connect('Bearer some-jwt')).rejects.toBeInstanceOf(UnauthorizedException);
   });
 });

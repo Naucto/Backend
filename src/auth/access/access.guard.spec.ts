@@ -6,6 +6,7 @@ import {
   NotFoundException,
   Post,
   Req,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
@@ -16,11 +17,13 @@ import request from 'supertest';
 import { withEnv } from '../../../test/env';
 import { uuidOf } from '../../../test/uuid';
 import { UserService } from '../../routes/user/user.service';
+import { AssistantTokens } from '../assistant/assistant-tokens';
 import { STAFF_SCOPE } from '../auth.types';
 import { JwtStrategy } from '../strategies/jwt.strategy';
 import {
   AllowedWhileSuspended,
   Public,
+  RequiresAssistant,
   RequiresAuth,
   RequiresRole,
   RequiresStaffSession,
@@ -107,6 +110,24 @@ class ProbeController {
   staffWrite(): void {}
 }
 
+@Controller('assistant')
+@RequiresAssistant()
+class AssistantProbeController {
+  @Get()
+  read(@Req() req: { user: { id: string }; authInfo: { assistantGrant: { id: string } } }): {
+    user: string;
+    grant: string;
+  } {
+    return { user: req.user.id, grant: req.authInfo.assistantGrant.id };
+  }
+
+  @Post()
+  write(): void {}
+}
+
+/** An assistant's token for each account, as the device flow would have handed it out. */
+const assistantTokenFor = (userId: string): string => `Bearer naucto_at_${userId}`;
+
 @Controller('bare')
 class BareController {
   @Get()
@@ -141,11 +162,27 @@ describe('AccessGuard', () => {
     withEnv({ JWT_SECRET: SECRET });
     const module = await Test.createTestingModule({
       imports: [PassportModule],
-      controllers: [ProbeController, BareController],
+      controllers: [ProbeController, BareController, AssistantProbeController],
       providers: [
         JwtStrategy,
         { provide: UserService, useValue: userService },
         { provide: APP_GUARD, useClass: AccessGuard },
+        {
+          provide: AssistantTokens,
+          useValue: {
+            verify: async (authorization?: string) => {
+              const id = authorization?.replace('Bearer naucto_at_', '') ?? '';
+              if (!authorization?.startsWith('Bearer naucto_at_') || ROLES[id] === undefined) {
+                throw new UnauthorizedException();
+              }
+              const account = await userService.findOne(id);
+              if (account.deletedAt) {
+                throw new UnauthorizedException();
+              }
+              return { account, grant: { id: `grant-of-${id}`, expiresAt: new Date() } };
+            },
+          },
+        },
       ],
     }).compile();
 
@@ -423,6 +460,53 @@ describe('AccessGuard', () => {
         : pending.set('Authorization', tokenFor(userId)));
 
       expect(response.status).toBe(status);
+    });
+  });
+
+  describe('a route an assistant calls', () => {
+    it('takes an assistant token, as the account it acts for, and no session token', async () => {
+      const read = await request(app.getHttpServer())
+        .get('/assistant')
+        .set('Authorization', assistantTokenFor(PLAIN_USER));
+      expect(read.status).toBe(HttpStatus.OK);
+      expect(read.body).toEqual({ user: PLAIN_USER, grant: `grant-of-${PLAIN_USER}` });
+
+      const session = await request(app.getHttpServer())
+        .get('/assistant')
+        .set('Authorization', tokenFor(PLAIN_USER));
+      expect(session.status).toBe(HttpStatus.UNAUTHORIZED);
+      expect((await request(app.getHttpServer()).get('/assistant')).status).toBe(
+        HttpStatus.UNAUTHORIZED,
+      );
+    });
+
+    it('is no session anywhere else', async () => {
+      const response = await request(app.getHttpServer())
+        .get('/probe/auth')
+        .set('Authorization', assistantTokenFor(PLAIN_USER));
+
+      expect(response.status).toBe(HttpStatus.UNAUTHORIZED);
+    });
+
+    it('lets the assistant of a suspended account read, and write nothing', async () => {
+      const read = await request(app.getHttpServer())
+        .get('/assistant')
+        .set('Authorization', assistantTokenFor(SUSPENDED_USER));
+      expect(read.status).toBe(HttpStatus.OK);
+
+      const write = await request(app.getHttpServer())
+        .post('/assistant')
+        .set('Authorization', assistantTokenFor(SUSPENDED_USER));
+      expect(write.status).toBe(HttpStatus.FORBIDDEN);
+      expect(write.body).toMatchObject({ code: ACCOUNT_SUSPENDED });
+    });
+
+    it('refuses the assistant of a deleted account', async () => {
+      const response = await request(app.getHttpServer())
+        .get('/assistant')
+        .set('Authorization', assistantTokenFor(DELETED_USER));
+
+      expect(response.status).toBe(HttpStatus.UNAUTHORIZED);
     });
   });
 });
