@@ -45,8 +45,9 @@ const { data, error } = await projectControllerFindAll();
 | push to `main` | `X.Y.Z-main.N` | `next` |
 | pull request #N | `X.Y.Z-pr.N.M` | `pr-N` |
 
-Bump `version` in `client/package.json` in the PR that changes the contract, then tag
-`api-client/vX.Y.Z` on `main` to cut a release.
+A change of the contract bumps no version (AGENTS.md, _Versions_): `client/package.json` moves
+only when the team cuts a release, in a commit of its own, then `api-client/vX.Y.Z` is tagged on
+`main`.
 
 ## Local build
 
