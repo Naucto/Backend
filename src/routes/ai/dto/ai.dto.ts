@@ -152,14 +152,16 @@ export class AiWorkspaceReviewDto {
   @ApiProperty({
     enum: AI_CATEGORIES,
     isArray: true,
-    description: 'What the kept changes touched, repeated or comma-separated',
+    description: 'What the kept changes touched, repeated or comma-separated; none when absent',
+    required: false,
   })
   @Transform(listOf)
+  @IsOptional()
   @IsArray()
   @ArrayUnique()
   @ArrayMaxSize(AI_CATEGORIES.length)
   @IsIn(AI_CATEGORIES, { each: true })
-  categories!: AiCategory[];
+  categories?: AiCategory[];
 
   @ApiProperty({ ...STATE_FILE, description: 'The open document once the kept changes are in it' })
   base?: unknown;

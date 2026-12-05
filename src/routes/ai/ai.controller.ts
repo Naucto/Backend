@@ -251,7 +251,7 @@ export class AiProjectController {
       revision: dto.revision,
       base: required(files, 'base'),
       draft: required(files, 'draft'),
-      categories: dto.categories,
+      categories: dto.categories ?? [],
     });
   }
 
