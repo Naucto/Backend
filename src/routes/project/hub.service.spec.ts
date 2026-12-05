@@ -902,6 +902,22 @@ describe('HubService', () => {
       );
     });
 
+    it('files the fork under the tags the hub shows for its source', async () => {
+      prismaMock.project.findUnique.mockResolvedValue({
+        ...source,
+        tags: ['Draft tag'],
+        publishedTags: ['Shooter', 'Adventure'],
+      });
+
+      await service.fork(uuidOf(2), uuidOf(9));
+
+      expect(prismaMock.project.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ tags: ['Shooter', 'Adventure'] }),
+        }),
+      );
+    });
+
     it('gives the fork the palette of its source', async () => {
       prismaMock.project.findUnique.mockResolvedValue({
         ...source,
