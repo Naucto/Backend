@@ -66,9 +66,8 @@ const ENV = {
   S3_ENDPOINT: text,
   S3_REGION: text,
   S3_BUCKET_NAME: text,
-  S3_MAX_AUTO_HISTORY_VERSION: integer,
+  S3_MAX_VERSIONS: integer,
   S3_AUTO_HISTORY_DELAY: integer,
-  S3_MAX_CHECKPOINTS: integer,
   EDGE_ENDPOINT: text,
 
   BACKEND_WEBRTC_HOSTNAME: text,

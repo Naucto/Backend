@@ -30,12 +30,7 @@ import {
 } from './dto/project-action-response.dto';
 import { SignedUrlResponseDto } from './dto/project-response.dto';
 import { ProjectCheckpointsResponseDto, ProjectVersionsResponseDto } from './dto/project-saves.dto';
-import {
-  CheckpointLimitDto,
-  ProjectLimitsDto,
-  ProjectSizeDto,
-  ProjectTooLargeDto,
-} from './dto/project-size.dto';
+import { ProjectLimitsDto, ProjectSizeDto, ProjectTooLargeDto } from './dto/project-size.dto';
 import { GameBlobUpload, REQUIRED_GAME_BLOB } from './game-blob-upload.decorator';
 import { ProjectContentService } from './project-content.service';
 import { ProjectId } from './project-id.decorator';
@@ -234,11 +229,6 @@ export class ProjectContentController {
     status: 201,
     description: 'File uploaded successfully',
     type: ProjectActionResponseDto,
-  })
-  @ApiResponse({
-    status: 400,
-    description: 'The project holds as many named versions as it may',
-    type: CheckpointLimitDto,
   })
   @ApiResponse({ status: 403, description: 'Forbidden' })
   @HttpCode(HttpStatus.CREATED)
