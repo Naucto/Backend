@@ -151,8 +151,8 @@ find every place:
   every controller `@ApiTags`, every DTO field `@ApiProperty` with `nullable`, `enum` and
   `format` where they apply. The generated client knows nothing else.
 - `npm run generate:swagger`, then read the diff of `swagger.json` against the one generated
-  before your change: every difference is one you meant. When it changed, bump `version` in
-  `client/package.json`, in a commit of its own that says for what.
+  before your change: every difference is one you meant. It bumps no version (AGENTS.md,
+  _Versions_).
 - A field removed or retyped breaks the frontend and the admin console that consume the client.
   Say so in the pull request.
 
@@ -198,4 +198,4 @@ find every place:
 - [ ] Every route states its access, ids go through `ParseIdPipe` / `@IsId()`, hub queries
       through `PUBLISHED`, and what a person writes can be flagged, hidden and erased.
 - [ ] Specs and `seed:dev` data come with the change, the four checks pass, the contract diff is
-      read and the client version bumped if it moved.
+      read.

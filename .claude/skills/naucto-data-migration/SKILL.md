@@ -161,7 +161,7 @@ The deployment itself is the owner's to fire.
 
 1. `npm run lint:check && npm run typecheck && npm run build && LC_ALL=C npm test`
 2. The rehearsal of section 4, the comparison of section 5, the failure on purpose, the empty diff.
-3. `npm run generate:swagger` when the contract changed, and the client version bumped.
+3. `npm run generate:swagger` when the contract changed.
 
 Report what the migration does table by table, every place found beyond the first list, what the
 comparison and the failure test showed, and what the rehearsal on real data must still look at.
