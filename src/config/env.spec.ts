@@ -37,10 +37,10 @@ describe('getEnv', () => {
 
 describe('getOptionalEnv', () => {
   it('returns the fallback only when the variable is unset', () => {
-    withEnv({ S3_MAX_CHECKPOINTS: undefined });
-    expect(getOptionalEnv('S3_MAX_CHECKPOINTS', 20)).toBe(20);
-    withEnv({ S3_MAX_CHECKPOINTS: '5' });
-    expect(getOptionalEnv('S3_MAX_CHECKPOINTS', 20)).toBe(5);
+    withEnv({ S3_MAX_VERSIONS: undefined });
+    expect(getOptionalEnv('S3_MAX_VERSIONS', 20)).toBe(20);
+    withEnv({ S3_MAX_VERSIONS: '5' });
+    expect(getOptionalEnv('S3_MAX_VERSIONS', 20)).toBe(5);
   });
 
   it('returns undefined without a fallback', () => {
@@ -49,8 +49,8 @@ describe('getOptionalEnv', () => {
   });
 
   it('still refuses a value that does not parse', () => {
-    withEnv({ S3_MAX_CHECKPOINTS: 'many' });
-    expect(() => getOptionalEnv('S3_MAX_CHECKPOINTS', 20)).toThrow(BadEnvVarError);
+    withEnv({ S3_MAX_VERSIONS: 'many' });
+    expect(() => getOptionalEnv('S3_MAX_VERSIONS', 20)).toThrow(BadEnvVarError);
   });
 
   it('reads a flag as true/false or 1/0, and nothing else', () => {
