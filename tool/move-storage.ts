@@ -53,6 +53,7 @@ const KEY_SHAPES: KeyShape[] = [
   { model: 'Project', pattern: /^(save\/)(\d+)(\/.+)$/, publicRead: false },
   { model: 'Project', pattern: /^(checkpoint\/)(\d+)(\/.+)$/, publicRead: false },
   { model: 'Project', pattern: /^(withheld\/)(\d+)(\/(?:release|cover|clip))$/, publicRead: false },
+  { model: 'Project', pattern: /^(ai\/)(\d+)(\/.+)$/, publicRead: false },
   { model: 'Report', pattern: /^(reports\/)(\d+)(\/.+)$/, publicRead: false },
   { model: USER, pattern: /^(users\/)(\d+)(\/(?:profile|background))$/, publicRead: true },
 ];
