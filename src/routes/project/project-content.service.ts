@@ -4,6 +4,7 @@ import { buffer } from 'node:stream/consumers';
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
@@ -119,6 +120,7 @@ async function lockReleaseState(
 
 @Injectable()
 export class ProjectContentService {
+  private readonly logger = new Logger(ProjectContentService.name);
   private readonly maxVersions: number;
   private readonly autosaveWindowMs: number;
 
@@ -338,19 +340,23 @@ export class ProjectContentService {
   }
 
   /** Saving under a name that exists rewrites that version, so only a new name needs room. */
-  async checkpoint(projectId: string, rawName: string): Promise<void> {
-    const name = keyName(rawName);
-    const existing = await this.listCheckpoints(projectId);
+  private async writeCheckpoint(
+    projectId: string,
+    name: string,
+    file: DownloadedFile,
+    existing: ProjectSave[],
+  ): Promise<void> {
     if (!existing.some((checkpoint) => checkpoint.name === name)) {
       await this.makeRoom(projectId);
     }
+    await this.s3Service.uploadFile({ file, keyName: projectKeys.checkpoint(projectId, name) });
+  }
 
-    const file = await this.fetchLastVersion(projectId);
-
-    await this.s3Service.uploadFile({
-      file: file,
-      keyName: projectKeys.checkpoint(projectId, name),
-    });
+  /** Names the game as it was last saved. */
+  async checkpoint(projectId: string, rawName: string): Promise<void> {
+    const name = keyName(rawName);
+    const existing = await this.listCheckpoints(projectId);
+    await this.writeCheckpoint(projectId, name, await this.fetchLastVersion(projectId), existing);
   }
 
   async removeCheckpoint(projectId: string, checkpoint: string): Promise<void> {
@@ -424,12 +430,31 @@ export class ProjectContentService {
     this.eventEmitter.emit(PROJECT_CHANGED, new ProjectChangedEvent(projectId));
 
     // The history names each release once it has gone out, and only one that changed something: a
-    // version named for a release that did not happen is worse than none.
+    // version named for a release that did not happen is worse than none. It holds the bytes that
+    // were released, not the newest save, which an edit may already have moved on. The release is
+    // out by now, so failing to name it is said in the log and not to the author as a failed publish.
     if (released) {
-      const numbers = (await this.listCheckpoints(projectId)).map((checkpoint) =>
-        Number(RELEASE_VERSION.exec(checkpoint.name)?.[1] ?? 0),
-      );
-      await this.checkpoint(projectId, `release ${Math.max(0, ...numbers) + 1}`);
+      try {
+        const existing = await this.listCheckpoints(projectId);
+        const numbers = existing.map((checkpoint) =>
+          Number(RELEASE_VERSION.exec(checkpoint.name)?.[1] ?? 0),
+        );
+        await this.writeCheckpoint(
+          projectId,
+          `release ${Math.max(0, ...numbers) + 1}`,
+          {
+            body: Readable.from(bytes),
+            contentType: file.contentType ?? 'application/octet-stream',
+            contentLength: bytes.byteLength,
+          },
+          existing,
+        );
+      } catch (error) {
+        this.logger.error(
+          `Project ${projectId} was released, but its release version was not saved`,
+          error,
+        );
+      }
     }
   }
 

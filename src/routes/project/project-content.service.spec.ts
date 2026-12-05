@@ -495,6 +495,31 @@ describe('ProjectContentService', () => {
       );
     });
 
+    it('names the release with the bytes it released, not a save made since', async () => {
+      mockPublishable(encodeGame(3));
+
+      await service.publish(uuidOf(1), uuidOf(9));
+
+      // The release reads the newest save once; naming it reads nothing again.
+      expect(s3ServiceMock.downloadFile).toHaveBeenCalledTimes(1);
+      const named = s3ServiceMock.uploadFile.mock.calls
+        .map(([args]) => args as { keyName: string; file: { contentLength: number } })
+        .find((args) => args.keyName.startsWith(`checkpoint/${uuidOf(1)}/`));
+      expect(named?.file.contentLength).toBe(encodeGame(3).byteLength);
+    });
+
+    it('still publishes when the release cannot be named in the history', async () => {
+      mockPublishable(encodeGame(3));
+      s3ServiceMock.uploadFile.mockImplementation((args: { keyName: string }) =>
+        args.keyName.startsWith('checkpoint/')
+          ? Promise.reject(new Error('storage down'))
+          : Promise.resolve(undefined),
+      );
+
+      await expect(service.publish(uuidOf(1), uuidOf(9))).resolves.toBeUndefined();
+      expect(txMock.project.update).toHaveBeenCalled();
+    });
+
     it('names the first release of a game release 1', async () => {
       mockPublishable(encodeGame(3));
 
