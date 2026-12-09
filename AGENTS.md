@@ -333,6 +333,11 @@ order is a property of the key, and nothing an answer relies on:
   visitor or account data and are never purged.
 - `admin/analytics/releases` searches published games by name or id a few at a time, and names
   projects by id. Nothing in the admin API hands out every game at once.
+- `admin/analytics/first-action` follows the consenting browsers first seen in a range of days to
+  the first time each played, signed up, created a project, commented or liked. A play is the
+  browser's own. The rest is what its linked account did since that first visit, and comments
+  and likes are read from their own tables, where one deleted since is no longer counted. It reads
+  raw rows on every call, so it has the funnel's limits: 90 days, inside the raw window.
 - `projects_forked` reads forks from `Project.forkedFromId`, which every fork path records with
   its `PROJECT_CREATED` fact. A fork deleted since is no longer counted.
 

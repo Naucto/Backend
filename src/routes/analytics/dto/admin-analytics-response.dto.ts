@@ -185,6 +185,53 @@ export class AnalyticsFunnelDto {
   @ApiProperty({ type: [AnalyticsFunnelStepDto] }) steps!: AnalyticsFunnelStepDto[];
 }
 
+export const FIRST_ACTION_KINDS = ['PLAY', 'SIGNUP', 'PROJECT_CREATED', 'COMMENT', 'LIKE'] as const;
+export type FirstActionKind = (typeof FIRST_ACTION_KINDS)[number];
+
+export class AnalyticsFirstActionKindDto {
+  @ApiProperty({ enum: FIRST_ACTION_KINDS, enumName: 'AnalyticsFirstActionKind' })
+  kind!: FirstActionKind;
+  @ApiProperty({ description: 'Browsers that did it at least once since their first visit' })
+  visitors!: number;
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description:
+      'Median seconds from the first visit to the first time they did it; null when nobody did',
+  })
+  medianSeconds!: number | null;
+  @ApiProperty({
+    type: [Number],
+    description: 'Browsers whose first action it was, one count per bucket of `bucketEdges`',
+  })
+  firstByBucket!: number[];
+}
+
+export class AnalyticsFirstActionDto {
+  @ApiProperty() from!: string;
+  @ApiProperty() to!: string;
+  @ApiProperty({
+    description:
+      "Consenting browsers first seen in the range. A play is the browser's own; the rest is what its linked account did since that first visit",
+  })
+  population!: string;
+  @ApiProperty({ description: 'Browsers first seen in the range' }) arrived!: number;
+  @ApiProperty({ description: 'Those that did at least one action since' }) acted!: number;
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description: 'Median seconds from the first visit to the first action; null when nobody acted',
+  })
+  medianSeconds!: number | null;
+  @ApiProperty({
+    type: [Number],
+    description:
+      'Seconds where one bucket ends and the next starts. The first bucket starts at 0 and the last has no end, so there is one more bucket than edges',
+  })
+  bucketEdges!: number[];
+  @ApiProperty({ type: [AnalyticsFirstActionKindDto] }) kinds!: AnalyticsFirstActionKindDto[];
+}
+
 export class AnalyticsGameDto {
   @ApiProperty({ format: 'uuid' }) releaseId!: string;
   @ApiProperty({ type: String, nullable: true, description: 'Null for a game since deleted' })

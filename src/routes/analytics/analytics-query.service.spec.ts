@@ -19,6 +19,8 @@ describe('AnalyticsQueryService', () => {
     analyticsRollup: { findUnique: jest.fn(), groupBy: jest.fn() },
     analyticsCohort: { findMany: jest.fn() },
     project: { findMany: jest.fn() },
+    analyticsVisitor: { count: jest.fn() },
+    $queryRaw: jest.fn(),
   };
   let service: AnalyticsQueryService;
 
@@ -146,6 +148,80 @@ describe('AnalyticsQueryService', () => {
       await expect(
         service.funnel({ from: '2026-05-01', to: '2026-05-10' }, NOW),
       ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('refuses first actions over more than 90 days or outside the raw window', async () => {
+      await expect(
+        service.firstAction({ from: '2026-06-01', to: '2026-10-01' }, NOW),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.firstAction({ from: '2026-05-01', to: '2026-05-10' }, NOW),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+  });
+
+  describe('first actions', () => {
+    const RANGE = { from: '2026-10-01', to: '2026-10-07' };
+
+    it('answers every kind and every bucket, those nobody reached included', async () => {
+      prisma.analyticsVisitor.count.mockResolvedValue(10);
+      prisma.$queryRaw
+        .mockResolvedValueOnce([
+          { kind: null, visitors: 5, medianSeconds: 90, firstCount: 4, firstMedianSeconds: 42 },
+          { kind: 'PLAY', visitors: 4, medianSeconds: 40, firstCount: 3, firstMedianSeconds: 40 },
+          {
+            kind: 'SIGNUP',
+            visitors: 1,
+            medianSeconds: 700,
+            firstCount: 1,
+            firstMedianSeconds: 700,
+          },
+        ])
+        .mockResolvedValueOnce([
+          { kind: 'PLAY', bucket: 0, count: 1 },
+          { kind: 'PLAY', bucket: 2, count: 2 },
+          { kind: 'SIGNUP', bucket: 5, count: 1 },
+        ]);
+
+      const answer = await service.firstAction(RANGE, NOW);
+
+      expect(answer).toMatchObject({ arrived: 10, acted: 4, medianSeconds: 42 });
+      expect(answer.bucketEdges).toEqual([10, 30, 60, 120, 300, 900, 3600, 86400]);
+      expect(answer.kinds).toEqual([
+        {
+          kind: 'PLAY',
+          visitors: 4,
+          medianSeconds: 40,
+          firstByBucket: [1, 0, 2, 0, 0, 0, 0, 0, 0],
+        },
+        {
+          kind: 'SIGNUP',
+          visitors: 1,
+          medianSeconds: 700,
+          firstByBucket: [0, 0, 0, 0, 0, 1, 0, 0, 0],
+        },
+        ...['PROJECT_CREATED', 'COMMENT', 'LIKE'].map((kind) => ({
+          kind,
+          visitors: 0,
+          medianSeconds: null,
+          firstByBucket: [0, 0, 0, 0, 0, 0, 0, 0, 0],
+        })),
+      ]);
+    });
+
+    it('has no median when nobody acted', async () => {
+      prisma.analyticsVisitor.count.mockResolvedValue(3);
+      prisma.$queryRaw
+        .mockResolvedValueOnce([
+          { kind: null, visitors: 0, medianSeconds: null, firstCount: 0, firstMedianSeconds: null },
+        ])
+        .mockResolvedValueOnce([]);
+
+      await expect(service.firstAction(RANGE, NOW)).resolves.toMatchObject({
+        arrived: 3,
+        acted: 0,
+        medianSeconds: null,
+      });
     });
   });
 

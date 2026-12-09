@@ -17,6 +17,7 @@ import {
 } from './dto/admin-analytics-query.dto';
 import {
   AnalyticsBreakdownDto,
+  AnalyticsFirstActionDto,
   AnalyticsFunnelDto,
   AnalyticsGamesDto,
   AnalyticsHealthDto,
@@ -110,6 +111,16 @@ export class AdminAnalyticsController {
   @ApiResponse({ status: 200, type: AnalyticsFunnelDto })
   funnel(@Query() query: AnalyticsRangeQueryDto): Promise<AnalyticsFunnelDto> {
     return this.analytics.funnel(query);
+  }
+
+  @Get('first-action')
+  @ApiOperation({
+    summary:
+      'How long after their first visit browsers first played, signed up, created, commented or liked',
+  })
+  @ApiResponse({ status: 200, type: AnalyticsFirstActionDto })
+  firstAction(@Query() query: AnalyticsRangeQueryDto): Promise<AnalyticsFirstActionDto> {
+    return this.analytics.firstAction(query);
   }
 
   @Get('games')
