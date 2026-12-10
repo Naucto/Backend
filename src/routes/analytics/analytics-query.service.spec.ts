@@ -160,6 +160,54 @@ describe('AnalyticsQueryService', () => {
     });
   });
 
+  describe('drop-off', () => {
+    const RANGE = { from: '2026-10-01', to: '2026-10-07' };
+
+    it('refuses more than 90 days or days outside the raw window', async () => {
+      await expect(
+        service.dropOff({ from: '2026-06-01', to: '2026-10-01' }, NOW),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.dropOff({ from: '2026-05-01', to: '2026-05-10' }, NOW),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('answers every stage and every bucket, those nobody left at included', async () => {
+      prisma.$queryRaw
+        .mockResolvedValueOnce([
+          { stage: null, arrived: 10, left: 6, leftAfterOneVisit: 5, medianSeconds: 45 },
+          { stage: 'ONE_PAGE', arrived: 4, left: 4, leftAfterOneVisit: 4, medianSeconds: 5 },
+          { stage: 'PLAYED', arrived: 6, left: 2, leftAfterOneVisit: 1, medianSeconds: 400 },
+        ])
+        .mockResolvedValueOnce([
+          { stage: 'ONE_PAGE', bucket: 0, count: 4 },
+          { stage: 'PLAYED', bucket: 3, count: 2 },
+        ])
+        .mockResolvedValueOnce([{ route: 'hub', visitors: 5 }]);
+
+      const answer = await service.dropOff(RANGE, NOW);
+
+      expect(answer).toMatchObject({
+        inactiveDays: 7,
+        arrived: 10,
+        left: 6,
+        leftAfterOneVisit: 5,
+        medianSeconds: 45,
+        lastPages: [{ route: 'hub', visitors: 5 }],
+      });
+      expect(answer.stages.map((stage) => [stage.stage, stage.arrived, stage.left])).toEqual([
+        ['ONE_PAGE', 4, 4],
+        ['BROWSED', 0, 0],
+        ['PLAYED', 6, 2],
+        ['SIGNED_UP', 0, 0],
+        ['CREATED', 0, 0],
+        ['PUBLISHED', 0, 0],
+      ]);
+      expect(answer.stages[2]?.leftByBucket).toEqual([0, 0, 0, 2, 0, 0, 0, 0]);
+      expect(answer.stages[1]?.medianSeconds).toBeNull();
+    });
+  });
+
   describe('first actions', () => {
     const RANGE = { from: '2026-10-01', to: '2026-10-07' };
 

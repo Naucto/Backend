@@ -232,6 +232,80 @@ export class AnalyticsFirstActionDto {
   @ApiProperty({ type: [AnalyticsFirstActionKindDto] }) kinds!: AnalyticsFirstActionKindDto[];
 }
 
+export const DROP_OFF_STAGES = [
+  'ONE_PAGE',
+  'BROWSED',
+  'PLAYED',
+  'SIGNED_UP',
+  'CREATED',
+  'PUBLISHED',
+] as const;
+export type DropOffStage = (typeof DROP_OFF_STAGES)[number];
+
+export class AnalyticsDropOffStageDto {
+  @ApiProperty({
+    enum: DROP_OFF_STAGES,
+    enumName: 'AnalyticsDropOffStage',
+    description:
+      'The furthest a browser got: one page and nothing else, several pages, a play, a sign-up, a project, a published game',
+  })
+  stage!: DropOffStage;
+  @ApiProperty({ description: 'Browsers first seen in the range that got this far and no further' })
+  arrived!: number;
+  @ApiProperty({ description: 'Those of them that have left' }) left!: number;
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description:
+      'Median seconds between the first and the last sighting of those that left; null when none did',
+  })
+  medianSeconds!: number | null;
+  @ApiProperty({
+    type: [Number],
+    description: 'Those that left, one count per bucket of `bucketEdges`',
+  })
+  leftByBucket!: number[];
+}
+
+export class AnalyticsLastPageDto {
+  @ApiProperty({ description: 'The route of the page, `(none)` for a browser that reported none' })
+  route!: string;
+  @ApiProperty({ description: 'Browsers that left with this page as the last one they opened' })
+  visitors!: number;
+}
+
+export class AnalyticsDropOffDto {
+  @ApiProperty() from!: string;
+  @ApiProperty() to!: string;
+  @ApiProperty({ description: 'Consenting browsers first seen in the range' })
+  population!: string;
+  @ApiProperty({ description: 'Days without a sighting after which a browser has left' })
+  inactiveDays!: number;
+  @ApiProperty({ description: 'Browsers first seen in the range' }) arrived!: number;
+  @ApiProperty({ description: 'Those not seen for `inactiveDays` days or more' }) left!: number;
+  @ApiProperty({ description: 'Those that left without ever starting a second session' })
+  leftAfterOneVisit!: number;
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description:
+      'Median seconds between the first and the last sighting of those that left; null when none did',
+  })
+  medianSeconds!: number | null;
+  @ApiProperty({
+    type: [Number],
+    description:
+      'Seconds where one bucket ends and the next starts. The first bucket starts at 0 and the last has no end, so there is one more bucket than edges',
+  })
+  bucketEdges!: number[];
+  @ApiProperty({ type: [AnalyticsDropOffStageDto] }) stages!: AnalyticsDropOffStageDto[];
+  @ApiProperty({
+    type: [AnalyticsLastPageDto],
+    description: 'The pages most often opened last by those that left, most frequent first',
+  })
+  lastPages!: AnalyticsLastPageDto[];
+}
+
 export class AnalyticsGameDto {
   @ApiProperty({ format: 'uuid' }) releaseId!: string;
   @ApiProperty({ type: String, nullable: true, description: 'Null for a game since deleted' })

@@ -338,6 +338,11 @@ order is a property of the key, and nothing an answer relies on:
   browser's own. The rest is what its linked account did since that first visit, and comments
   and likes are read from their own tables, where one deleted since is no longer counted. It reads
   raw rows on every call, so it has the funnel's limits: 90 days, inside the raw window.
+- `admin/analytics/drop-off` follows the same browsers to their last sighting. One has left once
+  it has not been seen for `DROP_OFF_INACTIVE_DAYS`, so nobody first seen more recently than that
+  can have left yet. Each is counted at the furthest stage it reached (one page, several, a play,
+  a sign-up, a project, a published game), with how long it was around and the route of the last
+  page it opened. Same limits as the funnel.
 - `projects_forked` reads forks from `Project.forkedFromId`, which every fork path records with
   its `PROJECT_CREATED` fact. A fork deleted since is no longer counted.
 

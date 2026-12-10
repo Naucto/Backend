@@ -17,6 +17,7 @@ import {
 } from './dto/admin-analytics-query.dto';
 import {
   AnalyticsBreakdownDto,
+  AnalyticsDropOffDto,
   AnalyticsFirstActionDto,
   AnalyticsFunnelDto,
   AnalyticsGamesDto,
@@ -121,6 +122,16 @@ export class AdminAnalyticsController {
   @ApiResponse({ status: 200, type: AnalyticsFirstActionDto })
   firstAction(@Query() query: AnalyticsRangeQueryDto): Promise<AnalyticsFirstActionDto> {
     return this.analytics.firstAction(query);
+  }
+
+  @Get('drop-off')
+  @ApiOperation({
+    summary:
+      'Of the browsers first seen in a range, which left, how far they had got, after how long and on which page',
+  })
+  @ApiResponse({ status: 200, type: AnalyticsDropOffDto })
+  dropOff(@Query() query: AnalyticsRangeQueryDto): Promise<AnalyticsDropOffDto> {
+    return this.analytics.dropOff(query);
   }
 
   @Get('games')
