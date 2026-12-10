@@ -84,6 +84,8 @@ const ENV = {
   DISCORD_MODERATION_WEBHOOK_URL: text,
   ADMIN_PANEL_URL: text,
 
+  AI_RETURN_ORIGINS: text,
+
   ENABLE_SWAGGER: flag,
 } satisfies Record<string, Parser<unknown>>;
 

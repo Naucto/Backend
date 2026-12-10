@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { User } from '@prisma/client';
 import { isUUID } from 'class-validator';
@@ -7,6 +7,7 @@ import { ExtractJwt, Strategy, StrategyOptions } from 'passport-jwt';
 import { getEnv } from '../../config/env';
 import { UserService } from '../../routes/user/user.service';
 import { JwtPayload, STAFF_SCOPE, TokenInfo } from '../auth.types';
+import { accountOf } from './account';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
@@ -33,23 +34,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException('Account not found');
     }
 
-    const {
-      password: _password,
-      playerNumber: _playerNumber,
-      ...account
-    } = await this.userService.findOne(payload.sub).catch((error: unknown) => {
-      // A token can outlive its account, and that is a failure to authenticate, not a missing page.
-      if (error instanceof NotFoundException) {
-        throw new UnauthorizedException('Account not found');
-      }
-      throw error;
-    });
-
-    // A soft-deleted account keeps its row but must not authenticate anymore,
-    // even with a still-valid access token.
-    if (account.deletedAt) {
-      throw new UnauthorizedException('Account deleted');
-    }
+    const account = await accountOf(this.userService, payload.sub);
 
     return [account, { staff: payload.scope === STAFF_SCOPE }];
   }

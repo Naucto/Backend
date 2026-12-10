@@ -38,6 +38,8 @@ describe('AccountDeletionService', () => {
     notification: { deleteMany: jest.fn() },
     feedbackPrompt: { deleteMany: jest.fn() },
     collection: { deleteMany: jest.fn() },
+    aiGrant: { deleteMany: jest.fn() },
+    aiDeviceCode: { deleteMany: jest.fn() },
     report: { findMany: jest.fn(), updateMany: jest.fn() },
   };
   const projectService = { remove: jest.fn() };
@@ -186,6 +188,8 @@ describe('AccountDeletionService', () => {
     expect(prisma.notification.deleteMany).toHaveBeenCalledWith({ where: { userId: uuidOf(7) } });
     expect(prisma.feedbackPrompt.deleteMany).toHaveBeenCalledWith({ where: { userId: uuidOf(7) } });
     expect(prisma.collection.deleteMany).toHaveBeenCalledWith({ where: { ownerId: uuidOf(7) } });
+    expect(prisma.aiGrant.deleteMany).toHaveBeenCalledWith({ where: { userId: uuidOf(7) } });
+    expect(prisma.aiDeviceCode.deleteMany).toHaveBeenCalledWith({ where: { userId: uuidOf(7) } });
     expect(prisma.gameSession.updateMany).toHaveBeenCalledWith({
       where: { hostId: uuidOf(7), endedAt: null },
       data: { endedAt: expect.any(Date) },
