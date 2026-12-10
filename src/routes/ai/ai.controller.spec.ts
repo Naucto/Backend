@@ -6,6 +6,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 
 import { uuidOf } from '../../../test/uuid';
+import { ProjectCollaboratorGuard } from '../../auth/guards/project.guard';
 import { ViolationValidationPipe } from '../../common/pipes/violation-validation.pipe';
 import { AiMcpController, AiProjectController } from './ai.controller';
 import { AiService } from './ai.service';
@@ -26,6 +27,7 @@ describe('the AI workspace over HTTP', () => {
     write: jest.fn(),
   };
   const ai = { connection: jest.fn(), reachable: jest.fn() };
+  const collaborator = { canActivate: jest.fn((): boolean => true) };
   const http = (): ReturnType<typeof request> => request(app.getHttpServer());
 
   beforeEach(async () => {
@@ -54,7 +56,10 @@ describe('the AI workspace over HTTP', () => {
           },
         },
       ],
-    }).compile();
+    })
+      .overrideGuard(ProjectCollaboratorGuard)
+      .useValue(collaborator)
+      .compile();
     app = module.createNestApplication({ logger: false });
     app.useGlobalPipes(
       new ViolationValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
@@ -76,8 +81,7 @@ describe('the AI workspace over HTTP', () => {
       .attach('base', Buffer.from('reviewed'), 'base.bin')
       .attach('draft', Buffer.from('pending'), 'draft.bin')
       .expect(HttpStatus.CREATED, { revision: 5, updatedAt: null });
-    const [, , review] = workspace.review.mock.calls[0] as [
-      string,
+    const [, review] = workspace.review.mock.calls[0] as [
       string,
       {
         revision: number;
@@ -100,8 +104,14 @@ describe('the AI workspace over HTTP', () => {
       .attach('draft', Buffer.from('d'), 'draft.bin')
       .expect(HttpStatus.CREATED);
     expect(
-      (workspace.review.mock.calls[1] as [string, string, { categories: string[] }])[2].categories,
+      (workspace.review.mock.calls[1] as [string, { categories: string[] }])[1].categories,
     ).toEqual([]);
+  });
+
+  it('opens a project’s workspace only to whoever works on it', async () => {
+    collaborator.canActivate.mockReturnValueOnce(false);
+    await http().get(`/ai/projects/${PROJECT}/workspace`).expect(HttpStatus.FORBIDDEN);
+    expect(workspace.forEditor).not.toHaveBeenCalled();
   });
 
   it('refuses a review without its documents, or with a category that is none', async () => {

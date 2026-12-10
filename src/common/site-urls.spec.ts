@@ -16,4 +16,13 @@ describe('siteUrls', () => {
 
     expect(siteUrls.profile('a/b c')).toBe('https://naucto.example/u/a%2Fb%20c');
   });
+
+  it('opens the connect page of an assistant with its code filled in, or empty', () => {
+    withEnv({ FRONTEND_URL: 'https://naucto.example/' });
+
+    expect(siteUrls.connect()).toBe('https://naucto.example/assistant/connect');
+    expect(siteUrls.connect('ACDE-FGHJ')).toBe(
+      'https://naucto.example/assistant/connect?code=ACDE-FGHJ',
+    );
+  });
 });

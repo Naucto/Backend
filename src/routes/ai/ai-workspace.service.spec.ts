@@ -6,11 +6,9 @@ import { uuidOf } from '../../../test/uuid';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ProjectContentService } from '../project/project-content.service';
 import { S3Service } from '../s3/s3.service';
-import { AiService } from './ai.service';
 import { AiWorkspaceService, GameBlob } from './ai-workspace.service';
 
 const PROJECT = uuidOf(5);
-const USER = uuidOf(1);
 const blob = (text: string): GameBlob => ({
   buffer: Buffer.from(text),
   mimetype: 'application/octet-stream',
@@ -29,7 +27,6 @@ describe('AiWorkspaceService', () => {
     aiWorkspace: { findUnique: jest.fn(), upsert: jest.fn() },
     $transaction: jest.fn((run: (client: typeof tx) => Promise<unknown>) => run(tx)),
   };
-  const ai = { authorize: jest.fn() };
   const content = { fetchLastVersion: jest.fn() };
   const s3 = {
     uploadFile: jest.fn(async ({ file, keyName }: { file: GameBlob; keyName: string }) => {
@@ -50,7 +47,6 @@ describe('AiWorkspaceService', () => {
   };
   const service = new AiWorkspaceService(
     prisma as unknown as PrismaService,
-    ai as unknown as AiService,
     content as unknown as ProjectContentService,
     s3 as unknown as S3Service,
   );
@@ -142,13 +138,12 @@ describe('AiWorkspaceService', () => {
   });
 
   it('hands a review its own document as the next base, and adds what the kept changes touched', async () => {
-    await service.review(PROJECT, USER, {
+    await service.review(PROJECT, {
       revision: 3,
       base: blob('reviewed'),
       draft: blob('pending'),
       categories: ['CODE', 'MAPS'],
     });
-    expect(ai.authorize).toHaveBeenCalledWith(PROJECT, USER);
     const { draftKey, baseKey } = written();
     expect(bucket.get(baseKey ?? '')?.toString()).toBe('reviewed');
     expect(bucket.get(draftKey)?.toString()).toBe('pending');
@@ -157,17 +152,17 @@ describe('AiWorkspaceService', () => {
 
   it('shows the editor nothing before the assistant wrote anything, and makes nothing', async () => {
     prisma.aiWorkspace.findUnique.mockResolvedValue(null);
-    await expect(service.forEditor(PROJECT, USER)).resolves.toEqual({
+    await expect(service.forEditor(PROJECT)).resolves.toEqual({
       revision: 0,
       updatedAt: null,
     });
-    await expect(service.partForEditor(PROJECT, USER, 'draft')).resolves.toBeNull();
+    await expect(service.partForEditor(PROJECT, 'draft')).resolves.toBeNull();
     expect(prisma.aiWorkspace.upsert).not.toHaveBeenCalled();
   });
 
   it('hands the editor each part as it is kept', async () => {
-    const draft = await service.partForEditor(PROJECT, USER, 'draft');
-    const base = await service.partForEditor(PROJECT, USER, 'base');
+    const draft = await service.partForEditor(PROJECT, 'draft');
+    const base = await service.partForEditor(PROJECT, 'base');
     expect([await text(draft!), await text(base!)]).toEqual(['draft', 'base']);
   });
 });

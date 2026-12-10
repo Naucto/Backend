@@ -17,5 +17,6 @@ import { AiWorkspaceService } from './ai-workspace.service';
   imports: [PrismaModule, ProjectModule, S3Module],
   controllers: [AiOAuthController, AiGrantsController, AiProjectController, AiMcpController],
   providers: [AiService, AiWorkspaceService, AiProvenanceService],
+  exports: [AiService],
 })
 export class AiModule {}

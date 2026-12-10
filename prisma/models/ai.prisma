@@ -12,6 +12,8 @@ model AiGrant {
   accessTokenHash  String    @unique
   accessExpiresAt  DateTime
   refreshTokenHash String    @unique
+  // Pushed back at each use: a grant left unused this long cannot be refreshed any more.
+  refreshExpiresAt DateTime
   createdAt        DateTime  @default(now())
   lastUsedAt       DateTime?
   revokedAt        DateTime?
@@ -38,6 +40,10 @@ model AiDeviceCode {
   userId         String?   @db.Uuid
   approved       Boolean?
   createdAt      DateTime  @default(now())
+  // Gone with the account, so an approval cannot become a grant once its owner is erased.
+  user           User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
 }
 
 // The assistant's own copy of a project: the draft it made and the user state it started from,

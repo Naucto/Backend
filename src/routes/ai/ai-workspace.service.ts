@@ -7,14 +7,14 @@ import {
   Logger,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { AiWorkspace } from '@prisma/client';
+import { AiWorkspace, Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../prisma/prisma.service';
 import { ProjectContentService } from '../project/project-content.service';
 import { projectKeys } from '../project/project-keys';
 import { DownloadedFile } from '../s3/s3.interface';
 import { S3Service } from '../s3/s3.service';
-import { AiService } from './ai.service';
+import { addAiCategories } from './ai-provenance.service';
 import { AiCategory, AiSaveDto, AiSaveSource, AiWorkspaceDto, AiWorkspacePart } from './dto/ai.dto';
 
 /** A game document as it arrives: a multipart file, never read here. */
@@ -64,7 +64,6 @@ export class AiWorkspaceService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly ai: AiService,
     private readonly content: ProjectContentService,
     private readonly s3: S3Service,
   ) {}
@@ -133,7 +132,7 @@ export class AiWorkspaceService {
     projectId: string,
     revision: number,
     blobs: { draft: GameBlob; base?: GameBlob },
-    alongside?: (tx: Parameters<Parameters<PrismaService['$transaction']>[0]>[0]) => Promise<void>,
+    alongside?: (tx: Prisma.TransactionClient) => Promise<void>,
   ): Promise<Pick<AiWorkspace, 'revision' | 'updatedAt'>> {
     const held = await this.prisma.aiWorkspace.findUnique({ where: { projectId } });
     if (held?.revision !== revision) {
@@ -164,19 +163,13 @@ export class AiWorkspaceService {
   }
 
   /** Where the editor stands: the revision a review must name. Nothing is made for one who looks. */
-  async forEditor(projectId: string, userId: string): Promise<AiWorkspaceDto> {
-    await this.ai.authorize(projectId, userId);
+  async forEditor(projectId: string): Promise<AiWorkspaceDto> {
     const held = await this.prisma.aiWorkspace.findUnique({ where: { projectId } });
     return { revision: held?.revision ?? 0, updatedAt: held?.updatedAt ?? null };
   }
 
   /** One part of the workspace, for the editor; null before the assistant wrote anything. */
-  async partForEditor(
-    projectId: string,
-    userId: string,
-    part: AiWorkspacePart,
-  ): Promise<DownloadedFile | null> {
-    await this.ai.authorize(projectId, userId);
+  async partForEditor(projectId: string, part: AiWorkspacePart): Promise<DownloadedFile | null> {
     const held = await this.prisma.aiWorkspace.findUnique({ where: { projectId } });
     return held
       ? this.s3.downloadFile({ key: part === 'draft' ? held.draftKey : held.baseKey })
@@ -188,20 +181,12 @@ export class AiWorkspaceService {
    * same with the changes still waiting. What was refused is in neither, so it is not offered
    * again. Its categories join the game's for good.
    */
-  async review(projectId: string, userId: string, review: AiReview): Promise<AiWorkspaceDto> {
-    await this.ai.authorize(projectId, userId);
+  async review(projectId: string, review: AiReview): Promise<AiWorkspaceDto> {
     return this.replace(
       projectId,
       review.revision,
       { draft: review.draft, base: review.base },
-      async (tx) => {
-        for (const category of review.categories) {
-          await tx.project.updateMany({
-            where: { id: projectId, NOT: { aiCategories: { has: category } } },
-            data: { aiCategories: { push: category } },
-          });
-        }
-      },
+      async (tx) => addAiCategories(tx, projectId, review.categories),
     );
   }
 

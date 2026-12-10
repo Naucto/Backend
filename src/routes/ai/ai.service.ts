@@ -13,6 +13,7 @@ import { AiGrant, Prisma } from '@prisma/client';
 import { isUUID } from 'class-validator';
 
 import { AssistantGrant, hashToken } from '../../auth/assistant/assistant-tokens';
+import { siteUrls } from '../../common/site-urls';
 import { getOptionalEnv } from '../../config/env';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -31,9 +32,13 @@ export interface AiConnection {
   userId: string;
 }
 
-/** A code lives this long; an access token, an hour; a refresh token, as long as it keeps being used. */
+/**
+ * A code lives this long; an access token, an hour; a refresh token, as long as it keeps being used
+ * at least once a month, so one forgotten on a laptop stops working on its own.
+ */
 const DEVICE_CODE_SECONDS = 15 * 60;
 const ACCESS_SECONDS = 60 * 60;
+const REFRESH_IDLE_SECONDS = 30 * 24 * 60 * 60;
 /** How often the waiting assistant may ask; faster is told to slow down. */
 const POLL_SECONDS = 5;
 /** Letters a person cannot misread for one another: no 0/O, 1/I/L, 5/S, 2/Z, 8/B. */
@@ -45,24 +50,15 @@ const token = (kind: 'at' | 'rt' | 'dc'): string =>
 
 const LOOPBACK = new Set(['127.0.0.1', '[::1]', 'localhost']);
 
-/**
- * The page the approval sends the browser back to. Only the one who created the code names it, so
- * a link someone else crafts cannot redirect the person anywhere. HTTPS, or HTTP on loopback, never
- * with credentials or a fragment.
- */
-function returnUrlOf(value: string): string {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new BadRequestException('returnUrl is not a URL');
-  }
-  const secure =
-    url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK.has(url.hostname));
-  if (!secure || url.username || url.password || url.hash) {
-    throw new BadRequestException('returnUrl must be HTTPS, or HTTP on loopback');
-  }
-  return url.href;
+/** The origins of `AI_RETURN_ORIGINS`, each as `URL.origin` spells it. */
+function returnOriginsOf(list: string | undefined): Set<string> {
+  return new Set(
+    (list ?? '')
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+      .map((entry) => new URL(entry).origin),
+  );
 }
 
 /** XXXX-XXXX from the unambiguous alphabet. */
@@ -99,23 +95,39 @@ const grantOf = (grant: AiGrant): AiGrantDto => ({
  */
 @Injectable()
 export class AiService {
+  /** The MCP servers an approval may send the browser back to, besides one on loopback. */
+  private readonly returnOrigins = returnOriginsOf(getOptionalEnv('AI_RETURN_ORIGINS'));
+
   constructor(private readonly prisma: PrismaService) {}
 
-  /** The owner or a collaborator, who may review what the assistant made. */
-  async authorize(projectId: string, userId: string): Promise<void> {
-    const project = await this.prisma.project.findFirst({
-      where: { id: projectId, OR: [{ userId }, { collaborators: { some: { id: userId } } }] },
-      select: { id: true },
-    });
-    if (!project) {
-      throw new NotFoundException('Project unavailable');
+  /**
+   * The page the approval sends the browser back to. Anyone can ask for a code and send its link
+   * to someone, so the page must be an MCP server this deployment knows (`AI_RETURN_ORIGINS`), or
+   * one on the person's own machine: never an address the asker chose. Never with credentials or a
+   * fragment.
+   */
+  private returnUrlOf(value: string): string {
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch (error) {
+      throw new BadRequestException('returnUrl is not a URL', { cause: error });
     }
+    const allowed =
+      (['http:', 'https:'].includes(url.protocol) && LOOPBACK.has(url.hostname)) ||
+      (url.protocol === 'https:' && this.returnOrigins.has(url.origin));
+    if (!allowed || url.username || url.password || url.hash) {
+      throw new BadRequestException(
+        'returnUrl must be on loopback or on an MCP server of AI_RETURN_ORIGINS',
+      );
+    }
+    return url.href;
   }
 
   // ---- the device flow ----------------------------------------------------------------------
 
   async startDevice(request: AiDeviceRequestDto): Promise<AiDeviceAuthorizationDto> {
-    const returnUrl = request.returnUrl === undefined ? null : returnUrlOf(request.returnUrl);
+    const returnUrl = request.returnUrl === undefined ? null : this.returnUrlOf(request.returnUrl);
     const deviceCode = token('dc');
     const userCode = userCodeOf();
     await this.prisma.aiDeviceCode.create({
@@ -127,17 +139,11 @@ export class AiService {
         expiresAt: new Date(Date.now() + DEVICE_CODE_SECONDS * 1000),
       },
     });
-    const page = new URL(
-      '/assistant/connect',
-      getOptionalEnv('FRONTEND_URL', 'http://localhost:3001'),
-    );
-    const complete = new URL(page);
-    complete.searchParams.set('code', userCode);
     return {
       device_code: deviceCode,
       user_code: userCode,
-      verification_uri: page.toString(),
-      verification_uri_complete: complete.toString(),
+      verification_uri: siteUrls.connect(),
+      verification_uri_complete: siteUrls.connect(userCode),
       expires_in: DEVICE_CODE_SECONDS,
       interval: POLL_SECONDS,
     };
@@ -180,6 +186,7 @@ export class AiService {
         accessTokenHash: hash(access),
         accessExpiresAt: new Date(Date.now() + ACCESS_SECONDS * 1000),
         refreshTokenHash: hash(refresh),
+        refreshExpiresAt: new Date(Date.now() + REFRESH_IDLE_SECONDS * 1000),
       },
     });
     return {
@@ -218,6 +225,15 @@ export class AiService {
     if (consumed.count !== 1) {
       throw new AiTokenError('expired_token', 'The code was already used');
     }
+    // An account erased between the approval and this poll takes its codes with it; one erased
+    // inside that window must not come back with a grant.
+    const account = await this.prisma.user.findUnique({
+      where: { id: code.userId },
+      select: { deletedAt: true },
+    });
+    if (!account || account.deletedAt) {
+      throw new AiTokenError('access_denied', 'The account that approved this code is gone');
+    }
     return this.issue(code.userId, code.clientName);
   }
 
@@ -225,18 +241,24 @@ export class AiService {
   async refresh(refreshToken: string): Promise<AiTokenDto> {
     const access = token('at');
     const refresh = token('rt');
+    const now = Date.now();
     const rotated = await this.prisma.aiGrant.updateMany({
-      where: { refreshTokenHash: hash(refreshToken), revokedAt: null },
+      where: {
+        refreshTokenHash: hash(refreshToken),
+        revokedAt: null,
+        refreshExpiresAt: { gt: new Date(now) },
+      },
       data: {
         accessTokenHash: hash(access),
-        accessExpiresAt: new Date(Date.now() + ACCESS_SECONDS * 1000),
+        accessExpiresAt: new Date(now + ACCESS_SECONDS * 1000),
         refreshTokenHash: hash(refresh),
+        refreshExpiresAt: new Date(now + REFRESH_IDLE_SECONDS * 1000),
       },
     });
     if (rotated.count !== 1) {
       throw new AiTokenError(
         'invalid_grant',
-        'This connection was revoked or the token already used',
+        'This connection was revoked, left unused too long, or the token already used',
       );
     }
     return {
@@ -245,6 +267,14 @@ export class AiService {
       token_type: 'Bearer',
       expires_in: ACCESS_SECONDS,
     };
+  }
+
+  /** Codes past their quarter of an hour, which nothing polled to the end. */
+  async deleteExpiredDeviceCodes(now: Date): Promise<number> {
+    const { count } = await this.prisma.aiDeviceCode.deleteMany({
+      where: { expiresAt: { lt: now } },
+    });
+    return count;
   }
 
   // ---- grants -------------------------------------------------------------------------------

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { BadRequestException, ConflictException, UnauthorizedException } from '@nestjs/common';
 
+import { withEnv } from '../../../test/env';
 import { uuidOf } from '../../../test/uuid';
 import { AssistantTokens } from '../../auth/assistant/assistant-tokens';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -13,16 +14,23 @@ const hash = (text: string): string => createHash('sha256').update(text).digest(
 
 type Row = Record<string, unknown> & { id: string };
 
-/** Just enough of Prisma for the device flow: two tables held in memory. */
-function memoryPrisma(): { prisma: PrismaService; codes: Row[]; grants: Row[]; projects: Row[] } {
+/** Just enough of Prisma for the device flow: its tables held in memory. */
+function memoryPrisma(): {
+  prisma: PrismaService;
+  codes: Row[];
+  grants: Row[];
+  projects: Row[];
+  users: Row[];
+} {
   const codes: Row[] = [];
   const grants: Row[] = [];
   const projects: Row[] = [];
+  const users: Row[] = [];
   const matches = (row: Row, where: Record<string, unknown>): boolean =>
     Object.entries(where).every(([key, want]) => {
       if (want && typeof want === 'object' && !(want instanceof Date)) {
-        const gt = (want as { gt?: Date }).gt;
-        return gt ? (row[key] as Date) > gt : true;
+        const { gt, lt } = want as { gt?: Date; lt?: Date };
+        return (!gt || (row[key] as Date) > gt) && (!lt || (row[key] as Date) < lt);
       }
       return row[key] === want;
     });
@@ -66,21 +74,23 @@ function memoryPrisma(): { prisma: PrismaService; codes: Row[]; grants: Row[]; p
           1,
         )[0],
     ),
-    deleteMany: jest.fn(async ({ where }: { where: { id: string } }) => {
-      const at = rows.findIndex((row) => row.id === where.id);
-      return { count: at < 0 ? 0 : rows.splice(at, 1).length };
+    deleteMany: jest.fn(async ({ where }: { where: Record<string, unknown> }) => {
+      const gone = rows.filter((row) => matches(row, where));
+      gone.forEach((row) => rows.splice(rows.indexOf(row), 1));
+      return { count: gone.length };
     }),
   });
   const prisma = {
     aiDeviceCode: table(codes),
     aiGrant: table(grants),
+    user: table(users),
     project: {
       findMany: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
         projects.filter((row) => matches(row, where)),
       ),
     },
   } as unknown as PrismaService;
-  return { prisma, codes, grants, projects };
+  return { prisma, codes, grants, projects, users };
 }
 
 describe('AiService: connecting an assistant with a code', () => {
@@ -94,6 +104,7 @@ describe('AiService: connecting an assistant with a code', () => {
   };
 
   beforeEach(() => {
+    withEnv({ AI_RETURN_ORIGINS: 'https://mcp.example.net, https://mcp.naucto.test:8443' });
     store = memoryPrisma();
     service = new AiService(store.prisma);
     const users = {
@@ -101,6 +112,7 @@ describe('AiService: connecting an assistant with a code', () => {
     };
     tokens = new AssistantTokens(store.prisma, users as unknown as UserService);
     store.projects.push({ id: uuidOf(5), name: 'Cave', userId: OWNER });
+    store.users.push({ id: OWNER, deletedAt: null });
   });
 
   it('waits for the owner, then hands out tokens that reach their project, once', async () => {
@@ -134,7 +146,7 @@ describe('AiService: connecting an assistant with a code', () => {
     });
   });
 
-  it('keeps the return page its creator named, and refuses one that is not safe', async () => {
+  it('sends the browser back only to a known MCP server or to loopback', async () => {
     const asked = await service.startDevice({
       clientName: 'Codex',
       returnUrl: 'https://mcp.example.net/oauth/return?attempt=abc',
@@ -146,10 +158,18 @@ describe('AiService: connecting an assistant with a code', () => {
     await expect(service.describeDevice(plain.user_code)).resolves.toMatchObject({
       returnUrl: null,
     });
-    await expect(
-      service.startDevice({ returnUrl: 'http://127.0.0.1:4321/oauth/return' }),
-    ).resolves.toBeDefined();
     for (const returnUrl of [
+      'http://127.0.0.1:4321/oauth/return',
+      'http://localhost:4321/oauth/return',
+      'https://mcp.naucto.test:8443/oauth/return',
+    ]) {
+      await expect(service.startDevice({ returnUrl })).resolves.toBeDefined();
+    }
+    for (const returnUrl of [
+      // Anyone may ask for a code, so an HTTPS page of their own is still an open redirect.
+      'https://naucto-login.example/oauth/return',
+      'https://mcp.naucto.test/oauth/return',
+      'http://mcp.example.net/oauth/return',
       'http://evil.example/oauth/return',
       'javascript:alert(1)',
       'https://user:pass@mcp.example.net/',
@@ -158,6 +178,40 @@ describe('AiService: connecting an assistant with a code', () => {
     ]) {
       await expect(service.startDevice({ returnUrl })).rejects.toBeInstanceOf(BadRequestException);
     }
+  });
+
+  it('turns no approval into a grant once the account that gave it is erased', async () => {
+    const asked = await service.startDevice({});
+    await service.answerDevice(asked.user_code, OWNER, true);
+    store.users[0]!['deletedAt'] = new Date();
+    await expect(service.exchangeDevice(asked.device_code)).rejects.toMatchObject({
+      code: 'access_denied',
+    });
+    expect(store.grants).toHaveLength(0);
+  });
+
+  it('lets a refresh token lapse once left unused for a month', async () => {
+    const asked = await service.startDevice({});
+    await service.answerDevice(asked.user_code, OWNER, true);
+    const issued = await service.exchangeDevice(asked.device_code);
+    const lapse = store.grants[0]!['refreshExpiresAt'] as Date;
+    expect(lapse.getTime() - Date.now()).toBeGreaterThan(29 * 24 * 60 * 60 * 1000);
+
+    store.grants[0]!['refreshExpiresAt'] = new Date(Date.now() - 1000);
+    await expect(service.refresh(issued.refresh_token)).rejects.toMatchObject({
+      code: 'invalid_grant',
+    });
+  });
+
+  it('deletes the codes that expired, and only those', async () => {
+    await service.startDevice({});
+    const stale = await service.startDevice({});
+    const staleRow = store.codes.find((row) => row['userCode'] === stale.user_code)!;
+    staleRow['expiresAt'] = new Date(Date.now() - 1000);
+
+    await expect(service.deleteExpiredDeviceCodes(new Date())).resolves.toBe(1);
+    expect(store.codes).toHaveLength(1);
+    expect(store.codes[0]!['userCode']).not.toBe(stale.user_code);
   });
 
   it('refuses what the owner refused', async () => {

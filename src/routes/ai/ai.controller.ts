@@ -17,6 +17,7 @@ import {
   Res,
   UnprocessableEntityException,
   UploadedFiles,
+  UseGuards,
 } from '@nestjs/common';
 import {
   ApiBody,
@@ -26,10 +27,12 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { Response } from 'express';
 
 import { Public, RequiresAssistant, RequiresAuth } from '../../auth/access/access.decorators';
 import { RequestFromAssistant, RequestWithUser } from '../../auth/auth.types';
+import { ProjectCollaboratorGuard } from '../../auth/guards/project.guard';
 import { ParseIdPipe } from '../../common/pipes/parse-id.pipe';
 import { GameBlobsUpload } from '../project/game-blob-upload.decorator';
 import { DownloadedFile } from '../s3/s3.interface';
@@ -84,32 +87,40 @@ async function sendState(
   await pipeline(file.body, res);
 }
 
+const MINUTE_MS = 60_000;
+
 const BINARY = {
   'application/octet-stream': { schema: { type: 'string', format: 'binary' } },
 } as const;
 
 /**
  * The OAuth device flow an assistant connects with (RFC 8628): public to the session guard, since
- * what asks is the assistant, before it holds anything.
+ * what asks is the assistant, before it holds anything. Throttled per address: a hosted MCP asks
+ * and polls for all its users from one, hence budgets far above what one assistant needs.
  */
 @ApiTags('ai-oauth')
 @Controller('ai/oauth')
 @Public()
+@UseGuards(ThrottlerGuard)
 export class AiOAuthController {
   constructor(private readonly ai: AiService) {}
 
   @Post('device')
   @HttpCode(HttpStatus.OK)
+  @Throttle({ identity: { limit: 60, ttl: MINUTE_MS } })
   @ApiOperation({ summary: 'Ask for a code to show the owner, and the address to type it at' })
   @ApiResponse({ status: HttpStatus.OK, type: AiDeviceAuthorizationDto })
+  @ApiResponse({ status: HttpStatus.TOO_MANY_REQUESTS, description: 'Too many codes asked for' })
   async device(@Body() dto: AiDeviceRequestDto): Promise<AiDeviceAuthorizationDto> {
     return this.ai.startDevice(dto);
   }
 
   @Post('token')
   @HttpCode(HttpStatus.OK)
+  @Throttle({ identity: { limit: 600, ttl: MINUTE_MS } })
   @ApiOperation({ summary: 'Swap an approved device code, or a refresh token, for tokens' })
   @ApiResponse({ status: HttpStatus.OK, type: AiTokenDto })
+  @ApiResponse({ status: HttpStatus.TOO_MANY_REQUESTS, description: 'Too many requests' })
   @ApiResponse({
     status: HttpStatus.BAD_REQUEST,
     type: AiTokenErrorDto,
@@ -186,9 +197,13 @@ export class AiGrantsController {
   }
 }
 
+/** A project's AI workspace and provenance, for whoever works on the project. */
 @ApiTags('ai')
 @Controller('ai/projects/:id')
 @RequiresAuth()
+@UseGuards(ProjectCollaboratorGuard)
+@ApiResponse({ status: HttpStatus.FORBIDDEN, description: 'Not a collaborator of the project' })
+@ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'No such project' })
 export class AiProjectController {
   constructor(
     private readonly workspace: AiWorkspaceService,
@@ -199,12 +214,8 @@ export class AiProjectController {
   @ApiOperation({ summary: 'Where the assistant’s workspace stands: the revision a review names' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiResponse({ status: HttpStatus.OK, type: AiWorkspaceDto })
-  @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'Not a project of the caller’s' })
-  async workspaceOf(
-    @Req() req: RequestWithUser,
-    @Param('id', ParseIdPipe) id: string,
-  ): Promise<AiWorkspaceDto> {
-    return this.workspace.forEditor(id, req.user.id);
+  async workspaceOf(@Param('id', ParseIdPipe) id: string): Promise<AiWorkspaceDto> {
+    return this.workspace.forEditor(id);
   }
 
   @Get('workspace/:part')
@@ -217,12 +228,11 @@ export class AiProjectController {
   @ApiResponse({ status: HttpStatus.OK, content: BINARY })
   @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'The assistant wrote nothing yet' })
   async workspacePart(
-    @Req() req: RequestWithUser,
     @Param('id', ParseIdPipe) id: string,
     @Param('part', new ParseEnumPipe(AI_WORKSPACE_PARTS)) part: AiWorkspacePart,
     @Res() res: Response,
   ): Promise<void> {
-    const file = await this.workspace.partForEditor(id, req.user.id, part);
+    const file = await this.workspace.partForEditor(id, part);
     if (!file) {
       throw new NotFoundException('The assistant wrote nothing yet');
     }
@@ -242,12 +252,11 @@ export class AiProjectController {
     description: 'The assistant wrote since it was read',
   })
   async review(
-    @Req() req: RequestWithUser,
     @Param('id', ParseIdPipe) id: string,
     @Body() dto: AiWorkspaceReviewDto,
     @UploadedFiles() files?: StateFiles,
   ): Promise<AiWorkspaceDto> {
-    return this.workspace.review(id, req.user.id, {
+    return this.workspace.review(id, {
       revision: dto.revision,
       base: required(files, 'base'),
       draft: required(files, 'draft'),
@@ -271,11 +280,8 @@ export class AiProjectController {
   @ApiOperation({ summary: 'What AI made part of the game, and what was declared' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiResponse({ status: HttpStatus.OK, type: AiProvenanceDto })
-  async provenance(
-    @Req() req: RequestWithUser,
-    @Param('id', ParseIdPipe) id: string,
-  ): Promise<AiProvenanceDto> {
-    return this.provenances.provenance(id, req.user.id);
+  async provenance(@Param('id', ParseIdPipe) id: string): Promise<AiProvenanceDto> {
+    return this.provenances.provenance(id);
   }
 }
 

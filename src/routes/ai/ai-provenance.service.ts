@@ -1,9 +1,25 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { AiDeclaration } from '@prisma/client';
+import { AiDeclaration, Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../prisma/prisma.service';
-import { AiService } from './ai.service';
 import { AiCategory, AiDeclarationDto, AiProvenanceDto } from './dto/ai.dto';
+
+/**
+ * Adds to what AI made part of a game, never takes from it: a kept change and a declaration only
+ * ever add. Each category is pushed only where it is missing, so two writers cannot double one.
+ */
+export async function addAiCategories(
+  tx: Prisma.TransactionClient,
+  projectId: string,
+  categories: readonly AiCategory[],
+): Promise<void> {
+  for (const category of categories) {
+    await tx.project.updateMany({
+      where: { id: projectId, NOT: { aiCategories: { has: category } } },
+      data: { aiCategories: { push: category } },
+    });
+  }
+}
 
 const declarationOf = (declaration: AiDeclaration): AiDeclarationDto => ({
   id: declaration.id,
@@ -15,10 +31,7 @@ const declarationOf = (declaration: AiDeclaration): AiDeclarationDto => ({
 /** What a project says about the AI it used. */
 @Injectable()
 export class AiProvenanceService {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly ai: AiService,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   /** AI used outside the tracked workflow. Like a kept change, it only ever adds categories. */
   async declare(
@@ -27,24 +40,17 @@ export class AiProvenanceService {
     categories: AiCategory[],
     note: string,
   ): Promise<AiDeclarationDto> {
-    await this.ai.authorize(projectId, userId);
     if (!categories.length) {
       throw new BadRequestException('Declare at least one category');
     }
     const declaration = await this.prisma.$transaction(async (tx) => {
-      for (const category of categories) {
-        await tx.project.updateMany({
-          where: { id: projectId, NOT: { aiCategories: { has: category } } },
-          data: { aiCategories: { push: category } },
-        });
-      }
+      await addAiCategories(tx, projectId, categories);
       return tx.aiDeclaration.create({ data: { projectId, userId, categories, note } });
     });
     return declarationOf(declaration);
   }
 
-  async provenance(projectId: string, userId: string): Promise<AiProvenanceDto> {
-    await this.ai.authorize(projectId, userId);
+  async provenance(projectId: string): Promise<AiProvenanceDto> {
     const project = await this.prisma.project.findUniqueOrThrow({
       where: { id: projectId },
       select: { aiCategories: true },
