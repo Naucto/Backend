@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { I18nService } from 'nestjs-i18n';
 
 import { I18nTranslations } from '../i18n/i18n.generated';
+import { MailError } from './mail.error';
 import { MailLocale, RenderedMail } from './mail.types';
 import { MailTranslator } from './mail-i18n';
 import { NotificationMailParams, renderNotification } from './templates/notification.template';
@@ -36,7 +37,7 @@ export class MailRenderer {
         const path = `mail.${key}` as const;
         const text = this.i18n.t(path, { lang: locale, ...(args ? { args } : {}) });
         if (text === path) {
-          throw new Error(`Missing mail translation "${path}"`);
+          throw new MailError(`Missing mail translation "${path}"`);
         }
         return text;
       },
