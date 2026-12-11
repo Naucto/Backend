@@ -25,7 +25,5 @@ export const PROJECT_CLIP_MAX_BYTES = 4 * 1024 * 1024;
 /** The two containers a browser records in. */
 export const PROJECT_CLIP_TYPES = /^video\/(webm|mp4)$/;
 
-/** Named versions a project may hold when `S3_MAX_CHECKPOINTS` is unset. */
-export const PROJECT_DEFAULT_MAX_CHECKPOINTS = 20;
-/** Autosave slots kept per project when `S3_MAX_AUTO_HISTORY_VERSION` is unset. */
-export const PROJECT_DEFAULT_MAX_AUTOSAVES = 4;
+/** Versions a project keeps, autosaves and named ones together, when `S3_MAX_VERSIONS` is unset. */
+export const PROJECT_DEFAULT_MAX_VERSIONS = 24;
