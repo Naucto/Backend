@@ -27,6 +27,7 @@ const game = (id: number, overrides: Partial<HubCandidate> = {}): HubCandidate =
   popularity: over(50),
   activity: 5,
   trending: 5,
+  allTime: 0,
   daysOut: 200,
   ...overrides,
 });
@@ -112,26 +113,36 @@ describe('composeSnapshot', () => {
       const { popular } = composeSnapshot(candidates, [], DAY, null);
 
       expect(popular).toEqual({
-        '7d': games(1, 2),
-        '30d': games(2, 1),
+        '7d': games(1, 2, 3),
+        '30d': games(2, 1, 3),
         '90d': games(3, 2, 1),
         '365d': games(1, 3, 2),
       });
     });
 
-    it('leave out a game without a score, whatever it scores elsewhere', () => {
+    it('complete a period few games were played in with the longer ones, then with the counters', () => {
+      const none = over(0);
       const candidates = [
-        game(1, { trending: 0 }),
-        game(2, { popularity: over(0), activity: 900 }),
-        game(3),
+        game(1, { popularity: { ...none, '7d': 9, '365d': 9 } }),
+        game(2, { popularity: { ...none, '30d': 40, '365d': 40 } }),
+        game(3, { popularity: { ...none, '30d': 5, '365d': 900 } }),
+        game(4, { popularity: none, allTime: 7 }),
+        game(5, { popularity: none, allTime: 30 }),
+        game(6, { popularity: { ...none, '90d': 1 } }),
       ];
 
-      const { popular, trending } = composeSnapshot(candidates, [], DAY, null);
+      const { popular } = composeSnapshot(candidates, [], DAY, null);
 
-      expect(trending).toEqual(games(2, 3));
+      expect(popular['7d']).toEqual(games(1, 2, 3, 6, 5, 4));
       for (const period of HUB_PERIODS) {
-        expect(popular[period]).toEqual(games(1, 3));
+        expect(popular[period]).toHaveLength(candidates.length);
       }
+    });
+
+    it('leave out of trending a game that does not trend, whatever it scores elsewhere', () => {
+      const candidates = [game(1, { trending: 0 }), game(2, { popularity: over(0) }), game(3)];
+
+      expect(composeSnapshot(candidates, [], DAY, null).trending).toEqual(games(2, 3));
     });
 
     it('let one game lead both when it leads both scores', () => {
@@ -191,11 +202,11 @@ describe('composeSnapshot', () => {
     const heroOf = (candidates: HubCandidate[]): string[] =>
       composeSnapshot(candidates, [], DAY, null).hero.map(({ id }) => id);
 
-    it('ranks a game just out ahead of one long out that moves more, the same way the next day', () => {
+    it('ranks a game just out ahead of one long out that scores more, the same way the next day', () => {
       const candidates = [
-        game(1, { trending: 50, daysOut: 200 }),
-        game(2, { trending: 20, daysOut: 9 }),
-        game(3, { trending: 10, daysOut: 40 }),
+        game(1, { popularity: over(50), daysOut: 200 }),
+        game(2, { popularity: over(20), daysOut: 0.5 }),
+        game(3, { popularity: over(10), daysOut: 40 }),
       ];
 
       const today = composeSnapshot(candidates, [], DAY, null);
@@ -206,17 +217,41 @@ describe('composeSnapshot', () => {
 
     it('ranks ahead of every game played one that came out hours before and nobody played yet', () => {
       expect(
-        heroOf([game(1, { trending: 60, daysOut: 3 }), game(2, { trending: 0, daysOut: 0.2 })]),
+        heroOf([
+          game(1, { popularity: over(60), daysOut: 3 }),
+          game(2, { popularity: over(0), daysOut: 0.2 }),
+        ]),
       ).toEqual(games(2, 1));
     });
 
-    it('leaves out a game out for a week that does not trend', () => {
-      expect(heroOf([game(1, { trending: 0, daysOut: 7 }), game(2)])).toEqual(games(2));
+    it('gives a release nothing once it has been out a week', () => {
+      expect(
+        heroOf([
+          game(1, { popularity: over(0), daysOut: 7 }),
+          game(2, { popularity: over(1), daysOut: 90 }),
+        ]),
+      ).toEqual(games(2, 1));
     });
 
-    it('keeps what a game scores without the points of its release, which move by the hour', () => {
-      const { hero } = composeSnapshot(
-        [game(1, { trending: 8, daysOut: 0.5 }), game(2, { trending: 8, daysOut: 7 })],
+    it('completes the stack with games the week says nothing of, as the longer periods rank them', () => {
+      const none = over(0);
+
+      expect(
+        heroOf([
+          game(1, { popularity: { ...none, '30d': 30 } }),
+          game(2, { popularity: { ...none, '7d': 5 } }),
+          game(3, { popularity: none, allTime: 9 }),
+          game(4, { popularity: { ...none, '30d': 80 } }),
+        ]),
+      ).toEqual(games(2, 4, 1, 3));
+    });
+
+    it('keeps what a game scores over the week without the points of its release, and the best of them', () => {
+      const { hero, heroBest } = composeSnapshot(
+        [
+          game(1, { popularity: over(8), daysOut: 0.5 }),
+          game(2, { popularity: over(12), daysOut: 7 }),
+        ],
         [],
         DAY,
         null,
@@ -224,8 +259,20 @@ describe('composeSnapshot', () => {
 
       expect(hero).toEqual([
         { id: uuidOf(1), authorId: uuidOf(1001), score: 8, daysOut: 0.5 },
-        { id: uuidOf(2), authorId: uuidOf(1002), score: 44, daysOut: 7 },
+        { id: uuidOf(2), authorId: uuidOf(1002), score: 12, daysOut: 7 },
       ]);
+      expect(heroBest).toBe(12);
+    });
+
+    it('counts the points of a release in the best score of every game, not of the page kept', () => {
+      const candidates = [
+        ...Array.from({ length: 30 }, (_, index) =>
+          game(index + 1, { authorId: uuidOf(7), popularity: over(100 - index) }),
+        ),
+        ...catalogue(60).slice(30),
+      ];
+
+      expect(composeSnapshot(candidates, [], DAY, null).heroBest).toBe(100);
     });
 
     it('keeps a page of games to choose from', () => {
@@ -288,6 +335,7 @@ describe('composeSnapshot', () => {
       popular: { '7d': [], '30d': [], '90d': [], '365d': [] },
       trending: [],
       hero: [],
+      heroBest: 0,
       tags: [],
       collections: { total: 0, ids: [] },
     });

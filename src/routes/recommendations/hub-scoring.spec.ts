@@ -4,7 +4,6 @@ import {
   AgedSignals,
   draw,
   engagement,
-  heroScore,
   MIN_AUDIENCE,
   popularity,
   releasePoints,
@@ -18,7 +17,6 @@ import {
 
 const none: Signals = {
   visits: 0,
-  anonymousPlays: 0,
   playMs: 0,
   likes: 0,
   comments: 0,
@@ -37,9 +35,9 @@ const aged = (ageDays: number, signals: Partial<Signals>): AgedSignals => ({
 
 describe('hub scoring', () => {
   describe('engagement', () => {
-    it('counts a visit, a like and a save once, a comment and a fork twice', () => {
+    it('counts a visit and a save once, a like and a comment three times, a fork twice', () => {
       expect(engagement({ ...none, visits: 5, likes: 2, comments: 1, saves: 1, forks: 1 })).toBe(
-        5 + 2 + 2 + 1 + 2,
+        5 + 6 + 3 + 1 + 2,
       );
     });
 
@@ -50,8 +48,10 @@ describe('hub scoring', () => {
       expect(played).toBe(opened + 10);
     });
 
-    it('counts nothing for a play nobody can be put behind', () => {
-      expect(engagement({ ...none, anonymousPlays: 6 })).toBe(0);
+    it('keeps the time played ahead of a like: ten minutes weigh more than one', () => {
+      expect(engagement({ ...none, playMs: 10 * MINUTE_MS })).toBeGreaterThan(
+        engagement({ ...none, likes: 1 }),
+      );
     });
   });
 
@@ -70,7 +70,7 @@ describe('hub scoring', () => {
 
   describe('popularity', () => {
     it('is the engagement of a game each player opened once', () => {
-      expect(popularity({ ...none, visits: 8, likes: 2, players: 8 })).toBe(8 + 2);
+      expect(popularity({ ...none, visits: 8, likes: 2, players: 8 })).toBe(8 + 6);
     });
 
     it('counts a player once, and three times each other day they came back', () => {
@@ -81,23 +81,13 @@ describe('hub scoring', () => {
       expect(returning).toBe(10 + 3 * 20);
     });
 
-    it('is nothing for a game fewer plays reached than the audience a score takes', () => {
+    it('is nothing for a game fewer players opened than the audience a score takes', () => {
       const liked = { ...none, likes: 10, comments: 10, playMs: 600 * MINUTE_MS };
 
       expect(popularity({ ...liked, visits: 40, players: MIN_AUDIENCE - 1 })).toBe(0);
-      expect(
-        popularity({ ...liked, visits: 1, anonymousPlays: MIN_AUDIENCE - 2, players: 1 }),
-      ).toBe(0);
       expect(popularity({ ...liked, visits: MIN_AUDIENCE, players: MIN_AUDIENCE })).toBeGreaterThan(
         0,
       );
-    });
-
-    it('takes plays nobody can be put behind into the audience, and scores what else there is', () => {
-      const played = { ...none, playMs: 30 * MINUTE_MS };
-
-      expect(popularity({ ...played, anonymousPlays: MIN_AUDIENCE - 1, players: 0 })).toBe(0);
-      expect(popularity({ ...played, anonymousPlays: MIN_AUDIENCE, players: 0 })).toBe(10);
     });
   });
 
@@ -111,7 +101,7 @@ describe('hub scoring', () => {
     });
 
     it('adds the days of a window, and is nothing without any', () => {
-      expect(activity([aged(3, { likes: 1 }), aged(6, { visits: 2 })])).toBeCloseTo(0.5 + 0.5);
+      expect(activity([aged(3, { likes: 1 }), aged(6, { visits: 2 })])).toBeCloseTo(1.5 + 0.5);
       expect(activity([])).toBe(0);
     });
   });
@@ -167,34 +157,14 @@ describe('hub scoring', () => {
     });
   });
 
-  describe('heroScore', () => {
-    it('counts nearly ten times what a game scores once it has been out a day', () => {
-      expect(heroScore(12, 1)).toBeCloseTo(12 * (1 + 9 * 0.5 ** (1 / 7)));
-    });
-
-    it('halves that lift every week a game has been out', () => {
-      expect(heroScore(12, 7)).toBeCloseTo(12 * 5.5);
-      expect(heroScore(12, 14)).toBeCloseTo(12 * 3.25);
-    });
-
-    it('leaves a game long out the score it has', () => {
-      expect(heroScore(12, 365)).toBeCloseTo(12);
-    });
-
-    it('multiplies nothing for a game out for less than a day', () => {
-      expect(heroScore(12, 0.9)).toBe(12);
-      expect(heroScore(12, -0.2)).toBe(12);
-    });
-  });
-
   describe('releasePoints', () => {
-    it('is four times the best score of the day the instant a game comes out', () => {
-      expect(releasePoints(0, 100)).toBe(400);
-      expect(releasePoints(-0.3, 100)).toBe(400);
+    it('is twice the best score of the day the instant a game comes out', () => {
+      expect(releasePoints(0, 100)).toBe(200);
+      expect(releasePoints(-0.3, 100)).toBe(200);
     });
 
     it('is still something on a hub where nothing scores', () => {
-      expect(releasePoints(0, 0)).toBe(4);
+      expect(releasePoints(0, 0)).toBe(2);
     });
 
     it('is less every hour of the first day, and half after it', () => {
@@ -203,13 +173,13 @@ describe('hub scoring', () => {
       for (let hour = 1; hour <= 24; hour++) {
         expect(hourly[hour]).toBeLessThan(hourly[hour - 1]!);
       }
-      expect(releasePoints(3 / 24, 100)).toBeCloseTo(366.8, 1);
-      expect(releasePoints(1, 100)).toBe(200);
+      expect(releasePoints(3 / 24, 100)).toBeCloseTo(183.4, 1);
+      expect(releasePoints(1, 100)).toBe(100);
     });
 
     it('halves again every day after, and is nothing after a week', () => {
-      expect(releasePoints(2, 100)).toBe(100);
-      expect(releasePoints(3, 100)).toBe(50);
+      expect(releasePoints(2, 100)).toBe(50);
+      expect(releasePoints(3, 100)).toBe(25);
       expect(releasePoints(6.9, 100)).toBeGreaterThan(0);
       expect(releasePoints(7, 100)).toBe(0);
     });

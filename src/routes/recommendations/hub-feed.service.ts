@@ -177,11 +177,14 @@ export class HubFeedService {
   /**
    * The games the hero stacks now, the best first, with spares for one that left the hub: those
    * the day kept and those that came out since it was drawn, each with the points its release
-   * still gives it at this hour. One game of an author at most, while other authors have one.
+   * still gives it at this hour, counted in the best score the day kept. Games neither the week
+   * nor their release says anything of stay in the order the day kept them in. One game of an
+   * author at most, while other authors have one.
    */
   private async heroPool(
     day: string,
     kept: HeroCandidate[],
+    best: number,
     now: Date,
   ): Promise<(HeroCandidate & { isNew: boolean })[]> {
     const drawnAt = new Date(`${day}T00:00:00Z`);
@@ -193,7 +196,6 @@ export class HubFeedService {
       select: { id: true, userId: true, firstPublishedAt: true },
     });
     const known = new Set(kept.map((game) => game.id));
-    const best = Math.max(0, ...kept.map((game) => game.score));
     const candidates = [
       ...kept.map((game) => ({ ...game, daysOut: game.daysOut + sinceDrawn })),
       ...released
@@ -210,8 +212,9 @@ export class HubFeedService {
       isNew: game.daysOut <= NEW_MAX_AGE_DAYS,
     }));
 
+    // The sort is stable, so games of one score keep the order they came in.
     return spreadAuthors(
-      candidates.sort((a, b) => b.score - a.score || compareIds(a.id, b.id)),
+      candidates.sort((a, b) => b.score - a.score),
       HUB_HERO_SIZE,
       1,
     ).slice(0, 2 * HUB_HERO_SIZE);
@@ -223,7 +226,7 @@ export class HubFeedService {
       this.pool({ kind: 'POPULAR' }, payload, viewer, now),
       this.pool({ kind: 'FRIENDS' }, payload, viewer, now),
       this.collections.listedByIds(payload.collections.ids),
-      this.heroPool(day, payload.hero, now),
+      this.heroPool(day, payload.hero, payload.heroBest, now),
     ]);
     // Drawn this morning: one may have lost games to an unpublish since.
     const collections = putForward

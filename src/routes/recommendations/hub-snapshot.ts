@@ -1,13 +1,7 @@
 import { compareIds } from '../../common/ids';
 import { HUB_COLLECTION_MIN_GAMES, HUB_COLLECTIONS_SIZE, HUB_SHELF_SIZE } from './hub-limits';
 import { HUB_PERIODS, HubPeriod } from './hub-period';
-import {
-  heroScore,
-  releasePoints,
-  REPEAT_OPENER_WEIGHT,
-  spreadAuthors,
-  weightedOrder,
-} from './hub-scoring';
+import { releasePoints, REPEAT_OPENER_WEIGHT, spreadAuthors, weightedOrder } from './hub-scoring';
 
 /** Pages of a shelf the day's draw is made in: enough to rotate, few enough to stay the best. */
 const POOL_PAGES = 3;
@@ -37,6 +31,11 @@ export interface HubCandidate {
   activity: number;
   /** How much it moves now against its usual weeks, and nothing without a score this week. */
   trending: number;
+  /**
+   * What its counters hold since it came out, which orders the games no period scores. They are
+   * kept for display and are not cleared of what its authors did.
+   */
+  allTime: number;
   /** Days since the game first reached the hub. */
   daysOut: number;
 }
@@ -57,12 +56,17 @@ export interface ShelfPool {
 
 /** One UTC day of the hub, as project ids. */
 export interface HubSnapshotPayload {
-  /** The games with a score over each period, the best first. */
+  /**
+   * The games ranked over each period, the best first: those with a score over it, then those
+   * with one over each longer period in turn, then the others.
+   */
   popular: Record<HubPeriod, string[]>;
   /** The games that move most now, the best first. */
   trending: string[];
   /** The games the hero chooses from: a page of them, the best when the day starts first. */
   hero: HeroCandidate[];
+  /** The best score of the week when the day starts, which the points of a release are counted in. */
+  heroBest: number;
   /** The tag shelves of the day, in the order the page offers them. */
   tags: (ShelfPool & { tag: string })[];
   /**
@@ -76,7 +80,7 @@ export interface HubSnapshotPayload {
 export interface HeroCandidate {
   id: string;
   authorId: string;
-  /** What players did with it, lifted by how lately it came out. */
+  /** What it scores over the week. */
   score: number;
   /** Days since it first reached the hub when the day starts; under zero when it came out since. */
   daysOut: number;
@@ -131,6 +135,30 @@ function ranked(
 }
 
 /**
+ * Every game in the order a period ranks it: those with a score over it first, by that score,
+ * then those with one over the next longer period, and so on to those no period scores, by what
+ * their counters hold. A period few games were played in is completed by the longer ones, so a
+ * list is as long whatever the week was.
+ */
+function widened(games: HubCandidate[], period: HubPeriod): Scored[] {
+  const periods = HUB_PERIODS.slice(HUB_PERIODS.indexOf(period));
+
+  return games
+    .map((game) => {
+      const scored = periods.findIndex((wider) => game.popularity[wider] > 0);
+      const wider = periods[scored];
+
+      return {
+        id: game.id,
+        authorId: game.authorId,
+        rank: wider ? scored : periods.length,
+        score: wider ? game.popularity[wider] : game.allTime,
+      };
+    })
+    .sort((a, b) => a.rank - b.rank || b.score - a.score || compareIds(a.id, b.id));
+}
+
+/**
  * The shelves of `day` (`YYYY-MM-DD`) over the games on the hub. Popular and trending are ranked
  * by score alone. The other shelves are drawn, the day and the shelf seeding every draw, so
  * composing a day again gives the same shelves and the next day gives others; `yesterday` is what
@@ -149,27 +177,33 @@ export function composeSnapshot(
   const popular = Object.fromEntries(
     HUB_PERIODS.map((period) => [
       period,
-      ranked(games, (game) => game.popularity[period], RANKING_PAGES),
+      paged(widened(games, period)).slice(0, RANKING_PAGES * HUB_SHELF_SIZE),
     ]),
   ) as Record<HubPeriod, string[]>;
   const trending = ranked(games, (game) => game.trending, TRENDING_PAGES);
-  const heroCandidates = new Map(
-    games.map((game): [string, HeroCandidate] => [
-      game.id,
-      {
-        id: game.id,
-        authorId: game.authorId,
-        score: heroScore(game.trending, game.daysOut),
-        daysOut: game.daysOut,
-      },
-    ]),
-  );
-  const best = Math.max(0, ...[...heroCandidates.values()].map((game) => game.score));
-  const hero = ranked(
-    games,
-    (game) => (heroCandidates.get(game.id)?.score ?? 0) + releasePoints(game.daysOut, best),
-    1,
-  ).flatMap((id) => heroCandidates.get(id) ?? []);
+
+  const [week] = HUB_PERIODS;
+  const daysOutOf = new Map(games.map((game) => [game.id, game.daysOut]));
+  const weekOf = new Map(games.map((game) => [game.id, game.popularity[week]]));
+  const heroBest = Math.max(0, ...weekOf.values());
+  // The sort is stable: games the week and their release say nothing of keep the widened order.
+  const hero = spreadAuthors(
+    widened(games, week)
+      .map(({ id, authorId }) => ({
+        id,
+        authorId,
+        score: weekOf.get(id) ?? 0,
+        daysOut: daysOutOf.get(id) ?? 0,
+      }))
+      .sort(
+        (a, b) =>
+          b.score +
+          releasePoints(b.daysOut, heroBest) -
+          (a.score + releasePoints(a.daysOut, heroBest)),
+      ),
+    HUB_SHELF_SIZE,
+    MAX_GAMES_PER_AUTHOR,
+  ).slice(0, HUB_SHELF_SIZE);
 
   const tagged = new Map<string, HubCandidate[]>();
   for (const game of games) {
@@ -227,6 +261,7 @@ export function composeSnapshot(
     popular,
     trending,
     hero,
+    heroBest,
     tags,
     collections: {
       total: collections.length,

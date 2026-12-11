@@ -112,6 +112,7 @@ describe('HubFeedService', () => {
         ...range(51, 54).map((id) => kept(id, 500 - id, 10)),
         ...range(31, 34).map((id) => kept(id, 100 - id, 200)),
       ],
+      heroBest: 449,
       tags: [
         { tag: 'arcade', total: 4, games: ids(3, 33, 35, 52) },
         { tag: 'puzzle', total: 3, games: ids(5, 6, 7) },
@@ -200,8 +201,9 @@ describe('HubFeedService', () => {
       ]);
     });
 
-    it('keeps ahead a game nobody played that has been out a day', async () => {
-      payload.hero = [kept(59, 0, 0.5), kept(51, 600, 10), kept(52, 400, 10)];
+    it('keeps ahead a game nobody played that came out the night before', async () => {
+      payload.hero = [kept(59, 0, 0), kept(51, 600, 10), kept(52, 400, 10)];
+      payload.heroBest = 600;
 
       expect((await heroOf(null)).map(([, id]) => id)).toEqual(ids(59, 51, 52));
     });
@@ -209,8 +211,23 @@ describe('HubFeedService', () => {
     it('gives a game less for its release as the days pass', async () => {
       // Three days out at noon: an eighth of the points of its release are left.
       payload.hero = [kept(59, 0, 2.5), kept(51, 600, 10), kept(52, 400, 10)];
+      payload.heroBest = 600;
 
       expect((await heroOf(null)).map(([, id]) => id)).toEqual(ids(51, 52, 59));
+    });
+
+    it('counts the points of a release in the best score the day kept, not in the best of its page', async () => {
+      // The best game of the day is not on the page: its author had two ahead of it.
+      payload.hero = [kept(51, 100, 10), kept(59, 0, 2.5)];
+      payload.heroBest = 1000;
+
+      expect((await heroOf(null)).map(([, id]) => id)).toEqual(ids(59, 51));
+    });
+
+    it('leaves the games nothing is said of in the order the day kept them in', async () => {
+      payload.hero = [kept(51, 5, 60), kept(45, 0, 60), kept(41, 0, 60)];
+
+      expect((await heroOf(null)).map(([, id]) => id)).toEqual(ids(51, 45, 41));
     });
 
     it('stacks one game of an author while other authors have one', async () => {

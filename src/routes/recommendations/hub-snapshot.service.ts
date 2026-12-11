@@ -2,10 +2,8 @@ import { Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown } fro
 import { Cron } from '@nestjs/schedule';
 import { HubSnapshot, Prisma } from '@prisma/client';
 
-import { compareIds, NO_RELEASE_ID } from '../../common/ids';
 import { PrismaService } from '../../prisma/prisma.service';
 import { releaseViewKeyOfUser } from '../analytics/analytics-erasure.service';
-import { METRICS } from '../analytics/analytics-metrics';
 import { RAW_RETENTION_DAYS } from '../analytics/analytics-purge.service';
 import { CollectionsService } from '../collections/collections.service';
 import { hubTags } from '../project/hub-fields';
@@ -14,6 +12,7 @@ import { HUB_PERIODS, HubPeriod, PERIOD_DAYS } from './hub-period';
 import {
   activity,
   AgedSignals,
+  engagement,
   PLAY_MS_MAX,
   popularity,
   Signals,
@@ -24,7 +23,6 @@ import {
   within,
 } from './hub-scoring';
 import { composeSnapshot, HubCandidate, HubSnapshotPayload } from './hub-snapshot';
-import { RecommendationsService } from './recommendations.service';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -38,16 +36,13 @@ const CATCH_UP_DELAY_MS = 10_000;
  * Bumped when a day is drawn by other rules or kept in another shape. A row of an earlier version
  * is not read: the day in progress is drawn again, and the day before it rests no opener.
  */
-const SNAPSHOT_VERSION = 4;
+const SNAPSHOT_VERSION = 5;
 
 /** Every span the distinct players of a game are counted over. */
 const SPANS = [...new Set([...Object.values(PERIOD_DAYS), TRENDING_WINDOW_DAYS])];
 
 /** The longest of them: how far back a day is read. */
 const DEPTH_DAYS = Math.max(...SPANS);
-
-/** What starts the dimension of a rollup split by game. */
-const RELEASE_DIMENSION = 'release:';
 
 /** Whole days before the day computed that are added up together, the oldest `ageDays` back. */
 interface AgeRange {
@@ -94,14 +89,6 @@ function ageRanges(day: Date): AgeRange[] {
   }));
 }
 
-/** The part of a stretch between two instants, or nothing when it has none. */
-function clipped({ from, to }: AgeRange, since: Date, until: Date): { gte: Date; lt: Date } | null {
-  const gte = from > since ? from : since;
-  const lt = to < until ? to : until;
-
-  return gte < lt ? { gte, lt } : null;
-}
-
 /** The UTC day of an instant, at its midnight. */
 function utcDay(at: Date): Date {
   return new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate()));
@@ -129,7 +116,6 @@ export class HubSnapshotService implements OnApplicationBootstrap, OnApplication
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly recommendations: RecommendationsService,
     private readonly collections: CollectionsService,
   ) {}
 
@@ -152,8 +138,9 @@ export class HubSnapshotService implements OnApplicationBootstrap, OnApplication
 
   /**
    * What the whole days before `day` say of the games `authorsOf` names, a year back. Nothing an
-   * author did with their own game is counted. What analytics keeps as raw rows is read as far
-   * back as it is kept. Before that, only the time played is left, in the daily rollups.
+   * author did with their own game is counted, nor anything a browser that declined analytics
+   * did. Time played is read as far back as the plays are kept: the rollups that outlive them add
+   * up authors, plays of any length and browsers nobody is behind, so they are not read.
    */
   private async readSignals(day: Date, authorsOf: Map<string, Set<string>>): Promise<HubSignals> {
     const from = daysBefore(day, DEPTH_DAYS);
@@ -166,91 +153,60 @@ export class HubSnapshotService implements OnApplicationBootstrap, OnApplication
         new Set([...authors].map(releaseViewKeyOfUser)),
       ]),
     );
-    /** Each stretch with the part of it that lies between two instants, where it has one. */
-    const parts = <Row>(
-      since: Date,
-      until: Date,
-      read: (range: AgeRange, part: { gte: Date; lt: Date }) => Promise<Row[]>,
-    ): Promise<{ range: AgeRange; rows: Row[] }[]> =>
+
+    const [views, ownViews, viewers, played, likes, comments, saves, forks] = await Promise.all([
       Promise.all(
-        ranges.flatMap((range) => {
-          const part = clipped(range, since, until);
-
-          return part ? [read(range, part).then((rows) => ({ range, rows }))] : [];
-        }),
-      );
-
-    const [views, ownViews, viewers, anonymous, played, rolledUp, likes, comments, saves, forks] =
-      await Promise.all([
-        parts(from, day, (_, part) =>
-          this.prisma.releaseView.groupBy({
+        ranges.map(async (range) => ({
+          range,
+          rows: await this.prisma.releaseView.groupBy({
             by: ['projectId'],
-            where: { day: part },
+            where: { day: { gte: range.from, lt: range.to } },
             _count: { _all: true },
           }),
-        ),
-        this.prisma.releaseView.findMany({
-          where: {
-            day: year,
-            viewerKey: { in: [...new Set([...authorKeys.values()].flatMap((keys) => [...keys]))] },
-          },
-          select: { projectId: true, viewerKey: true, day: true },
-        }),
-        this.prisma.releaseView.groupBy({
-          by: ['projectId', 'viewerKey'],
-          where: { day: year },
-          _max: { day: true },
-        }),
-        parts(rawFrom, day, (_, part) =>
-          this.prisma.analyticsAnonTally.groupBy({
-            by: ['releaseId'],
-            where: { minute: part, releaseId: { not: NO_RELEASE_ID } },
-            _sum: { playsStarted: true, playMs: true },
-          }),
-        ),
-        this.prisma.analyticsPlayDay.findMany({
-          where: { day: { gte: rawFrom, lt: day } },
-          select: {
-            day: true,
-            activeMs: true,
-            play: {
-              select: {
-                releaseId: true,
-                session: { select: { visitor: { select: { userId: true } } } },
-              },
+        })),
+      ),
+      this.prisma.releaseView.findMany({
+        where: {
+          day: year,
+          viewerKey: { in: [...new Set([...authorKeys.values()].flatMap((keys) => [...keys]))] },
+        },
+        select: { projectId: true, viewerKey: true, day: true },
+      }),
+      this.prisma.releaseView.groupBy({
+        by: ['projectId', 'viewerKey'],
+        where: { day: year },
+        _max: { day: true },
+      }),
+      this.prisma.analyticsPlayDay.findMany({
+        where: { day: { gte: rawFrom, lt: day } },
+        select: {
+          day: true,
+          activeMs: true,
+          play: {
+            select: {
+              releaseId: true,
+              session: { select: { visitor: { select: { userId: true } } } },
             },
           },
-        }),
-        parts(from, rawFrom, (_, part) =>
-          this.prisma.analyticsRollup.groupBy({
-            by: ['dimension'],
-            where: {
-              metric: 'playtime_ms',
-              version: METRICS.playtime_ms.version,
-              grain: 'DAY',
-              dimension: { startsWith: RELEASE_DIMENSION },
-              periodStart: part,
-            },
-            _sum: { value: true },
-          }),
-        ),
-        this.prisma.like.findMany({
-          where: { createdAt: year },
-          select: { projectId: true, userId: true, createdAt: true },
-        }),
-        this.prisma.comment.findMany({
-          where: { ...LIVE_COMMENT, createdAt: year },
-          select: { projectId: true, authorId: true, createdAt: true },
-        }),
-        this.prisma.collectionItem.findMany({
-          where: { addedAt: year, collection: { hiddenAt: null } },
-          select: { projectId: true, addedAt: true, collection: { select: { ownerId: true } } },
-        }),
-        this.prisma.project.findMany({
-          where: { forkedFromId: { not: null }, createdAt: year },
-          select: { forkedFromId: true, userId: true, createdAt: true },
-        }),
-      ]);
+        },
+      }),
+      this.prisma.like.findMany({
+        where: { createdAt: year },
+        select: { projectId: true, userId: true, createdAt: true },
+      }),
+      this.prisma.comment.findMany({
+        where: { ...LIVE_COMMENT, createdAt: year },
+        select: { projectId: true, authorId: true, createdAt: true },
+      }),
+      this.prisma.collectionItem.findMany({
+        where: { addedAt: year, collection: { hiddenAt: null } },
+        select: { projectId: true, addedAt: true, collection: { select: { ownerId: true } } },
+      }),
+      this.prisma.project.findMany({
+        where: { forkedFromId: { not: null }, createdAt: year },
+        select: { forkedFromId: true, userId: true, createdAt: true },
+      }),
+    ]);
 
     const sums = new Map<string, Map<number, Signals>>();
     const add = (
@@ -290,22 +246,10 @@ export class HubSnapshotService implements OnApplicationBootstrap, OnApplication
         add(view.projectId, view.day, 'visits', -1);
       }
     }
-    for (const { range, rows } of anonymous) {
-      for (const row of rows) {
-        add(row.releaseId, range, 'anonymousPlays', row._sum.playsStarted ?? 0);
-        add(row.releaseId, range, 'playMs', Number(row._sum.playMs ?? 0));
-      }
-    }
     for (const { day: playedOn, activeMs, play } of played) {
       const player = play.session.visitor.userId;
       if (player === null || !authorsOf.get(play.releaseId)?.has(player)) {
         add(play.releaseId, playedOn, 'playMs', Math.min(Number(activeMs), PLAY_MS_MAX));
-      }
-    }
-    for (const { range, rows } of rolledUp) {
-      for (const row of rows) {
-        const projectId = row.dimension.slice(RELEASE_DIMENSION.length);
-        add(projectId, range, 'playMs', row._sum.value ?? 0);
       }
     }
     addGestures(
@@ -376,7 +320,10 @@ export class HubSnapshotService implements OnApplicationBootstrap, OnApplication
         publishedTags: true,
         publishedAt: true,
         firstPublishedAt: true,
+        uniquePlayers: true,
+        likes: true,
         collaborators: { select: { id: true } },
+        _count: { select: { forks: true, comments: { where: LIVE_COMMENT } } },
       },
     });
     const signals = await this.readSignals(
@@ -410,6 +357,13 @@ export class HubSnapshotService implements OnApplicationBootstrap, OnApplication
         ) as Record<HubPeriod, number>,
         activity: activity(within(aged, TRENDING_WINDOW_DAYS)),
         trending: trending(aged, playersOver(TRENDING_WINDOW_DAYS)),
+        allTime: engagement({
+          ...total([]),
+          visits: game.uniquePlayers,
+          likes: game.likes,
+          comments: game._count.comments,
+          forks: game._count.forks,
+        }),
         daysOut:
           (day.getTime() - (game.firstPublishedAt ?? game.publishedAt ?? day).getTime()) / DAY_MS,
       };
@@ -422,20 +376,6 @@ export class HubSnapshotService implements OnApplicationBootstrap, OnApplication
       this.readCandidates(day),
       this.collections.listedWithGames(),
     ]);
-
-    // The game that moves most over the days just read, then the most played of the year, lead
-    // the vote.
-    await this.recommendations.electGameOfTheWeek(
-      [...candidates]
-        .sort(
-          (a, b) =>
-            b.trending - a.trending ||
-            b.popularity['365d'] - a.popularity['365d'] ||
-            compareIds(a.id, b.id),
-        )
-        .map((game) => game.id),
-      now,
-    );
 
     const yesterday = await this.prisma.hubSnapshot.findUnique({
       where: { day: new Date(day.getTime() - DAY_MS) },
@@ -461,8 +401,9 @@ export class HubSnapshotService implements OnApplicationBootstrap, OnApplication
   }
 
   /**
-   * One computation of a day at a time, joined by whoever asks while it runs: two at once would
-   * each pick a game of the week. Holds while the backend runs as one instance.
+   * One computation of a day at a time, joined by whoever asks while it runs: a day reads a year
+   * of signals, which every reader of a hub without a row would otherwise start again. Holds
+   * while the backend runs as one instance.
    */
   private compute(day: Date, now: Date): Promise<HubSnapshotPayload> {
     if (this.computing?.day === day.getTime()) {

@@ -15,17 +15,11 @@ export const USUAL_DEPTH_DAYS = TRENDING_WINDOW_DAYS + 7 * USUAL_WEEKS;
 /** A game stops being new this many days after it first reached the hub. */
 export const NEW_MAX_AGE_DAYS = 30;
 
-/** How many times its score a game counts for on the hero once it has been out a day. */
-const NEW_LIFT_MAX = 10;
-
-/** Days out after which what a new game is lifted by is half what it was. */
-const NEW_LIFT_HALF_LIFE_DAYS = 7;
-
 /**
- * How many times the best score of the day a game is given the instant it comes out. At four, a
- * game out for less than a day still holds twice that score with nobody having played it.
+ * How many times the best score of the day a game is given the instant it comes out. At two, a
+ * game out for less than a day still holds that score with nobody having played it.
  */
-const RELEASE_LEAD = 4;
+const RELEASE_LEAD = 2;
 
 /** Hours out after which those points are half what they were. */
 const RELEASE_POINTS_HALF_LIFE_HOURS = 24;
@@ -45,13 +39,13 @@ const PLAY_MS_PER_POINT = 3 * 60_000;
 /** What a visit is worth once its player is already counted over the span: coming back says most. */
 const RETURN_VISIT_POINTS = 3;
 
-const LIKE_POINTS = 1;
-const COMMENT_POINTS = 2;
+const LIKE_POINTS = 3;
+const COMMENT_POINTS = 3;
 const SAVE_POINTS = 1;
 /** Held low: a template is forked to start from it, which says little of it as a game. */
 const FORK_POINTS = 2;
 
-/** Plays by other people than its authors below which a game has no score over a span. */
+/** Players other than its authors below which a game has no score over a span. */
 export const MIN_AUDIENCE = 3;
 
 /** Engagement a week added to both sides of the momentum, so a few plays are not a surge. */
@@ -60,15 +54,14 @@ const MOMENTUM_PRIOR = 10;
 /** How far the momentum multiplies a score, either way. */
 const MOMENTUM_MAX = 3;
 
-/** What people other than its authors did with a game over some days. */
+/**
+ * What people other than its authors did with a game over some days, in browsers that accept
+ * analytics and under accounts. What a browser that declined analytics does is tallied with no
+ * one behind it, so it is no part of a score.
+ */
 export interface Signals {
-  /** Days a player opened it on, counted per player, in browsers that accept analytics. */
+  /** Days a player opened it on, counted per player. */
   visits: number;
-  /**
-   * Plays started in browsers that declined analytics, where nothing tells two players apart.
-   * They say a game has an audience and score nothing: one person may be behind all of them.
-   */
-  anonymousPlays: number;
   /** Time it ran, in milliseconds. */
   playMs: number;
   likes: number;
@@ -98,7 +91,6 @@ export function within(days: AgedSignals[], span: number): AgedSignals[] {
 export function total(days: Signals[]): Signals {
   const sum: Signals = {
     visits: 0,
-    anonymousPlays: 0,
     playMs: 0,
     likes: 0,
     comments: 0,
@@ -132,10 +124,10 @@ export function engagement(signals: Signals): number {
 /**
  * What a game scores over a span: its engagement, a player counting once for their first visit
  * and `RETURN_VISIT_POINTS` for each other day they came back. A game fewer than `MIN_AUDIENCE`
- * plays reached has no score: so little says nothing of it.
+ * players opened has no score: so little says nothing of it.
  */
 export function popularity({ players, ...signals }: SpanSignals): number {
-  if (players + signals.anonymousPlays < MIN_AUDIENCE) {
+  if (players < MIN_AUDIENCE) {
     return 0;
   }
 
@@ -171,25 +163,12 @@ export function trending(days: AgedSignals[], players: number): number {
 }
 
 /**
- * What a game scores for the hero from what players did: how much it moves now, counted up to
- * `NEW_LIFT_MAX` times once it has been out a day and less every day after, down to once for a
- * game long out. Under a day out it is not multiplied: so few hours of play say too little to
- * count many times, and `releasePoints` is what puts it forward then.
- */
-export function heroScore(trendingScore: number, daysOut: number): number {
-  if (daysOut < 1) {
-    return trendingScore;
-  }
-
-  return trendingScore * (1 + (NEW_LIFT_MAX - 1) * 0.5 ** (daysOut / NEW_LIFT_HALF_LIFE_DAYS));
-}
-
-/**
- * What a game is given on the hero for having come out, added to its score: the most the instant
- * it is out, less every hour, half of it left after a day and half of that after each day more,
- * nothing after `RELEASE_POINTS_DAYS`. The points are counted in `best`, the best score of the
- * day, so they weigh the same however much the hub is played. They move by the hour, so they are
- * read when the hub is asked for and not kept with the day.
+ * What a game is given on the hero for having come out, added to what it scores over the week:
+ * the most the instant it is out, less every hour, half of it left after a day and half of that
+ * after each day more, nothing after `RELEASE_POINTS_DAYS`. Added and not multiplied, so a game
+ * nobody played yet has them. The points are counted in `best`, the best score of the day, so
+ * they weigh the same however much the hub is played. They move by the hour, so they are read
+ * when the hub is asked for and not kept with the day.
  */
 export function releasePoints(daysOut: number, best: number): number {
   if (daysOut >= RELEASE_POINTS_DAYS) {
