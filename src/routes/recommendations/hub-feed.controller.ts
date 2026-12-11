@@ -41,7 +41,10 @@ export class HubFeedController {
   @ApiOperation({ summary: 'One page of everything a shelf lists' })
   @ApiParam({ name: 'key', description: 'popular, trending, friends or tag:<tag>' })
   @ApiResponse({ status: 200, type: HubShelfPageDto })
-  @ApiResponse({ status: 400, description: 'The key names no shelf' })
+  @ApiResponse({
+    status: 400,
+    description: 'The key names no shelf, or a period is asked of a shelf that has none',
+  })
   async getShelf(
     @Req() req: RequestWithOptionalUser,
     @Param('key') key: string,

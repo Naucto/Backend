@@ -1,6 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 
-import { planSignals, seedHubSignals } from '../prisma/seed-dev-hub';
+import { planDaysOut, planSignals, seedHubSignals } from '../prisma/seed-dev-hub';
 import { uuidOf } from './uuid';
 
 const PEOPLE = Array.from({ length: 10 }, (_, index) => uuidOf(index + 1));
@@ -26,6 +26,17 @@ describe('seed:dev hub signals', () => {
 
         expect(Math.min(...days, 1)).toBeGreaterThanOrEqual(1);
         expect(Math.max(...days, 30)).toBeLessThanOrEqual(30);
+      }
+    });
+
+    it('keeps everything within the days a game just out has been out', () => {
+      for (let gameId = 1; gameId <= 40; gameId++) {
+        const plan = planSignals(uuidOf(gameId), uuidOf(1), PEOPLE, 3);
+        const days = [...plan.views, ...plan.likes, ...plan.comments, ...plan.plays].map(
+          (signal) => signal.daysAgo,
+        );
+
+        expect(Math.max(...days, 1)).toBeLessThanOrEqual(3);
       }
     });
 
@@ -66,6 +77,24 @@ describe('seed:dev hub signals', () => {
     });
   });
 
+  describe('planDaysOut', () => {
+    const drawn = Array.from({ length: 60 }, (_, index) => planDaysOut(uuidOf(index + 1)));
+
+    it('draws the same day for the same game, a whole one within the year before today', () => {
+      expect(planDaysOut(uuidOf(4))).toBe(planDaysOut(uuidOf(4)));
+      for (const daysOut of drawn) {
+        expect(Number.isInteger(daysOut)).toBe(true);
+        expect(daysOut).toBeGreaterThanOrEqual(1);
+        expect(daysOut).toBeLessThanOrEqual(365);
+      }
+    });
+
+    it('has games just out and games long out, so the hero has something to lift', () => {
+      expect(drawn.filter((daysOut) => daysOut <= 10).length).toBeGreaterThan(8);
+      expect(drawn.filter((daysOut) => daysOut > 60).length).toBeGreaterThan(8);
+    });
+  });
+
   describe('seedHubSignals', () => {
     const updatedAt = new Date('2026-11-02T08:00:00Z');
     /** The view rows the table holds, as `project:viewer:day`. */
@@ -85,7 +114,14 @@ describe('seed:dev hub signals', () => {
     beforeEach(() => {
       jest.resetAllMocks();
       views = new Set([`${GAME}:seed:0:old`, `${GAME}:seed:1:old`, `${GAME}:seed:0:older`]);
-      prisma.project.findMany.mockResolvedValue([{ id: GAME, userId: uuidOf(2), updatedAt }]);
+      prisma.project.findMany.mockResolvedValue([
+        {
+          id: GAME,
+          userId: uuidOf(2),
+          updatedAt,
+          firstPublishedAt: new Date('2026-06-01T09:00:00Z'),
+        },
+      ]);
       prisma.releaseView.groupBy.mockImplementation(async () => {
         const perViewer = new Map<string, number>();
         for (const row of views) {
@@ -131,9 +167,27 @@ describe('seed:dev hub signals', () => {
           viewCount: { increment: planned - 3 },
           uniquePlayers: { increment: viewers - 2 },
           likes: 4,
+          firstPublishedAt: new Date('2026-06-01T09:00:00Z'),
           updatedAt,
         },
       });
+    });
+
+    it('says a game published today reached the hub on the day drawn for it', async () => {
+      prisma.project.findMany.mockResolvedValue([
+        { id: GAME, userId: uuidOf(2), updatedAt, firstPublishedAt: NOW },
+      ]);
+
+      await seed();
+
+      const out = new Date(TODAY.getTime() - planDaysOut(GAME) * DAY_MS);
+      expect(prisma.project.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ firstPublishedAt: out }) }),
+      );
+      const [{ data }] = prisma.releaseView.createMany.mock.calls[0] as [{ data: { day: Date }[] }];
+      for (const { day } of data) {
+        expect(day.getTime()).toBeGreaterThanOrEqual(out.getTime());
+      }
     });
 
     it('dates every view on a whole day before today', async () => {
