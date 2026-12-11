@@ -33,6 +33,7 @@ describe('AccountDeletionService', () => {
     gameSession: { deleteMany: jest.fn(), updateMany: jest.fn() },
     workSession: { deleteMany: jest.fn(), findMany: jest.fn() },
     refreshToken: { deleteMany: jest.fn() },
+    emailToken: { deleteMany: jest.fn() },
     friendship: { deleteMany: jest.fn(), findMany: jest.fn() },
     friendRequest: { deleteMany: jest.fn() },
     notification: { deleteMany: jest.fn() },
@@ -177,6 +178,7 @@ describe('AccountDeletionService', () => {
     await service.deleteAccount(uuidOf(7), false, { by: 'self' });
 
     expect(prisma.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: uuidOf(7) } });
+    expect(prisma.emailToken.deleteMany).toHaveBeenCalledWith({ where: { userId: uuidOf(7) } });
     expect(prisma.friendship.deleteMany).toHaveBeenCalledWith({
       where: { OR: [{ userAId: uuidOf(7) }, { userBId: uuidOf(7) }] },
     });

@@ -83,6 +83,12 @@ const ENV = {
   DISCORD_CRASH_WEBHOOK_URL: text,
   DISCORD_MODERATION_WEBHOOK_URL: text,
   ADMIN_PANEL_URL: text,
+  SMTP_HOST: text,
+  SMTP_PORT: integer,
+  SMTP_SECURE: flag,
+  SMTP_USER: text,
+  SMTP_PASSWORD: text,
+  MAIL_FROM: text,
 
   ENABLE_SWAGGER: flag,
 } satisfies Record<string, Parser<unknown>>;
