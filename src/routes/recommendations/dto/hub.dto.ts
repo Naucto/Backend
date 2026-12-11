@@ -27,7 +27,6 @@ import { HUB_PERIODS, HUB_POPULAR_PERIOD, HubPeriod } from '../hub-period';
 import { HUB_SHELF_KINDS, HubShelfKind } from '../hub-shelf-key';
 
 export const HUB_REASONS = [
-  'GAME_OF_THE_WEEK',
   'CONTINUE',
   'TRENDING',
   'NEW_AND_RISING',
