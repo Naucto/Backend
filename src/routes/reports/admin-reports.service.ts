@@ -217,6 +217,22 @@ export class AdminReportsService {
     return this.detail(id, reader);
   }
 
+  async remove(id: string): Promise<void> {
+    const row = await this.prisma.report.findUnique({
+      where: { id },
+      select: { screenshotKey: true },
+    });
+    if (!row) {
+      throw new NotFoundException('Report not found');
+    }
+    // The file goes before the row that names it: a delete that fails midway leaves a report to
+    // delete again, never a screenshot nothing names.
+    if (row.screenshotKey) {
+      await this.s3Service.deleteFile({ key: row.screenshotKey });
+    }
+    await this.prisma.report.deleteMany({ where: { id } });
+  }
+
   async ratingSummary(from: string, to: string, grain: AnalyticsGrain): Promise<RatingSummaryDto> {
     const rows = await this.prisma.report.findMany({
       where: { kind: 'RATING', createdAt: dayRange(from, to) ?? {} },

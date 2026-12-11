@@ -4,6 +4,7 @@ import {
   AnalyticsGrain,
   AnalyticsLiveState,
   AnalyticsRetentionKind,
+  Prisma,
 } from '@prisma/client';
 import { isUUID } from 'class-validator';
 
@@ -31,6 +32,7 @@ import {
   ingestErrorRate,
   MetricValue,
   multiplayerMetrics,
+  NONE_DIMENSION_VALUE,
   presenceMetrics,
   samplerCoverage,
   sessionMetrics,
@@ -48,6 +50,8 @@ import {
 } from './dto/admin-analytics-query.dto';
 import {
   AnalyticsBreakdownDto,
+  AnalyticsDropOffDto,
+  AnalyticsFirstActionDto,
   AnalyticsFunnelDto,
   AnalyticsGamesDto,
   AnalyticsHealthDto,
@@ -59,11 +63,22 @@ import {
   AnalyticsPresenceSampleDto,
   AnalyticsRetentionDto,
   AnalyticsSeriesDto,
+  DROP_OFF_STAGES,
+  DropOffStage,
+  FIRST_ACTION_KINDS,
+  FirstActionKind,
 } from './dto/admin-analytics-response.dto';
 
 const MAX_POINTS = 400;
-const MAX_FUNNEL_DAYS = 90;
+const MAX_RAW_RANGE_DAYS = 90;
+/** Seconds: tight where most first actions fall, then a session, a day and beyond. */
+const FIRST_ACTION_BUCKET_EDGES = [10, 30, 60, 120, 300, 900, 3_600, 86_400];
 const MAX_PRESENCE_MS = 7 * DAY_MS;
+/** Days without a sighting after which a browser is taken to have left, as a weekly visitor would not. */
+const DROP_OFF_INACTIVE_DAYS = 7;
+/** Seconds: within a first visit up to an hour, then a day and a week. */
+const DROP_OFF_BUCKET_EDGES = [10, 60, 300, 900, 3_600, 86_400, 604_800];
+const DROP_OFF_LAST_PAGES = 12;
 const PROVISIONAL_TTL_MS = 60_000;
 const PROVISIONAL_CACHE_SIZE = 200;
 
@@ -108,6 +123,22 @@ interface RangeSplit {
   missingDays: number;
   /** By dimension value, without the dimension's name. */
   values: Map<string, number>;
+}
+
+interface DropOffTotals {
+  stage: DropOffStage | null;
+  arrived: number;
+  left: number;
+  leftAfterOneVisit: number;
+  medianSeconds: number | null;
+}
+
+interface FirstActionTotals {
+  kind: FirstActionKind | null;
+  visitors: number;
+  medianSeconds: number | null;
+  firstCount: number;
+  firstMedianSeconds: number | null;
 }
 
 interface Provisional {
@@ -342,14 +373,7 @@ export class AnalyticsQueryService {
   }
 
   async funnel(query: AnalyticsRangeQueryDto, now = new Date()): Promise<AnalyticsFunnelDto> {
-    this.assertRange(query);
-    const days = (dayDate(query.to).getTime() - dayDate(query.from).getTime()) / DAY_MS + 1;
-    if (days > MAX_FUNNEL_DAYS) {
-      throw new BadRequestException(`A funnel spans at most ${String(MAX_FUNNEL_DAYS)} days`);
-    }
-    if (dayDate(query.from).getTime() < now.getTime() - RAW_RETENTION_DAYS * DAY_MS) {
-      throw new BadRequestException('A funnel only covers the days whose raw data is kept');
-    }
+    this.assertRawRange(query, now);
     const end = nextDay(query.to);
     const [counts] = await this.prisma.$queryRaw<
       [
@@ -405,6 +429,171 @@ export class AnalyticsQueryService {
         { step: 'createdProject', count: counts.createdProject },
         { step: 'published', count: counts.published },
       ],
+    };
+  }
+
+  async firstAction(
+    query: AnalyticsRangeQueryDto,
+    now = new Date(),
+  ): Promise<AnalyticsFirstActionDto> {
+    this.assertRawRange(query, now);
+    const end = nextDay(query.to);
+    const arrivedIn = Prisma.sql`"firstSeenAt" >= ${query.from}::date AND "firstSeenAt" < ${end}::date`;
+    // A browser's first of each kind, then how long after its first visit that was. Two kinds at
+    // the same instant are told apart by name, so the first action is the same on every read.
+    const delays = Prisma.sql`
+      WITH population AS (
+        SELECT id, "firstSeenAt", "userId" FROM "AnalyticsVisitor" WHERE ${arrivedIn}
+      ),
+      actions AS (
+        SELECT pop.id, 'PLAY' AS kind, min(p."startedAt") AS at FROM population pop
+        JOIN "AnalyticsSession" s ON s."visitorId" = pop.id
+        JOIN "AnalyticsPlay" p ON p."sessionId" = s.id AND p."startedAt" >= pop."firstSeenAt"
+        GROUP BY pop.id
+        UNION ALL
+        SELECT pop.id, f."type"::text, min(f."at") FROM population pop
+        JOIN "AnalyticsFact" f ON f."actorUserId" = pop."userId"
+          AND f."type" IN ('SIGNUP', 'PROJECT_CREATED') AND f."at" >= pop."firstSeenAt"
+        GROUP BY pop.id, f."type"
+        UNION ALL
+        SELECT pop.id, 'COMMENT', min(c."createdAt") FROM population pop
+        JOIN "Comment" c ON c."authorId" = pop."userId" AND c."createdAt" >= pop."firstSeenAt"
+        GROUP BY pop.id
+        UNION ALL
+        SELECT pop.id, 'LIKE', min(l."createdAt") FROM population pop
+        JOIN "Like" l ON l."userId" = pop."userId" AND l."createdAt" >= pop."firstSeenAt"
+        GROUP BY pop.id
+      ),
+      delays AS (
+        SELECT a.kind, extract(epoch FROM a.at - pop."firstSeenAt")::float8 AS seconds,
+               row_number() OVER (PARTITION BY a.id ORDER BY a.at, a.kind) = 1 AS "isFirst"
+        FROM actions a JOIN population pop ON pop.id = a.id
+      )`;
+    const [arrived, totals, buckets] = await Promise.all([
+      this.prisma.analyticsVisitor.count({
+        where: { firstSeenAt: { gte: dayDate(query.from), lt: dayDate(end) } },
+      }),
+      // The row without a kind is every browser's first action, whatever it was.
+      this.prisma.$queryRaw<FirstActionTotals[]>`
+        ${delays}
+        SELECT kind, count(*)::int AS visitors,
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY seconds) AS "medianSeconds",
+               count(*) FILTER (WHERE "isFirst")::int AS "firstCount",
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY seconds) FILTER (WHERE "isFirst")
+                 AS "firstMedianSeconds"
+        FROM delays GROUP BY GROUPING SETS ((kind), ())`,
+      this.prisma.$queryRaw<{ kind: FirstActionKind; bucket: number; count: number }[]>`
+        ${delays}
+        SELECT kind, width_bucket(seconds, ${FIRST_ACTION_BUCKET_EDGES}::float8[]) AS bucket,
+               count(*)::int AS count
+        FROM delays WHERE "isFirst" GROUP BY kind, bucket`,
+    ]);
+    const whatever = totals.find((row) => row.kind === null);
+    return {
+      from: query.from,
+      to: query.to,
+      population:
+        "Consenting browsers first seen in the range; a play is the browser's own, the rest is what its linked account did since that first visit",
+      arrived,
+      acted: whatever?.firstCount ?? 0,
+      medianSeconds: whatever?.firstMedianSeconds ?? null,
+      bucketEdges: FIRST_ACTION_BUCKET_EDGES,
+      kinds: FIRST_ACTION_KINDS.map((kind) => {
+        const row = totals.find((candidate) => candidate.kind === kind);
+        return {
+          kind,
+          visitors: row?.visitors ?? 0,
+          medianSeconds: row?.medianSeconds ?? null,
+          firstByBucket: Array.from(
+            { length: FIRST_ACTION_BUCKET_EDGES.length + 1 },
+            (_, bucket) =>
+              buckets.find((one) => one.kind === kind && one.bucket === bucket)?.count ?? 0,
+          ),
+        };
+      }),
+    };
+  }
+
+  async dropOff(query: AnalyticsRangeQueryDto, now = new Date()): Promise<AnalyticsDropOffDto> {
+    this.assertRawRange(query, now);
+    const end = nextDay(query.to);
+    const goneSince = new Date(now.getTime() - DROP_OFF_INACTIVE_DAYS * DAY_MS);
+    const did = (type: 'SIGNUP' | 'PROJECT_CREATED' | 'RELEASE_PUBLISHED'): Prisma.Sql =>
+      Prisma.sql`EXISTS (SELECT 1 FROM "AnalyticsFact" f WHERE f."actorUserId" = pop."userId"
+        AND f."type" = ${type}::"AnalyticsFactType" AND f."at" >= pop."firstSeenAt")`;
+    // One row per browser: whether it has left, how long it was around, and the furthest it got.
+    const journeys = Prisma.sql`
+      WITH population AS (
+        SELECT id, "firstSeenAt", "lastSeenAt", "userId" FROM "AnalyticsVisitor"
+        WHERE "firstSeenAt" >= ${query.from}::date AND "firstSeenAt" < ${end}::date
+      ),
+      journeys AS (
+        SELECT pop."lastSeenAt" < ${goneSince} AS "hasLeft",
+          extract(epoch FROM pop."lastSeenAt" - pop."firstSeenAt")::float8 AS seconds,
+          (SELECT count(*) FROM "AnalyticsSession" s WHERE s."visitorId" = pop.id) AS sessions,
+          CASE
+            WHEN ${did('RELEASE_PUBLISHED')} THEN 'PUBLISHED'
+            WHEN ${did('PROJECT_CREATED')} THEN 'CREATED'
+            WHEN ${did('SIGNUP')} THEN 'SIGNED_UP'
+            WHEN EXISTS (SELECT 1 FROM "AnalyticsPlay" p
+              JOIN "AnalyticsSession" s ON s.id = p."sessionId" WHERE s."visitorId" = pop.id)
+              THEN 'PLAYED'
+            WHEN (SELECT count(*) FROM "AnalyticsPageView" v
+              JOIN "AnalyticsSession" s ON s.id = v."sessionId" WHERE s."visitorId" = pop.id) > 1
+              THEN 'BROWSED'
+            ELSE 'ONE_PAGE'
+          END AS stage,
+          (SELECT v."route" FROM "AnalyticsPageView" v
+            JOIN "AnalyticsSession" s ON s.id = v."sessionId" WHERE s."visitorId" = pop.id
+            ORDER BY v."occurredAt" DESC LIMIT 1) AS "lastRoute"
+        FROM population pop
+      )`;
+    const [totals, buckets, lastPages] = await Promise.all([
+      // The row without a stage is every browser, however far it got.
+      this.prisma.$queryRaw<DropOffTotals[]>`
+        ${journeys}
+        SELECT stage, count(*)::int AS arrived,
+               count(*) FILTER (WHERE "hasLeft")::int AS "left",
+               count(*) FILTER (WHERE "hasLeft" AND sessions <= 1)::int AS "leftAfterOneVisit",
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY seconds) FILTER (WHERE "hasLeft")
+                 AS "medianSeconds"
+        FROM journeys GROUP BY GROUPING SETS ((stage), ())`,
+      this.prisma.$queryRaw<{ stage: DropOffStage; bucket: number; count: number }[]>`
+        ${journeys}
+        SELECT stage, width_bucket(seconds, ${DROP_OFF_BUCKET_EDGES}::float8[]) AS bucket,
+               count(*)::int AS count
+        FROM journeys WHERE "hasLeft" GROUP BY stage, bucket`,
+      this.prisma.$queryRaw<{ route: string; visitors: number }[]>`
+        ${journeys}
+        SELECT coalesce("lastRoute", ${NONE_DIMENSION_VALUE}) AS route, count(*)::int AS visitors
+        FROM journeys WHERE "hasLeft" GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT ${DROP_OFF_LAST_PAGES}`,
+    ]);
+    const everyone = totals.find((row) => row.stage === null);
+    return {
+      from: query.from,
+      to: query.to,
+      population: 'Consenting browsers first seen in the range',
+      inactiveDays: DROP_OFF_INACTIVE_DAYS,
+      arrived: everyone?.arrived ?? 0,
+      left: everyone?.left ?? 0,
+      leftAfterOneVisit: everyone?.leftAfterOneVisit ?? 0,
+      medianSeconds: everyone?.medianSeconds ?? null,
+      bucketEdges: DROP_OFF_BUCKET_EDGES,
+      stages: DROP_OFF_STAGES.map((stage) => {
+        const row = totals.find((candidate) => candidate.stage === stage);
+        return {
+          stage,
+          arrived: row?.arrived ?? 0,
+          left: row?.left ?? 0,
+          medianSeconds: row?.medianSeconds ?? null,
+          leftByBucket: Array.from(
+            { length: DROP_OFF_BUCKET_EDGES.length + 1 },
+            (_, bucket) =>
+              buckets.find((one) => one.stage === stage && one.bucket === bucket)?.count ?? 0,
+          ),
+        };
+      }),
+      lastPages,
     };
   }
 
@@ -727,6 +916,22 @@ export class AnalyticsQueryService {
     }
     if (query.from > query.to) {
       throw new BadRequestException('from must not be after to');
+    }
+  }
+
+  /** What is followed browser by browser is read from raw rows, which are kept 90 days. */
+  private assertRawRange(query: AnalyticsRangeQueryDto, now: Date): void {
+    this.assertRange(query);
+    const days = (dayDate(query.to).getTime() - dayDate(query.from).getTime()) / DAY_MS + 1;
+    if (days > MAX_RAW_RANGE_DAYS) {
+      throw new BadRequestException(
+        `Browsers are followed over at most ${String(MAX_RAW_RANGE_DAYS)} days`,
+      );
+    }
+    if (dayDate(query.from).getTime() < now.getTime() - RAW_RETENTION_DAYS * DAY_MS) {
+      throw new BadRequestException(
+        'Browsers are only followed over the days whose raw data is kept',
+      );
     }
   }
 

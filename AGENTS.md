@@ -333,6 +333,16 @@ order is a property of the key, and nothing an answer relies on:
   visitor or account data and are never purged.
 - `admin/analytics/releases` searches published games by name or id a few at a time, and names
   projects by id. Nothing in the admin API hands out every game at once.
+- `admin/analytics/first-action` follows the consenting browsers first seen in a range of days to
+  the first time each played, signed up, created a project, commented or liked. A play is the
+  browser's own. The rest is what its linked account did since that first visit, and comments
+  and likes are read from their own tables, where one deleted since is no longer counted. It reads
+  raw rows on every call, so it has the funnel's limits: 90 days, inside the raw window.
+- `admin/analytics/drop-off` follows the same browsers to their last sighting. One has left once
+  it has not been seen for `DROP_OFF_INACTIVE_DAYS`, so nobody first seen more recently than that
+  can have left yet. Each is counted at the furthest stage it reached (one page, several, a play,
+  a sign-up, a project, a published game), with how long it was around and the route of the last
+  page it opened. Same limits as the funnel.
 - `projects_forked` reads forks from `Project.forkedFromId`, which every fork path records with
   its `PROJECT_CREATED` fact. A fork deleted since is no longer counted.
 
@@ -372,6 +382,10 @@ order is a property of the key, and nothing an answer relies on:
 - Ratings, bug reports and crashes are all one `Report` row, told apart by `kind`. The fields of the
   other kinds stay null, and every kind shares the status, the note of the team and the admin
   routes under `/admin/reports`.
+- An admin deletes a report for good (`DELETE /admin/reports/:id`), a duplicate for instance. Its
+  screenshot goes first, so a failure leaves a report to delete again and never a file nothing
+  names. A bug report it was followed by stays, without its rating. A rating deleted leaves
+  `FeedbackPrompt` as it was: the account is not asked again.
 - A rating is 1 to 10 with optional "liked" and "improve" comments, plus reasons under 5. It needs
   an account, and the person says in the form whether they mostly play or mostly create (`role`).
 - The rating prompt asks an account once. An answer or a refusal ends it, and "not now" snoozes it
