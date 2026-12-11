@@ -7,7 +7,7 @@ enum EmailTokenPurpose {
 // read of this table hands out no working link.
 model EmailToken {
   id        Int               @id @default(autoincrement())
-  userId    String
+  userId    String            @db.Uuid
   purpose   EmailTokenPurpose
   tokenHash String            @unique
   createdAt DateTime          @default(now())
