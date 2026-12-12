@@ -9,6 +9,7 @@ import {
   Req,
   Res,
   UnauthorizedException,
+  UseGuards,
 } from '@nestjs/common';
 import {
   ApiBody,
@@ -18,6 +19,7 @@ import {
   ApiTags,
   getSchemaPath,
 } from '@nestjs/swagger';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { Request, Response } from 'express';
 
 import {
@@ -42,6 +44,11 @@ import { GithubLoginDto, GoogleCodeDto, LoginDto, MicrosoftLoginDto } from './dt
 import { PasswordPolicyDto } from './dto/password-policy.dto';
 import { PASSWORD_POLICY } from './password-policy';
 import { decryptRefreshToken, encryptRefreshToken } from './refresh-cookie.crypto';
+
+const MINUTE_MS = 60_000;
+
+const THROTTLE_SETTINGS = { identity: { limit: 5, ttl: MINUTE_MS } };
+const TOO_MANY_REQUESTS_RESPONSE = { status: HttpStatus.TOO_MANY_REQUESTS, description: 'Too many requests' };
 
 @ApiTags('auth')
 @ApiExtraModels(AuthErrorResponseDto, ValidationErrorResponseDto)
@@ -102,6 +109,9 @@ export class AuthController {
 
   @Public()
   @Post('register')
+  @UseGuards(ThrottlerGuard)
+  @Throttle(THROTTLE_SETTINGS)
+  @ApiResponse(TOO_MANY_REQUESTS_RESPONSE)
   @ApiOperation({
     summary: 'Register a new user and mail them the link that confirms their address',
     description: 'Nobody is signed in: the account signs in once the mailed link is followed.',
@@ -124,6 +134,9 @@ export class AuthController {
 
   @Public()
   @Post('verify-email')
+  @UseGuards(ThrottlerGuard)
+  @Throttle(THROTTLE_SETTINGS)
+  @ApiResponse(TOO_MANY_REQUESTS_RESPONSE)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
     summary: 'Confirm an email address from the mailed link, without signing anyone in',
@@ -141,6 +154,9 @@ export class AuthController {
 
   @Public()
   @Post('resend-verification')
+  @UseGuards(ThrottlerGuard)
+  @Throttle(THROTTLE_SETTINGS)
+  @ApiResponse(TOO_MANY_REQUESTS_RESPONSE)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
     summary: 'Mail a new confirmation link to an unconfirmed account',
@@ -155,6 +171,9 @@ export class AuthController {
 
   @Public()
   @Post('forgot-password')
+  @UseGuards(ThrottlerGuard)
+  @Throttle(THROTTLE_SETTINGS)
+  @ApiResponse(TOO_MANY_REQUESTS_RESPONSE)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
     summary: 'Mail a password reset link',
