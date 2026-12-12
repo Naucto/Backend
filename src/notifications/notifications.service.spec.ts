@@ -10,6 +10,7 @@ import { MailRenderer } from '../mail/mail-renderer.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { WebRTCService } from '../webrtc/webrtc.service';
 import { NotificationsService } from './notifications.service';
+import { CreateNotificationInput, NOTIFICATION_KINDS } from './notifications.types';
 
 const mockNotificationServer = {
   sendToUser: jest.fn(),
@@ -310,7 +311,9 @@ describe('NotificationsService', () => {
       deletedAt: null,
     };
 
-    const notify = async (): Promise<void> => {
+    const notify = async (
+      overrides: Partial<Pick<CreateNotificationInput, 'title' | 'message' | 'kind'>> = {},
+    ): Promise<void> => {
       prisma.notification.create.mockResolvedValue(notificationRecord);
       prisma.notification.findMany.mockResolvedValue([]);
       await service.createNotification({
@@ -318,6 +321,8 @@ describe('NotificationsService', () => {
         title: 'Build complete',
         message: 'Your build is ready.',
         type: 'INFO',
+        kind: 'MODERATION',
+        ...overrides,
       });
       // The mail goes out after the call answers.
       await new Promise((resolve) => setImmediate(resolve));
@@ -327,19 +332,32 @@ describe('NotificationsService', () => {
       mail.enabled = true;
     });
 
-    it('should mail the notification to a confirmed address that wants it', async () => {
+    it('should mail a moderation notice as staff wrote it', async () => {
       prisma.user.findUnique.mockResolvedValue(recipient);
 
-      await notify();
+      await notify({
+        title: 'Your game was hidden',
+        message: 'Your game doesnt respect the rules'
+      });
 
       expect(mail.send).toHaveBeenCalledWith(
         expect.objectContaining({
           to: 'ada@example.com',
-          subject: 'Build complete',
-          text: expect.stringContaining('Your build is ready.'),
-        }),
+          subject: 'Your game was hidden',
+          text: expect.stringContaining('Your game doesnt respect the rules')
+        })
       );
     });
+
+    it.each(NOTIFICATION_KINDS.filter((kind) => kind !== 'MODERATION' && kind !== 'FEATURED'))(
+      'should keep a %s notification in the app and mail nothing',
+      async (kind) => {
+        await notify({ kind });
+
+        expect(prisma.user.findUnique).not.toHaveBeenCalled();
+        expect(mail.send).not.toHaveBeenCalled();
+      },
+    );
 
     it.each([
       ['who turned these mails off', { emailNotifications: false }],

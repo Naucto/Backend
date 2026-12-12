@@ -22,6 +22,13 @@ import { NotificationWebRTCServer } from './notifications.webrtc-server';
 
 const MAX_NOTIFICATIONS_PER_USER = 50;
 
+/**
+ * The kinds also sent by mail. Staff or the server raise them; a kind an account can raise at
+ * someone else (a friend request, a collaborator added) stays in the app, or any account could make
+ * the server mail anyone, as often and in whatever words it liked.
+ */
+const MAILED_KINDS: ReadonlySet<NotificationKind> = new Set(['MODERATION', 'FEATURED']);
+
 @Injectable()
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
@@ -139,7 +146,7 @@ export class NotificationsService {
   }
 
   private async mailNotification(input: CreateNotificationInput): Promise<void> {
-    if (!this.mail.enabled) {
+    if (!this.mail.enabled || !MAILED_KINDS.has(input.kind ?? 'GENERIC')) {
       return;
     }
 
