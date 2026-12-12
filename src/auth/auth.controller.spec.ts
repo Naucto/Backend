@@ -6,11 +6,13 @@ import {
 } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { Test, TestingModule } from '@nestjs/testing';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { Request, Response } from 'express';
 import request from 'supertest';
 
 import { withEnv } from '../../test/env';
 import { uuidOf } from '../../test/uuid';
+import { ANALYTICS_THROTTLERS } from '../routes/analytics/analytics-throttler.guard';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { RequestWithUser } from './auth.types';
@@ -25,6 +27,7 @@ describe('AuthController', () => {
     withEnv({ REFRESH_TOKEN_ENCRYPTION_KEY: 'test-refresh-cookie-key' });
 
     module = await Test.createTestingModule({
+      imports: [ThrottlerModule.forRoot({ throttlers: ANALYTICS_THROTTLERS })],
       controllers: [AuthController],
       providers: [
         {
@@ -34,6 +37,7 @@ describe('AuthController', () => {
             register: jest.fn(),
             refreshToken: jest.fn(),
             changePassword: jest.fn(),
+            requestPasswordReset: jest.fn().mockResolvedValue(undefined),
             revokeAllRefreshTokens: jest.fn().mockResolvedValue(undefined),
             getRefreshTokenMaxAgeMs: jest.fn().mockReturnValue(7 * 24 * 60 * 60 * 1000),
           },
@@ -223,6 +227,20 @@ describe('AuthController', () => {
         .expect(HttpStatus.OK, { success: true });
 
       expect(authService.revokeAllRefreshTokens).toHaveBeenCalledWith(uuidOf(7));
+    });
+
+    it('should refuse a caller who asks for too many mails, whatever address each names', async () => {
+      const ask = (index: number): request.Test =>
+        request(app.getHttpServer())
+          .post('/auth/forgot-password')
+          .send({ email: `victim-${index}@example.com` });
+
+      for (let index = 0; index < 5; index++) {
+        await ask(index).expect(HttpStatus.NO_CONTENT);
+      }
+      await ask(5).expect(HttpStatus.TOO_MANY_REQUESTS);
+
+      expect(authService.requestPasswordReset).toHaveBeenCalledTimes(5);
     });
   });
 });

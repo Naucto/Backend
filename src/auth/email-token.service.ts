@@ -28,11 +28,7 @@ export class EmailTokenService {
    * link of the purpose went out less than a cooldown ago. The check and the write are one
    * statement, so of many requests racing for the same account only one is handed a link.
    */
-  async issue(
-    userId: string,
-    purpose: EmailTokenPurpose,
-    db: Prisma.TransactionClient = this.prisma,
-  ): Promise<string | null> {
+  async issue(userId: string, purpose: EmailTokenPurpose): Promise<string | null> {
     const token = randomBytes(TOKEN_BYTES).toString('base64url');
     const now = new Date();
     const fresh = {
@@ -42,7 +38,7 @@ export class EmailTokenService {
     };
 
     // A racing request holds the row until it commits, and this one then reads its new createdAt.
-    const { count: replaced } = await db.emailToken.updateMany({
+    const { count: replaced } = await this.prisma.emailToken.updateMany({
       where: {
         userId,
         purpose,
@@ -57,7 +53,7 @@ export class EmailTokenService {
     // No row old enough: either none exists, or one is still cooling down. The unique key on
     // (userId, purpose) lets only one create through; a P2002 means another request won.
     try {
-      await db.emailToken.create({ data: { userId, purpose, ...fresh } });
+      await this.prisma.emailToken.create({ data: { userId, purpose, ...fresh } });
     } catch (error) {
       if (isUniqueViolation(error)) {
         return null;

@@ -19,8 +19,6 @@ export interface MailLayout {
   heading: string;
   /** Plain text: escaped here, so a name or a message a user wrote cannot inject markup. */
   paragraphs: string[];
-  /** A short value shown on the screen-like block, for a mail that carries one to type in. */
-  code?: { label: string; value: string };
   /**
    * The button. `backup` writes its URL out under it, for a link worth copying by hand when the
    * button does not work: a single-use one, not a way to the home page.
@@ -37,8 +35,6 @@ const COLOUR = {
   cardBorder: '#2A2621',
   field: '#0A0806',
   fieldBorder: '#35302A',
-  screen: '#071108',
-  screenInk: '#10D275',
   ink: '#EDE6DA',
   body: '#C8BFB3',
   note: '#9C9287',
@@ -65,17 +61,6 @@ const TABLE = 'role="presentation" width="100%" cellpadding="0" cellspacing="0" 
 
 function row(content: string, padding: string): string {
   return `<tr><td class="px" style="padding:${padding};">${content}</td></tr>`;
-}
-
-function codeBlock(code: { label: string; value: string }): string {
-  return row(
-    `<table ${TABLE}><tr><td bgcolor="${COLOUR.screen}" style="background-color:${COLOUR.screen};` +
-      `background-image:repeating-linear-gradient(0deg,rgba(16,210,117,0.05) 0px,rgba(16,210,117,0.05) 1px,transparent 1px,transparent 3px);` +
-      `border:1px solid ${COLOUR.fieldBorder};border-radius:3px;padding:14px 16px;${MONO_FONT}font-size:12px;line-height:20px;letter-spacing:0.5px;color:${COLOUR.screenInk};mso-line-height-rule:exactly;">` +
-      `&gt; ${escapeHtml(code.label)}:<br><span style="font-size:28px;line-height:40px;letter-spacing:10px;color:${COLOUR.ink};">${escapeHtml(code.value)}</span>` +
-      `</td></tr></table>`,
-    '0 36px 20px 36px',
-  );
 }
 
 function button(
@@ -159,7 +144,6 @@ export function renderLayout({ locale, t }: MailTranslator, layout: MailLayout):
         paragraphs,
       '30px 36px 0 36px',
     ) +
-    (layout.code ? codeBlock(layout.code) : '') +
     (layout.action ? button(layout.action, backupLabel) : '') +
     row(
       `<table ${TABLE}><tr><td height="1" bgcolor="${COLOUR.divider}" style="height:1px;line-height:1px;font-size:0;background-color:${COLOUR.divider};">&nbsp;</td></tr></table>`,
@@ -180,7 +164,6 @@ export function renderLayout({ locale, t }: MailTranslator, layout: MailLayout):
     layout.heading,
     '',
     ...layout.paragraphs.flatMap((line) => [line, '']),
-    ...(layout.code ? [`${layout.code.label}: ${layout.code.value}`, ''] : []),
     ...(layout.action ? [`${layout.action.label}: ${layout.action.url}`, ''] : []),
     ...layout.notes.flatMap((line) => [line, '']),
     '--',

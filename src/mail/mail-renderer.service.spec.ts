@@ -112,14 +112,6 @@ describe('mail layout', () => {
     expect(mail.html).toContain('>naucto.net</a>');
   });
 
-  it('should draw the screen block only for a mail that carries a code', () => {
-    expect(render(base).html).not.toContain('&gt; code:');
-
-    const mail = render({ ...base, code: { label: 'code', value: '482913' } });
-    expect(mail.html).toContain('&gt; code:');
-    expect(mail.text).toContain('code: 482913');
-  });
-
   it('should write the link out under the button, for clients that do not follow it', () => {
     const mail = render({
       ...base,

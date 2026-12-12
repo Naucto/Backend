@@ -34,15 +34,13 @@ describe('EmailTokenService', () => {
     service = new EmailTokenService(prisma as unknown as PrismaService);
   });
 
-  it('should store only the digest of a fresh token and drop the older ones', async () => {
+  it('should store only the digest of a fresh token for an account mailed none yet', async () => {
     const token = await service.issue(uuidOf(3), 'RESET_PASSWORD');
 
-    expect(token.length).toBeGreaterThanOrEqual(43);
-    expect(prisma.emailToken.deleteMany).toHaveBeenCalledWith({
-      where: { userId: uuidOf(3), purpose: 'RESET_PASSWORD' },
-    });
+    expect(token).not.toBeNull();
+    expect(token!.length).toBeGreaterThanOrEqual(43);
     const { data } = prisma.emailToken.create.mock.calls[0][0];
-    expect(data).toMatchObject({ userId: 3, purpose: 'RESET_PASSWORD' });
+    expect(data).toMatchObject({ userId: uuidOf(3), purpose: 'RESET_PASSWORD' });
     expect(data.tokenHash).toBe(digest(token!));
     expect(data.tokenHash).not.toBe(token);
     expect(data.expiresAt.getTime() - Date.now()).toBeLessThanOrEqual(
@@ -53,10 +51,10 @@ describe('EmailTokenService', () => {
   it('should replace the link only when it is older than the cooldown', async () => {
     prisma.emailToken.updateMany.mockResolvedValue({ count: 1 });
 
-    const token = await service.issue(3, 'VERIFY_EMAIL');
+    const token = await service.issue(uuidOf(3), 'VERIFY_EMAIL');
 
     const { where, data } = prisma.emailToken.updateMany.mock.calls[0][0];
-    expect(where).toMatchObject({ userId: 3, purpose: 'VERIFY_EMAIL' });
+    expect(where).toMatchObject({ userId: uuidOf(3), purpose: 'VERIFY_EMAIL' });
     expect(Date.now() - where.createdAt.lte.getTime()).toBeGreaterThanOrEqual(
       EMAIL_TOKEN_COOLDOWN_MS,
     );
@@ -73,18 +71,20 @@ describe('EmailTokenService', () => {
       }),
     );
 
-    await expect(service.issue(3, 'VERIFY_EMAIL')).resolves.toBeNull();
+    await expect(service.issue(uuidOf(3), 'VERIFY_EMAIL')).resolves.toBeNull();
   });
 
   it('should let any other database error through', async () => {
     const failure = new Error('connection lost');
     prisma.emailToken.create.mockRejectedValue(failure);
 
-    await expect(service.issue(3, 'VERIFY_EMAIL')).rejects.toBe(failure);
+    await expect(service.issue(uuidOf(3), 'VERIFY_EMAIL')).rejects.toBe(failure);
   });
 
   it('should hand two calls two different tokens', async () => {
-    expect(await service.issue(uuidOf(3), 'VERIFY_EMAIL')).not.toBe(await service.issue(uuidOf(3), 'VERIFY_EMAIL'));
+    expect(await service.issue(uuidOf(3), 'VERIFY_EMAIL')).not.toBe(
+      await service.issue(uuidOf(3), 'VERIFY_EMAIL'),
+    );
   });
 
   it('should spend a valid token and return its account', async () => {

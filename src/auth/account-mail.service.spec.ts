@@ -1,10 +1,11 @@
+import { uuidOf } from '../../test/uuid';
 import { MailService } from '../mail/mail.service';
 import { MailRenderer } from '../mail/mail-renderer.service';
 import { AccountMailService } from './account-mail.service';
 import { EmailTokenService } from './email-token.service';
 
 describe('AccountMailService', () => {
-  const user = { id: 3, email: 'ada@example.com', username: 'ada', nickname: null };
+  const user = { id: uuidOf(3), email: 'ada@example.com', username: 'ada', nickname: null };
   const rendered = { subject: 'subject', html: '<p>html</p>', text: 'text' };
 
   let tokens: { issue: jest.Mock };
@@ -33,7 +34,7 @@ describe('AccountMailService', () => {
 
     await service[send](user);
 
-    expect(tokens.issue).toHaveBeenCalledWith(3, purpose);
+    expect(tokens.issue).toHaveBeenCalledWith(uuidOf(3), purpose);
     expect(mail.sendInBackground).toHaveBeenCalledWith({ to: 'ada@example.com', ...rendered });
   });
 
