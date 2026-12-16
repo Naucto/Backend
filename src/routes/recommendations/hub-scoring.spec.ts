@@ -1,51 +1,187 @@
 import { uuidOf, uuidsOf as games } from '../../../test/uuid';
 import {
   activity,
+  AgedSignals,
   draw,
   engagement,
-  keepApart,
-  risingScore,
+  MIN_AUDIENCE,
+  popularity,
+  releasePoints,
+  Signals,
   spreadAuthors,
+  total,
+  trending,
   weightedOrder,
+  within,
 } from './hub-scoring';
 
-const none = { plays: 0, likes: 0, comments: 0, forks: 0 };
+const none: Signals = {
+  visits: 0,
+  playMs: 0,
+  likes: 0,
+  comments: 0,
+  saves: 0,
+  forks: 0,
+};
+const MINUTE_MS = 60_000;
 const ids = (items: { id: string }[]): string[] => items.map((item) => item.id);
+
+/** One row of signals, `ageDays` before the day computed. */
+const aged = (ageDays: number, signals: Partial<Signals>): AgedSignals => ({
+  ...none,
+  ...signals,
+  ageDays,
+});
 
 describe('hub scoring', () => {
   describe('engagement', () => {
-    it('counts a play once, a like three times, a comment four times and a fork six times', () => {
-      expect(engagement({ plays: 5, likes: 2, comments: 1, forks: 1 })).toBe(5 + 6 + 4 + 6);
+    it('counts a visit and a save once, a like and a comment three times, a fork twice', () => {
+      expect(engagement({ ...none, visits: 5, likes: 2, comments: 1, saves: 1, forks: 1 })).toBe(
+        5 + 6 + 3 + 1 + 2,
+      );
+    });
+
+    it('counts three minutes played as a visit, so a game played outweighs a game opened', () => {
+      const opened = engagement({ ...none, visits: 10 });
+      const played = engagement({ ...none, visits: 10, playMs: 30 * MINUTE_MS });
+
+      expect(played).toBe(opened + 10);
+    });
+
+    it('keeps the time played ahead of a like: ten minutes weigh more than one', () => {
+      expect(engagement({ ...none, playMs: 10 * MINUTE_MS })).toBeGreaterThan(
+        engagement({ ...none, likes: 1 }),
+      );
+    });
+  });
+
+  describe('within and total', () => {
+    const days = [aged(1, { visits: 2 }), aged(7, { visits: 3, likes: 1 }), aged(8, { visits: 5 })];
+
+    it('keep the rows no older than a span, and add them up', () => {
+      expect(total(within(days, 7))).toEqual({ ...none, visits: 5, likes: 1 });
+      expect(total(within(days, 30))).toEqual({ ...none, visits: 10, likes: 1 });
+    });
+
+    it('add up to nothing without a row', () => {
+      expect(total([])).toEqual(none);
+    });
+  });
+
+  describe('popularity', () => {
+    it('is the engagement of a game each player opened once', () => {
+      expect(popularity({ ...none, visits: 8, likes: 2, players: 8 })).toBe(8 + 6);
+    });
+
+    it('counts a player once, and three times each other day they came back', () => {
+      const passing = popularity({ ...none, visits: 30, players: 30 });
+      const returning = popularity({ ...none, visits: 30, players: 10 });
+
+      expect(passing).toBe(30);
+      expect(returning).toBe(10 + 3 * 20);
+    });
+
+    it('is nothing for a game fewer players opened than the audience a score takes', () => {
+      const liked = { ...none, likes: 10, comments: 10, playMs: 600 * MINUTE_MS };
+
+      expect(popularity({ ...liked, visits: 40, players: MIN_AUDIENCE - 1 })).toBe(0);
+      expect(popularity({ ...liked, visits: MIN_AUDIENCE, players: MIN_AUDIENCE })).toBeGreaterThan(
+        0,
+      );
     });
   });
 
   describe('activity', () => {
     it('halves what a day weighs every three days', () => {
-      const today = activity([{ ...none, plays: 8, ageDays: 0 }]);
+      const today = activity([aged(0, { visits: 8 })]);
 
       expect(today).toBe(8);
-      expect(activity([{ ...none, plays: 8, ageDays: 3 }])).toBeCloseTo(today / 2);
-      expect(activity([{ ...none, plays: 8, ageDays: 6 }])).toBeCloseTo(today / 4);
+      expect(activity([aged(3, { visits: 8 })])).toBeCloseTo(today / 2);
+      expect(activity([aged(6, { visits: 8 })])).toBeCloseTo(today / 4);
     });
 
     it('adds the days of a window, and is nothing without any', () => {
-      expect(
-        activity([
-          { ...none, likes: 1, ageDays: 3 },
-          { ...none, plays: 2, ageDays: 6 },
-        ]),
-      ).toBeCloseTo(1.5 + 0.5);
+      expect(activity([aged(3, { likes: 1 }), aged(6, { visits: 2 })])).toBeCloseTo(1.5 + 0.5);
       expect(activity([])).toBe(0);
     });
   });
 
-  describe('risingScore', () => {
-    it('divides the activity by the square root of the days a game has been out', () => {
-      expect(risingScore(12, 9)).toBe(4);
+  describe('trending', () => {
+    /** The same visits every day, from `from` days ago back to `to`. */
+    const steady = (visits: number, from: number, to: number): AgedSignals[] =>
+      Array.from({ length: to - from + 1 }, (_, index) => aged(from + index, { visits }));
+
+    it('is the activity of the week for a game that holds its usual pace', () => {
+      const days = steady(10, 1, 28);
+
+      expect(trending(days, 70)).toBeCloseTo(activity(within(days, 7)));
     });
 
-    it('treats a game out for less than a day as out for one', () => {
-      expect(risingScore(12, 0.2)).toBe(12);
+    it('puts a game that grows ahead of a larger one that holds', () => {
+      const growing = [...steady(10, 1, 7), ...steady(2, 8, 28)];
+      const holding = steady(14, 1, 28);
+
+      expect(trending(growing, 70)).toBeGreaterThan(trending(holding, 98));
+    });
+
+    it('puts a game that fades behind one that holds the same week', () => {
+      const fading = [...steady(10, 1, 7), ...steady(40, 8, 28)];
+      const holding = steady(10, 1, 28);
+
+      expect(trending(fading, 70)).toBeLessThan(trending(holding, 70));
+    });
+
+    it('multiplies the activity by three at most, and divides it by three at most', () => {
+      const week = steady(50, 1, 7);
+      const base = activity(week);
+
+      expect(trending(week, 350)).toBeCloseTo(3 * base);
+      expect(trending([...week, ...steady(5000, 8, 28)], 350)).toBeCloseTo(base / 3);
+    });
+
+    it('does not take a few plays for a surge', () => {
+      const week = [aged(1, { visits: 4 })];
+
+      expect(trending(week, 4)).toBeCloseTo(activity(week) * 1.4);
+    });
+
+    it('reads the usual pace from the three weeks before, and nothing older', () => {
+      const week = steady(10, 1, 7);
+
+      expect(trending([...week, aged(30, { visits: 9000 })], 70)).toBeCloseTo(trending(week, 70));
+    });
+
+    it('is nothing for a game with no score over the week', () => {
+      expect(trending(steady(10, 8, 28), 0)).toBe(0);
+      expect(trending([aged(1, { visits: 40, likes: 5 })], MIN_AUDIENCE - 1)).toBe(0);
+    });
+  });
+
+  describe('releasePoints', () => {
+    it('is twice the best score of the day the instant a game comes out', () => {
+      expect(releasePoints(0, 100)).toBe(200);
+      expect(releasePoints(-0.3, 100)).toBe(200);
+    });
+
+    it('is still something on a hub where nothing scores', () => {
+      expect(releasePoints(0, 0)).toBe(2);
+    });
+
+    it('is less every hour of the first day, and half after it', () => {
+      const hourly = Array.from({ length: 25 }, (_, hour) => releasePoints(hour / 24, 100));
+
+      for (let hour = 1; hour <= 24; hour++) {
+        expect(hourly[hour]).toBeLessThan(hourly[hour - 1]!);
+      }
+      expect(releasePoints(3 / 24, 100)).toBeCloseTo(183.4, 1);
+      expect(releasePoints(1, 100)).toBe(100);
+    });
+
+    it('halves again every day after, and is nothing after a week', () => {
+      expect(releasePoints(2, 100)).toBe(50);
+      expect(releasePoints(3, 100)).toBe(25);
+      expect(releasePoints(6.9, 100)).toBeGreaterThan(0);
+      expect(releasePoints(7, 100)).toBe(0);
     });
   });
 
@@ -160,34 +296,6 @@ describe('hub scoring', () => {
       const laid = [game(1, 9), game(2, 9), game(3, 9), game(4, 9), game(5, 1)];
 
       expect(ids(spreadAuthors(laid, 4, 2))).toEqual(games(1, 2, 5, 3, 4));
-    });
-  });
-
-  describe('keepApart', () => {
-    const shelf = games(1, 2, 3, 4, 5, 6).map((id) => ({ id }));
-
-    it('opens on games the earlier shelves do not show, when it has a page of them', () => {
-      const taken = { firstPages: new Set(games(1, 3)), openers: new Set(games(1)) };
-
-      expect(ids(keepApart(shelf, taken, 4))).toEqual(games(2, 4, 5, 6, 1, 3));
-    });
-
-    it('only moves its opener when it has less than a page of other games', () => {
-      const taken = { firstPages: new Set(games(1, 2, 3, 4)), openers: new Set(games(1)) };
-
-      expect(ids(keepApart(shelf, taken, 4))).toEqual(games(2, 1, 3, 4, 5, 6));
-    });
-
-    it('stays as drawn when it already opens on a game of its own', () => {
-      const taken = { firstPages: new Set(games(2, 3, 4, 5)), openers: new Set(games(2)) };
-
-      expect(ids(keepApart(shelf, taken, 4))).toEqual(ids(shelf));
-    });
-
-    it('stays as drawn when every game it has opens an earlier shelf', () => {
-      const taken = { firstPages: new Set(games(1, 2)), openers: new Set(games(1, 2)) };
-
-      expect(ids(keepApart(shelf.slice(0, 2), taken, 4))).toEqual(games(1, 2));
     });
   });
 });
