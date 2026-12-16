@@ -446,11 +446,7 @@ export class ProjectContentService {
             await this.writeCheckpoint(
               projectId,
               `release ${Math.max(0, ...numbers) + 1}`,
-              {
-                body: Readable.from(bytes),
-                contentType: file.contentType ?? 'application/octet-stream',
-                contentLength: bytes.byteLength,
-              },
+              { ...file, body: Readable.from(bytes) },
               existing,
             );
           },
