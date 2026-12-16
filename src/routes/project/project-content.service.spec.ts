@@ -539,6 +539,46 @@ describe('ProjectContentService', () => {
       );
     });
 
+    it('numbers two releases that race one after the other', async () => {
+      mockPublishable(encodeGame(3));
+      const stored = history([1_000]);
+      s3ServiceMock.downloadFile.mockImplementation(() =>
+        Promise.resolve({
+          body: Readable.from(encodeGame(3)),
+          contentType: 'application/octet-stream',
+          contentLength: encodeGame(3).byteLength,
+        }),
+      );
+      const store = s3ServiceMock.uploadFile.getMockImplementation()!;
+      s3ServiceMock.uploadFile.mockImplementation(async (args: { keyName: string }) => {
+        await new Promise((resolve) => setImmediate(resolve));
+        return store(args);
+      });
+      // The row lock: one transaction at a time.
+      const unlocked = prismaMock.$transaction.getMockImplementation()!;
+      let held: Promise<unknown> = Promise.resolve();
+      prismaMock.$transaction.mockImplementation((arg) => {
+        const run = held.then(() => unlocked(arg));
+        held = run.catch(() => undefined);
+        return run;
+      });
+
+      try {
+        await Promise.all([
+          service.publish(uuidOf(1), uuidOf(9)),
+          service.publish(uuidOf(1), uuidOf(9)),
+        ]);
+      } finally {
+        prismaMock.$transaction.mockImplementation(unlocked);
+      }
+
+      expect(
+        stored()
+          .filter((key) => key.startsWith('checkpoint/'))
+          .sort(),
+      ).toEqual([`checkpoint/${uuidOf(1)}/release 1`, `checkpoint/${uuidOf(1)}/release 2`]);
+    });
+
     it('names the release with the bytes it released, not a save made since', async () => {
       mockPublishable(encodeGame(3));
 

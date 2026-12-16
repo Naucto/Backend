@@ -433,21 +433,29 @@ export class ProjectContentService {
     // version named for a release that did not happen is worse than none. It holds the bytes that
     // were released, not the newest save, which an edit may already have moved on. The release is
     // out by now, so failing to name it is said in the log and not to the author as a failed publish.
+    // The number is read and written under the row lock, or two releases racing would both take it.
     if (released) {
       try {
-        const existing = await this.listCheckpoints(projectId);
-        const numbers = existing.map((checkpoint) =>
-          Number(RELEASE_VERSION.exec(checkpoint.name)?.[1] ?? 0),
-        );
-        await this.writeCheckpoint(
-          projectId,
-          `release ${Math.max(0, ...numbers) + 1}`,
-          {
-            body: Readable.from(bytes),
-            contentType: file.contentType ?? 'application/octet-stream',
-            contentLength: bytes.byteLength,
+        await this.prisma.$transaction(
+          async (tx) => {
+            await lockReleaseState(tx, projectId);
+            const existing = await this.listCheckpoints(projectId);
+            const numbers = existing.map((checkpoint) =>
+              Number(RELEASE_VERSION.exec(checkpoint.name)?.[1] ?? 0),
+            );
+            await this.writeCheckpoint(
+              projectId,
+              `release ${Math.max(0, ...numbers) + 1}`,
+              {
+                body: Readable.from(bytes),
+                contentType: file.contentType ?? 'application/octet-stream',
+                contentLength: bytes.byteLength,
+              },
+              existing,
+            );
           },
-          existing,
+          // The lock is held across an upload, longer than the default five seconds allow.
+          { timeout: 30_000 },
         );
       } catch (error) {
         this.logger.error(
