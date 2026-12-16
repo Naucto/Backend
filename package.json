@@ -17,6 +17,8 @@
     "repair:publish-state:dev": "ts-node -r tsconfig-paths/register src/tasks/repair/repair-publish-state.main.ts",
     "repair:release-view-keys": "node dist/tasks/repair/repair-release-view-keys.main",
     "repair:release-view-keys:dev": "ts-node -r tsconfig-paths/register src/tasks/repair/repair-release-view-keys.main.ts",
+    "repair:legacy-published-version": "node dist/tasks/repair/repair-legacy-published-version.main",
+    "repair:legacy-published-version:dev": "ts-node -r tsconfig-paths/register src/tasks/repair/repair-legacy-published-version.main.ts",
     "format": "prettier --write \"{src,test,prisma,tool}/**/*.ts\" \"*.{ts,mjs}\"",
     "start": "npm run build && node dist/main",
     "start:dev": "nest start --watch",

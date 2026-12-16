@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { PrismaModule } from '../../prisma/prisma.module';
 import { S3Module } from '../../routes/s3/s3.module';
+import { LegacyPublishedVersionRepair } from './legacy-published-version.repair';
 import { PublishStateRepair } from './publish-state.repair';
 import { ReleaseViewKeysRepair } from './release-view-keys.repair';
 
@@ -11,6 +12,6 @@ import { ReleaseViewKeysRepair } from './release-view-keys.repair';
  */
 @Module({
   imports: [PrismaModule, S3Module],
-  providers: [PublishStateRepair, ReleaseViewKeysRepair],
+  providers: [LegacyPublishedVersionRepair, PublishStateRepair, ReleaseViewKeysRepair],
 })
 export class RepairModule {}

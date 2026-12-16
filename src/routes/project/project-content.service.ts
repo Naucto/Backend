@@ -66,7 +66,7 @@ const newestFirst = (a: ProjectSave, b: ProjectSave): number =>
   Number(b.name) - Number(a.name) || b.date.getTime() - a.date.getTime();
 
 /** The named version each release leaves behind, numbered from 1. */
-const RELEASE_VERSION = /^release (\d+)$/;
+export const RELEASE_VERSION = /^release (\d+)$/;
 
 /**
  * A version's name as it may land in an S3 key: anything that could climb out of the project's
