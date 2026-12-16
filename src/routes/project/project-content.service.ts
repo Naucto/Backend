@@ -186,17 +186,18 @@ export class ProjectContentService {
   }
 
   /**
-   * Makes room for one more version under the single cap, autosaves and named versions counted
-   * together. The oldest autosave goes first, never the newest, which is the game as it stands and
-   * what a named version is copied from. Once only that one is left, the oldest named version goes.
-   * Nothing is ever refused: a release must not fail for want of room in the history.
+   * Brings the history back under the single cap once a new version is stored, autosaves and named
+   * versions counted together. Run after the upload, so a failed write never costs a version. The
+   * oldest autosave goes first, never the newest, which is the game as it stands and what a named
+   * version is copied from. Once only that one is left, the oldest named version goes. Nothing is
+   * ever refused: a release must not fail for want of room in the history.
    */
-  private async makeRoom(projectId: string): Promise<void> {
+  private async keepWithinCap(projectId: string): Promise<void> {
     const autosaves = (await this.listVersions(projectId)).sort(newestFirst);
     const named = (await this.listCheckpoints(projectId)).sort(
       (a, b) => a.date.getTime() - b.date.getTime(),
     );
-    let excess = autosaves.length + named.length + 1 - this.maxVersions;
+    let excess = autosaves.length + named.length - this.maxVersions;
     for (const stale of autosaves.slice(1).reverse()) {
       if (excess <= 0) {
         return;
@@ -216,7 +217,7 @@ export class ProjectContentService {
   /**
    * An autosave lands in a slot: one key per `autosaveWindowMs` window, rewritten by every save
    * inside the window, so a long session costs one slot per window rather than one per pause in
-   * the typing. Past the window a new slot opens, under the cap `makeRoom` keeps.
+   * the typing. Past the window a new slot opens, under the cap `keepWithinCap` keeps.
    */
   async save(projectId: string, file: Express.Multer.File): Promise<void> {
     // Decoded before anything is stored: a blob that is not a game document would otherwise become
@@ -236,10 +237,6 @@ export class ProjectContentService {
     const slot =
       newest && now - Number(newest.name) < this.autosaveWindowMs ? newest.name : String(now);
 
-    if (slot !== newest?.name) {
-      await this.makeRoom(projectId);
-    }
-
     await this.prisma.workSession.updateMany({
       where: { projectId },
       data: { lastSaveAt: new Date() },
@@ -248,6 +245,9 @@ export class ProjectContentService {
       file,
       keyName: projectKeys.save(projectId, slot),
     });
+    if (slot !== newest?.name) {
+      await this.keepWithinCap(projectId);
+    }
 
     if (contentSize) {
       await this.storeContentSize(projectId, contentSize);
@@ -339,17 +339,17 @@ export class ProjectContentService {
     return projects.map((project) => project.id);
   }
 
-  /** Saving under a name that exists rewrites that version, so only a new name needs room. */
+  /** Saving under a name that exists rewrites that version, so only a new name can pass the cap. */
   private async writeCheckpoint(
     projectId: string,
     name: string,
     file: DownloadedFile,
     existing: ProjectSave[],
   ): Promise<void> {
-    if (!existing.some((checkpoint) => checkpoint.name === name)) {
-      await this.makeRoom(projectId);
-    }
     await this.s3Service.uploadFile({ file, keyName: projectKeys.checkpoint(projectId, name) });
+    if (!existing.some((checkpoint) => checkpoint.name === name)) {
+      await this.keepWithinCap(projectId);
+    }
   }
 
   /** Names the game as it was last saved. */

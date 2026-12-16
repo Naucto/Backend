@@ -108,21 +108,37 @@ describe('ProjectContentService', () => {
     });
   });
 
-  /** Autosaves made `ages` ms ago, and named versions made in the order given. */
-  const history = (ages: number[], named: string[] = []): void => {
+  /**
+   * Autosaves made `ages` ms ago, and named versions made in the order given, held in a store the
+   * uploads and deletes of the test change. Answers what the store holds.
+   */
+  const history = (ages: number[], named: string[] = []): (() => string[]) => {
+    const stored = new Map<string, Date>([
+      ...ages.map((age): [string, Date] => {
+        const at = Date.now() - age;
+        return [`save/${uuidOf(1)}/${at}`, new Date(at)];
+      }),
+      ...named.map((name, i): [string, Date] => [
+        `checkpoint/${uuidOf(1)}/${name}`,
+        new Date(1_000 + i),
+      ]),
+    ]);
     s3ServiceMock.listObjects.mockImplementation(({ prefix }: { prefix: string }) =>
       Promise.resolve(
-        prefix.startsWith('save/')
-          ? ages.map((age) => {
-              const at = Date.now() - age;
-              return { Key: `save/${uuidOf(1)}/${at}`, LastModified: new Date(at) };
-            })
-          : named.map((name, i) => ({
-              Key: `checkpoint/${uuidOf(1)}/${name}`,
-              LastModified: new Date(1_000 + i),
-            })),
+        [...stored]
+          .filter(([key]) => key.startsWith(prefix))
+          .map(([Key, LastModified]) => ({ Key, LastModified })),
       ),
     );
+    s3ServiceMock.uploadFile.mockImplementation(({ keyName }: { keyName: string }) => {
+      stored.set(keyName, new Date());
+      return Promise.resolve(undefined);
+    });
+    s3ServiceMock.deleteFile.mockImplementation(({ key }: { key: string }) => {
+      stored.delete(key);
+      return Promise.resolve(undefined);
+    });
+    return () => [...stored.keys()];
   };
 
   describe('save', () => {
@@ -175,12 +191,12 @@ describe('ProjectContentService', () => {
 
     it('never lets the newest autosave go, whatever the cap', async () => {
       Object.assign(service, { maxVersions: 1 });
-      saves([660_000]);
+      const stored = history([660_000]);
 
       await service.save(uuidOf(1), file);
 
-      expect(s3ServiceMock.deleteFile).not.toHaveBeenCalled();
-      expect(s3ServiceMock.uploadFile).toHaveBeenCalledTimes(1);
+      const written = s3ServiceMock.uploadFile.mock.calls[0]![0]!.keyName as string;
+      expect(stored()).toEqual([written]);
     });
 
     it('counts named versions against the same cap, and lets an older autosave go first', async () => {
@@ -198,14 +214,27 @@ describe('ProjectContentService', () => {
 
     it('lets the oldest named version go once only the newest autosave is left', async () => {
       history([660_000], ['alpha', 'beta']);
-      Object.assign(service, { maxVersions: 3 });
+      Object.assign(service, { maxVersions: 2 });
+      const older = (await service.listVersions(uuidOf(1)))[0]!.name;
 
       await service.save(uuidOf(1), file);
 
-      expect(s3ServiceMock.deleteFile).toHaveBeenCalledTimes(1);
-      expect(s3ServiceMock.deleteFile).toHaveBeenCalledWith({
-        key: `checkpoint/${uuidOf(1)}/alpha`,
-      });
+      expect(s3ServiceMock.deleteFile.mock.calls.map(([{ key }]) => key)).toEqual([
+        `save/${uuidOf(1)}/${older}`,
+        `checkpoint/${uuidOf(1)}/alpha`,
+      ]);
+    });
+
+    it('keeps the whole history when the new slot cannot be stored', async () => {
+      Object.assign(service, { maxVersions: 24 });
+      const stored = history(Array.from({ length: 24 }, (_, i) => 660_000 + i * 700_000));
+      const before = stored();
+      s3ServiceMock.uploadFile.mockRejectedValue(new Error('storage down'));
+
+      await expect(service.save(uuidOf(1), file)).rejects.toThrow('storage down');
+
+      expect(s3ServiceMock.deleteFile).not.toHaveBeenCalled();
+      expect(stored()).toEqual(before);
     });
 
     it('starts the first slot on an empty history', async () => {
@@ -267,6 +296,21 @@ describe('ProjectContentService', () => {
       expect(s3ServiceMock.uploadFile).toHaveBeenCalledWith(
         expect.objectContaining({ keyName: `checkpoint/${uuidOf(1)}/f` }),
       );
+    });
+
+    it('keeps every version, named ones included, when the new name cannot be stored', async () => {
+      Object.assign(service, { maxVersions: 24 });
+      const stored = history(
+        [660_000],
+        Array.from({ length: 23 }, (_, i) => `v${i}`),
+      );
+      const before = stored();
+      s3ServiceMock.uploadFile.mockRejectedValue(new Error('storage down'));
+
+      await expect(service.checkpoint(uuidOf(1), 'next')).rejects.toThrow('storage down');
+
+      expect(s3ServiceMock.deleteFile).not.toHaveBeenCalled();
+      expect(stored()).toEqual(before);
     });
 
     it('rewrites a name that exists at the cap without letting anything go', async () => {
