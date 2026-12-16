@@ -1,7 +1,8 @@
 /**
- * Gives the hub something to rank on a local database: views, likes and comments on the published
- * games, spread over the last thirty days, and a play history for the seeded people, so the
- * shelves differ from one another and the personal slots have a reason to show. Every value comes
+ * Gives the hub something to rank on a local database: a first day on the hub for each published
+ * game, from days to a year back, then views, likes and comments spread over the last thirty days
+ * it was out, and a play history for the seeded people, so the shelves differ from one another,
+ * the hero has games just out to lift and the friends shelf has a reason to show. Every value comes
  * from a seeded draw, so two runs on the same day write the same thing. Re-running it replaces
  * what it wrote, and has the hub of the day drawn again. Run by `seed:dev`.
  */
@@ -41,22 +42,41 @@ interface SignalPlan {
 }
 
 /**
- * What one game gets. Its own draw decides how much it is played and whether that is rising or
- * fading, so some games trend, some are only popular and some are neither.
+ * How many whole days before today a game is said to have reached the hub: a third of the games
+ * within ten days, a third within two months and the rest within a year.
  */
-export function planSignals(gameId: string, ownerId: string, people: string[]): SignalPlan {
+export function planDaysOut(gameId: string): number {
+  const roll = (what: string): number => draw('seed-dev-hub', `${gameId}:${what}`);
+  const span = [10, 60, 365][Math.floor(roll('out-span') * 3)] as number;
+
+  return 1 + Math.floor(roll('out') * span);
+}
+
+/**
+ * What one game gets over the whole days it has been out, thirty at most. Its own draw decides
+ * how much it is played and whether that is rising or fading, so some games trend, some are only
+ * popular and some are neither.
+ */
+export function planSignals(
+  gameId: string,
+  ownerId: string,
+  people: string[],
+  daysOut = DAYS,
+): SignalPlan {
   const roll = (what: string): number => draw('seed-dev-hub', `${gameId}:${what}`);
   const others = people.filter((userId) => userId !== ownerId);
   const heat = 0.3 + 2.7 * roll('heat');
   const rising = roll('trend') > 0.5;
-  const daysAgo = (what: string, span = DAYS): number => 1 + Math.floor(roll(what) * span);
+  const days = Math.min(DAYS, Math.max(1, Math.floor(daysOut)));
+  const daysAgo = (what: string, span = days): number =>
+    1 + Math.floor(roll(what) * Math.min(span, days));
 
   return {
-    views: Array.from({ length: DAYS }, (_, index) => index + 1)
+    views: Array.from({ length: days }, (_, index) => index + 1)
       .map((day) => ({
         daysAgo: day,
         viewers: Math.round(
-          heat * 9 * 0.88 ** (rising ? day - 1 : DAYS - day) * (0.5 + roll(`views:${day}`)),
+          heat * 9 * 0.88 ** (rising ? day - 1 : days - day) * (0.5 + roll(`views:${day}`)),
         ),
       }))
       .filter((day) => day.viewers > 0),
@@ -118,7 +138,7 @@ export async function seedHubSignals(
 ): Promise<string> {
   const games = await prisma.project.findMany({
     where: PUBLISHED,
-    select: { id: true, userId: true, updatedAt: true },
+    select: { id: true, userId: true, updatedAt: true, firstPublishedAt: true },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   });
   if (games.length === 0) {
@@ -129,7 +149,19 @@ export async function seedHubSignals(
   const dayOf = (daysAgo: number): Date => new Date(today.getTime() - daysAgo * DAY_MS);
   // Noon, so a timestamp falls on its day whatever is done with it.
   const noonOf = (daysAgo: number): Date => new Date(dayOf(daysAgo).getTime() + DAY_MS / 2);
-  const plans = games.map((game) => ({ game, plan: planSignals(game.id, game.userId, people) }));
+  const plans = games.map((game) => {
+    // A game that reached the hub before the day drawn for it keeps its own.
+    const drawn = dayOf(planDaysOut(game.id));
+    const firstPublishedAt =
+      game.firstPublishedAt && game.firstPublishedAt < drawn ? game.firstPublishedAt : drawn;
+    const daysOut = (today.getTime() - firstPublishedAt.getTime()) / DAY_MS;
+
+    return {
+      game,
+      firstPublishedAt,
+      plan: planSignals(game.id, game.userId, people, daysOut),
+    };
+  });
 
   const viewsBefore = await seededViews(prisma);
   await prisma.releaseView.deleteMany({ where: { viewerKey: { startsWith: VIEWER_PREFIX } } });
@@ -198,7 +230,7 @@ export async function seedHubSignals(
       row._count._all,
     ]),
   );
-  for (const { game } of plans) {
+  for (const { game, firstPublishedAt } of plans) {
     const before = viewsBefore.get(game.id) ?? { views: 0, players: 0 };
     const after = viewsAfter.get(game.id) ?? { views: 0, players: 0 };
     await prisma.project.update({
@@ -207,6 +239,7 @@ export async function seedHubSignals(
         viewCount: { increment: after.views - before.views },
         uniquePlayers: { increment: after.players - before.players },
         likes: likes.get(game.id) ?? 0,
+        firstPublishedAt,
         ...keepEditTime(game),
       },
     });

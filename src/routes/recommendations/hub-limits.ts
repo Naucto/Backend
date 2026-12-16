@@ -1,6 +1,9 @@
 /** Games a shelf of the hub shows, and the default page of its "see all". */
 export const HUB_SHELF_SIZE = 24;
 
+/** Games the hero of the hub stacks. */
+export const HUB_HERO_SIZE = 4;
+
 /** Collections the hub's shelf of them shows. */
 export const HUB_COLLECTIONS_SIZE = 12;
 

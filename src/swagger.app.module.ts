@@ -78,11 +78,8 @@ import { ProjectContentController } from './routes/project/project-content.contr
 import { ProjectContentService } from './routes/project/project-content.service';
 import { ProjectCommentController } from './routes/project-comment/project-comment.controller';
 import { ProjectCommentService } from './routes/project-comment/project-comment.service';
-import { AdminFeaturedReleaseController } from './routes/recommendations/admin-featured-release.controller';
-import { FeaturedReleaseController } from './routes/recommendations/featured-release.controller';
 import { HubFeedController } from './routes/recommendations/hub-feed.controller';
 import { HubFeedService } from './routes/recommendations/hub-feed.service';
-import { RecommendationsService } from './routes/recommendations/recommendations.service';
 import { AdminReportsController } from './routes/reports/admin-reports.controller';
 import { AdminReportsService } from './routes/reports/admin-reports.service';
 import { CrashService } from './routes/reports/crash.service';
@@ -123,8 +120,6 @@ const nullProvider = (token: InjectionToken): Provider => ({
     UserFriendshipController,
     PresenceController,
     UserPresenceController,
-    FeaturedReleaseController,
-    AdminFeaturedReleaseController,
     HubFeedController,
     CollectionsController,
     UserCollectionsController,
@@ -164,7 +159,6 @@ const nullProvider = (token: InjectionToken): Provider => ({
     nullProvider(NotificationsService),
     nullProvider(FriendsService),
     nullProvider(PresenceService),
-    nullProvider(RecommendationsService),
     nullProvider(HubFeedService),
     nullProvider(CollectionsService),
     nullProvider(AnalyticsIngestService),

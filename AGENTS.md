@@ -93,6 +93,11 @@ the _browser_ straight from `EDGE_ENDPOINT` — point that at a bucket the brows
 bucket named by `S3_BUCKET_NAME` and makes it anonymously readable; set the five `S3_*` values and
 `EDGE_ENDPOINT` as `.env.example` shows and a published game plays on localhost.
 
+The dev stack also runs **Mailpit** (inbox at `http://localhost:8025`, SMTP on `:1025`):
+`docker-compose.dev.yml` points the backend at it whatever `.env` says, so every mail a dev stack
+sends lands there and none reaches a real address. Production sends through OVH (`SMTP_*` in
+`.env.example`).
+
 `config/webrtc.json` is gitignored and **required**: no WebRTC offer can be built without it.
 Create it with `cp config/webrtc.example.json config/webrtc.json`.
 
@@ -103,7 +108,7 @@ Create it with `cp config/webrtc.example.json config/webrtc.json`.
 | `src/main.ts`                                | Bootstrap: Express adapter, global `ValidationPipe`, CORS, `cookie-parser`, Swagger, request logging                                                                                                                                |
 | `src/app.module.ts`                          | Root module wiring every feature module                                                                                                                                                                                             |
 | `src/auth/`                                  | JWT auth, passport strategy, access control (`access/`: global guard, `@Public()`/`@RequiresAuth()`/`@RequiresRole()`, roles), project ownership guards, OAuth providers (Google/GitHub/Microsoft), refresh-token crypto            |
-| `src/routes/<feature>/`                      | One folder per HTTP feature: `*.controller.ts`, `*.service.ts`, `*.module.ts`, `*.error.ts`, `dto/`, co-located `*.spec.ts` (`recommendations` = what the hub puts forward: its daily shelves, hero and game of the week, see _Hub_ below) |
+| `src/routes/<feature>/`                      | One folder per HTTP feature: `*.controller.ts`, `*.service.ts`, `*.module.ts`, `*.error.ts`, `dto/`, co-located `*.spec.ts` (`recommendations` = what the hub puts forward: its daily shelves and its hero, see _Hub_ below) |
 | `src/webrtc/`                                | `ws` + Yjs real-time multiplayer server (`server/`); `WebRTCService` allocates one port per server and advertises its public URL (see _WebSocket servers_ below)                                                                    |
 | `src/routes/analytics/`                      | Usage analytics: ingest from browsers, business facts, multiplayer accounting, minute presence sampling, finalization into rollups, account history projection, purge, and the admin and user read APIs (see _Analytics_ below)     |
 | `src/presence/`                              | What friends see each other doing (online, playing, building, hosting), fed by the notifications socket and by domain events (see _Presence_ below)                                                                                 |
@@ -333,8 +338,40 @@ order is a property of the key, and nothing an answer relies on:
   visitor or account data and are never purged.
 - `admin/analytics/releases` searches published games by name or id a few at a time, and names
   projects by id. Nothing in the admin API hands out every game at once.
+- `admin/analytics/first-action` follows the consenting browsers first seen in a range of days to
+  the first time each played, signed up, created a project, commented or liked. A play is the
+  browser's own. The rest is what its linked account did since that first visit, and comments
+  and likes are read from their own tables, where one deleted since is no longer counted. It reads
+  raw rows on every call, so it has the funnel's limits: 90 days, inside the raw window.
+- `admin/analytics/drop-off` follows the same browsers to their last sighting. One has left once
+  it has not been seen for `DROP_OFF_INACTIVE_DAYS`, so nobody first seen more recently than that
+  can have left yet. Each is counted at the furthest stage it reached (one page, several, a play,
+  a sign-up, a project, a published game), with how long it was around and the route of the last
+  page it opened. Same limits as the funnel.
 - `projects_forked` reads forks from `Project.forkedFromId`, which every fork path records with
   its `PROJECT_CREATED` fact. A fork deleted since is no longer counted.
+
+**Mail** (`src/mail/`): `MailService` sends through Nodemailer to the SMTP server of `SMTP_*`, and
+is disabled with a warning when `SMTP_HOST` is unset. `MailRenderer` writes each mail: a template is
+a function of a translator returning subject, HTML and text, all inside the shared frame of
+`templates/layout.ts`. Every sentence lives in `src/i18n/<locale>/mail.json`, read by `nestjs-i18n`
+(no request resolvers: a mail names its language). After editing a file there, run
+`npm run generate:i18n` to regenerate the key types (`src/i18n/i18n.generated.ts`, committed) and
+`npm run check:i18n` to check every language holds the same keys. A language is one folder plus its
+code in `MAIL_LOCALES` (only `en` today — accounts do not store a language yet); a key it lacks
+falls back to English, and a key English lacks throws. Escape anything a user wrote: `renderLayout`
+does it for paragraphs. Mail is sent after the operation it reports, never inside its transaction,
+and its failure is logged, not raised. The logo is `<FRONTEND_URL>/img/email-logo.png`, so the
+deployed frontend has to serve it.
+
+- **Confirmation:** a password signup is created with `emailVerifiedAt` null and mailed a link to
+  `/verify-email?token=…`; `POST /auth/login` answers 403 `EMAIL_NOT_VERIFIED` until it is followed.
+  Accounts a sign-in provider vouches for, and those that predate this, are confirmed.
+- **Links** are single-use `EmailToken` rows holding only the SHA-256 of the token (24 h to confirm,
+  1 h to reset a password), one live per account and purpose, at most one mailed a minute.
+  `forgot-password` and `resend-verification` answer 204 whatever the address.
+- **Notifications** (`NotificationsService.createNotification`) are also mailed to a confirmed
+  address unless the account turned `emailNotifications` off.
 
 **Admin console** (`src/routes/admin/`), for the separate Admin-Panel app:
 
@@ -476,20 +513,51 @@ on the client side only: the routes answer whatever the flag says.
 - `hub-scoring.ts` holds every formula as a pure function and `hub-snapshot.ts` composes a day from
   them. A draw is seeded by the day and the shelf (`draw`), never by `Math.random`, so a spec with
   a fixed day sees the shelves a visitor would.
+- Popular and trending are ranked by score, never drawn. A score is engagement: a visit per player
+  per day, the time played (a play counts thirty minutes of a day at most), likes, comments, saves
+  into a collection and forks, each person once a day. Over a period, a day a player came back
+  counts three times a first visit. The time played weighs most: ten minutes outweigh a like. A
+  game fewer than three players opened over a span has no score there (`MIN_AUDIENCE`).
+- **Two things never count in a score.** What an author does with their own game, and what a
+  browser that declined analytics does: its plays and its time are tallied with no one behind
+  them, so nothing says they are not one person, or the author.
+- Popular is ranked over four periods (`hub-period.ts`: a week, a month, three months, a year).
+  The hub shows the month, and `GET /hub/shelves/popular?period=` pages any of them. A period
+  lists the games with a score over it first, then those with one over each longer period in
+  turn, then the others by what their counters hold less what their authors did (`widened`), so
+  a list is as long whatever the week was. Trending is not completed: it is the decayed activity
+  of the week multiplied by how that week compares with the three before, and lists only the
+  games that have one.
+- The hero is four games, the same for everyone at a given hour, one of an author while other
+  authors have one. A game scores what it scores over the week, plus the points of its release
+  (`releasePoints`: twice the best score of the day the instant it comes out, half of that left
+  after a day and half again each day more, none after a week). They are added, so a game out
+  for hours leads before anyone played it, and is back among the others within days. Games
+  neither says anything of complete the stack in the order `widened` gives the week. The day
+  keeps a page of candidates without those points and the best score they are counted in
+  (`heroBest`, over every game, not over the page), and the feed adds them at the hour it is
+  asked, with the games that came out since the day was drawn: **the hero is the one part of
+  the hub that is not fixed by the snapshot.** A slot says `NEW_AND_RISING` for thirty days
+  after a game came out, then `TRENDING`.
+- A day reads a year back. Views, likes, comments, saves and forks are kept that long. Plays are
+  not (`RAW_RETENTION_DAYS`), so past them a score holds no time played. The daily `playtime_ms`
+  rollups outlive the plays and are not read: they add up authors, plays of any length and
+  browsers that declined analytics, which are the three things a score leaves out.
+- A row says the version it was written under (`SNAPSHOT_VERSION`). **Bump it when a day is drawn
+  by other rules or kept in another shape**: the day in progress is then drawn again instead of
+  being read as something it is not.
 - "On the hub" is one test, `PUBLISHED` in `project-select.ts` (`PUBLISHED_SQL` in a raw query).
   **A hub query that spells the test itself misses the next condition added there.**
 - A comment that counts is one test as well, `LIVE_COMMENT` (`LIVE_COMMENT_SQL` in a raw query):
   neither deleted by its author nor hidden by moderation.
-- The same run picks the game of the week, once per UTC week: the best trending game that was not
-  picked in the last eight weeks. Nobody picks by hand; `FeaturedRelease` keeps the history. A
-  pick whose game moderation withholds ends the next time it is read.
-- One computation of a day runs at a time (held in memory, one instance): two at once would each
-  pick a game of the week.
-- Nothing personal is stored in a snapshot. "Continue", "your friends play" and "because you
-  played" are read per request, from `AnalyticsUserDaily` (rows exist only for an account whose
-  browser consented to analytics) and from the presence friends already see. "Continue" is the
-  reader's own project, so it may be one moderation withholds: its card then carries `hiddenAt`,
-  which is null on every other card.
+- There is no game of the week any more. The `FeaturedRelease` table keeps the picks that were
+  made and the `FEATURED` notifications that told their authors stay readable. Nothing writes
+  either.
+- One computation of a day runs at a time (held in memory, one instance), joined by whoever asks
+  meanwhile: a day reads a year of signals.
+- Nothing personal is stored in a snapshot. The "your friends play" shelf is read per request, from
+  `AnalyticsUserDaily` (rows exist only for an account whose browser consented to analytics) and
+  from the presence friends already see.
 - A card is a `HubGameDto`, built field by field by `toHubGame`: spreading a project row would hand
   out its content size and release hash. Its `coverUrl` and `clipUrl` come from the row
   (`Project.coverVersion`, `Project.clipVersion`, written at upload); a list never asks the store
@@ -664,7 +732,7 @@ See `SECURITY.md` for the disclosure policy. Rules for agents and contributors:
   (use response DTOs / Prisma `select`), and keep routes behind access control — `@Public()` must be a
   deliberate choice.
 - **Database.** Use Prisma's query builder. Where it cannot say the query (the analytics
-  rollups, the hub's ranking, an advisory lock), write a tagged `$queryRaw` / `$executeRaw` or
+  rollups, an advisory lock), write a tagged `$queryRaw` / `$executeRaw` or
   `Prisma.sql`, which send every value as a parameter; `Prisma.raw` takes a constant of the code
   and nothing a request carries. `$queryRawUnsafe` and `$executeRawUnsafe` are refused by lint
   under `src/`.

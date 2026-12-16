@@ -1,0 +1,21 @@
+enum EmailTokenPurpose {
+  VERIFY_EMAIL
+  RESET_PASSWORD
+}
+
+// A single-use link mailed to an account. Only the SHA-256 digest of the token is stored, so a
+// read of this table hands out no working link.
+model EmailToken {
+  id        Int               @id @default(autoincrement())
+  userId    String            @db.Uuid
+  purpose   EmailTokenPurpose
+  tokenHash String            @unique
+  createdAt DateTime          @default(now())
+  expiresAt DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // One live link per account and purpose; issuing a new one claims this row, which is what
+  // makes the resend cooldown hold under concurrent requests.
+  @@unique([userId, purpose])
+}
