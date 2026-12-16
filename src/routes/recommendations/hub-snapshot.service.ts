@@ -64,6 +64,8 @@ interface HubSignals {
   aged: Map<string, AgedSignals[]>;
   /** How many players opened a game over a span, by `playersKey`. */
   players: Map<string, number>;
+  /** What the authors of a game hold of its counters since it came out. */
+  own: Map<string, Signals>;
 }
 
 const playersKey = (projectId: string, span: number): string => `${projectId}:${span}`;
@@ -137,10 +139,11 @@ export class HubSnapshotService implements OnApplicationBootstrap, OnApplication
   }
 
   /**
-   * What the whole days before `day` say of the games `authorsOf` names, a year back. Nothing an
-   * author did with their own game is counted, nor anything a browser that declined analytics
-   * did. Time played is read as far back as the plays are kept: the rollups that outlive them add
-   * up authors, plays of any length and browsers nobody is behind, so they are not read.
+   * What the whole days before `day` say of the games `authorsOf` names, a year back, and what
+   * their authors did with them at any time. Nothing an author did with their own game is counted,
+   * nor anything a browser that declined analytics did. Time played is read as far back as the
+   * plays are kept: the rollups that outlive them add up authors, plays of any length and
+   * browsers nobody is behind, so they are not read.
    */
   private async readSignals(day: Date, authorsOf: Map<string, Set<string>>): Promise<HubSignals> {
     const from = daysBefore(day, DEPTH_DAYS);
@@ -154,7 +157,21 @@ export class HubSnapshotService implements OnApplicationBootstrap, OnApplication
       ]),
     );
 
-    const [views, ownViews, viewers, played, likes, comments, saves, forks] = await Promise.all([
+    const everyAuthor = [...new Set([...authorsOf.values()].flatMap((authors) => [...authors]))];
+
+    const [
+      views,
+      ownViews,
+      viewers,
+      played,
+      likes,
+      comments,
+      saves,
+      forks,
+      ownLikes,
+      ownComments,
+      ownForks,
+    ] = await Promise.all([
       Promise.all(
         ranges.map(async (range) => ({
           range,
@@ -166,10 +183,7 @@ export class HubSnapshotService implements OnApplicationBootstrap, OnApplication
         })),
       ),
       this.prisma.releaseView.findMany({
-        where: {
-          day: year,
-          viewerKey: { in: [...new Set([...authorKeys.values()].flatMap((keys) => [...keys]))] },
-        },
+        where: { viewerKey: { in: everyAuthor.map(releaseViewKeyOfUser) } },
         select: { projectId: true, viewerKey: true, day: true },
       }),
       this.prisma.releaseView.groupBy({
@@ -206,6 +220,18 @@ export class HubSnapshotService implements OnApplicationBootstrap, OnApplication
         where: { forkedFromId: { not: null }, createdAt: year },
         select: { forkedFromId: true, userId: true, createdAt: true },
       }),
+      this.prisma.like.findMany({
+        where: { userId: { in: everyAuthor } },
+        select: { projectId: true, userId: true },
+      }),
+      this.prisma.comment.findMany({
+        where: { ...LIVE_COMMENT, authorId: { in: everyAuthor } },
+        select: { projectId: true, authorId: true },
+      }),
+      this.prisma.project.findMany({
+        where: { forkedFromId: { not: null }, userId: { in: everyAuthor } },
+        select: { forkedFromId: true, userId: true },
+      }),
     ]);
 
     const sums = new Map<string, Map<number, Signals>>();
@@ -241,9 +267,36 @@ export class HubSnapshotService implements OnApplicationBootstrap, OnApplication
         add(row.projectId, range, 'visits', row._count._all);
       }
     }
+    const own = new Map<string, Signals>();
+    const addOwn = (projectId: string, signal: keyof Signals): void => {
+      const held = own.get(projectId) ?? total([]);
+      held[signal] += 1;
+      own.set(projectId, held);
+    };
+    const ownViewers = new Set<string>();
     for (const view of ownViews) {
       if (authorKeys.get(view.projectId)?.has(view.viewerKey)) {
         add(view.projectId, view.day, 'visits', -1);
+        const viewer = `${view.projectId}:${view.viewerKey}`;
+        if (!ownViewers.has(viewer)) {
+          ownViewers.add(viewer);
+          addOwn(view.projectId, 'visits');
+        }
+      }
+    }
+    for (const like of ownLikes) {
+      if (authorsOf.get(like.projectId)?.has(like.userId)) {
+        addOwn(like.projectId, 'likes');
+      }
+    }
+    for (const comment of ownComments) {
+      if (authorsOf.get(comment.projectId)?.has(comment.authorId)) {
+        addOwn(comment.projectId, 'comments');
+      }
+    }
+    for (const fork of ownForks) {
+      if (fork.forkedFromId && authorsOf.get(fork.forkedFromId)?.has(fork.userId)) {
+        addOwn(fork.forkedFromId, 'forks');
       }
     }
     for (const { day: playedOn, activeMs, play } of played) {
@@ -306,6 +359,7 @@ export class HubSnapshotService implements OnApplicationBootstrap, OnApplication
         ]),
       ),
       players,
+      own,
     };
   }
 
@@ -338,6 +392,7 @@ export class HubSnapshotService implements OnApplicationBootstrap, OnApplication
 
     return games.map((game) => {
       const aged = signals.aged.get(game.id) ?? [];
+      const own = signals.own.get(game.id) ?? total([]);
       const playersOver = (span: number): number =>
         signals.players.get(playersKey(game.id, span)) ?? 0;
 
@@ -359,10 +414,10 @@ export class HubSnapshotService implements OnApplicationBootstrap, OnApplication
         trending: trending(aged, playersOver(TRENDING_WINDOW_DAYS)),
         allTime: engagement({
           ...total([]),
-          visits: game.uniquePlayers,
-          likes: game.likes,
-          comments: game._count.comments,
-          forks: game._count.forks,
+          visits: Math.max(game.uniquePlayers - own.visits, 0),
+          likes: Math.max(game.likes - own.likes, 0),
+          comments: Math.max(game._count.comments - own.comments, 0),
+          forks: Math.max(game._count.forks - own.forks, 0),
         }),
         daysOut:
           (day.getTime() - (game.firstPublishedAt ?? game.publishedAt ?? day).getTime()) / DAY_MS,

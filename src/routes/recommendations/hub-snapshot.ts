@@ -32,8 +32,8 @@ export interface HubCandidate {
   /** How much it moves now against its usual weeks, and nothing without a score this week. */
   trending: number;
   /**
-   * What its counters hold since it came out, which orders the games no period scores. They are
-   * kept for display and are not cleared of what its authors did.
+   * What its counters hold since it came out, less what its authors did, which orders the games
+   * no period scores.
    */
   allTime: number;
   /** Days since the game first reached the hub. */

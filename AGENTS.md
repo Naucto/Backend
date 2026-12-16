@@ -497,9 +497,10 @@ on the client side only: the routes answer whatever the flag says.
 - Popular is ranked over four periods (`hub-period.ts`: a week, a month, three months, a year).
   The hub shows the month, and `GET /hub/shelves/popular?period=` pages any of them. A period
   lists the games with a score over it first, then those with one over each longer period in
-  turn, then the others by what their counters hold (`widened`), so a list is as long whatever
-  the week was. Trending is not completed: it is the decayed activity of the week multiplied by
-  how that week compares with the three before, and lists only the games that have one.
+  turn, then the others by what their counters hold less what their authors did (`widened`), so
+  a list is as long whatever the week was. Trending is not completed: it is the decayed activity
+  of the week multiplied by how that week compares with the three before, and lists only the
+  games that have one.
 - The hero is four games, the same for everyone at a given hour, one of an author while other
   authors have one. A game scores what it scores over the week, plus the points of its release
   (`releasePoints`: twice the best score of the day the instant it comes out, half of that left

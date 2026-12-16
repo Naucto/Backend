@@ -214,6 +214,22 @@ describe('HubSnapshotService', () => {
       expect(payload.popular['7d']).toEqual(games(5, 3));
     });
 
+    it('lists the games no period scores by their counters less what their authors did', async () => {
+      views = [{ game: 5, viewerKey: `u:${authorOf(5)}`, ageDays: 400 }];
+      prisma.like.findMany.mockResolvedValue([
+        { projectId: uuidOf(5), userId: authorOf(5), createdAt: dayOf(400) },
+      ]);
+      prisma.project.findMany.mockResolvedValue([
+        catalogued(5, { uniquePlayers: 3, likes: 1 }),
+        catalogued(7, { uniquePlayers: 3 }),
+      ]);
+
+      await service.refresh(NOW);
+
+      const payload = rows.get(TODAY.getTime())?.payload as { popular: Record<string, string[]> };
+      expect(payload.popular['30d']).toEqual(games(7, 5));
+    });
+
     it('counts thirty minutes of a play at most, and none an author played', async () => {
       views = [...viewed(3, 1, 3), ...viewed(5, 1, 3)];
       const play = (game: number, minutes: number, userId: string | null = null): object => ({
