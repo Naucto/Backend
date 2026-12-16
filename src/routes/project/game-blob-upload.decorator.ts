@@ -1,5 +1,5 @@
 import { applyDecorators, HttpStatus, ParseFilePipe, UseInterceptors } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { FileFieldsInterceptor, FileInterceptor } from '@nestjs/platform-express';
 import { ApiConsumes, ApiResponse } from '@nestjs/swagger';
 
 import { PROJECT_BLOB_MAX_BYTES } from './content-size';
@@ -11,6 +11,24 @@ import { PROJECT_BLOB_MAX_BYTES } from './content-size';
 export function GameBlobUpload(): MethodDecorator & ClassDecorator {
   return applyDecorators(
     UseInterceptors(FileInterceptor('file', { limits: { fileSize: PROJECT_BLOB_MAX_BYTES } })),
+    ApiConsumes('multipart/form-data'),
+    ApiResponse({ status: 413, description: 'File too large' }),
+    ApiResponse({ status: 422, description: 'File validation failed' }),
+  );
+}
+
+/**
+ * A route taking several game documents at once, each its own multipart file field, under the same
+ * limit as one: a field may hold one file.
+ */
+export function GameBlobsUpload(fields: readonly string[]): MethodDecorator & ClassDecorator {
+  return applyDecorators(
+    UseInterceptors(
+      FileFieldsInterceptor(
+        fields.map((name) => ({ name, maxCount: 1 })),
+        { limits: { fileSize: PROJECT_BLOB_MAX_BYTES } },
+      ),
+    ),
     ApiConsumes('multipart/form-data'),
     ApiResponse({ status: 413, description: 'File too large' }),
     ApiResponse({ status: 422, description: 'File validation failed' }),

@@ -90,6 +90,8 @@ const ENV = {
   SMTP_PASSWORD: text,
   MAIL_FROM: text,
 
+  AI_RETURN_ORIGINS: text,
+
   ENABLE_SWAGGER: flag,
 } satisfies Record<string, Parser<unknown>>;
 

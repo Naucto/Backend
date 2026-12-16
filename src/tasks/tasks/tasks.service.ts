@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 
+import { AiService } from '../../routes/ai/ai.service';
 import { ProjectContentService } from '../../routes/project/project-content.service';
 import { WorkSessionService } from '../../routes/work-session/work-session.service';
 
@@ -19,6 +20,7 @@ export class TasksService {
   private readonly logger = new Logger(TasksService.name);
 
   constructor(
+    private readonly ai: AiService,
     private readonly contentService: ProjectContentService,
     private readonly workSessions: WorkSessionService,
   ) {}
@@ -26,6 +28,12 @@ export class TasksService {
   @Cron(CronExpression.EVERY_10_MINUTES)
   async cleanTimedOutWorkSessions(): Promise<void> {
     await this.workSessions.sweepAbandoned(new Date(Date.now() - WORK_SESSION_TIMEOUT_MS));
+  }
+
+  /** Device codes expired without being polled to the end, which nothing else deletes. */
+  @Cron(CronExpression.EVERY_HOUR)
+  async deleteExpiredAiDeviceCodes(): Promise<void> {
+    await this.ai.deleteExpiredDeviceCodes(new Date());
   }
 
   /**

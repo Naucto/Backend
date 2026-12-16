@@ -1,10 +1,11 @@
 import { ExecutionContext, HttpStatus, Injectable, UnauthorizedException } from '@nestjs/common';
-import { Reflector } from '@nestjs/core';
+import { ModuleRef, Reflector } from '@nestjs/core';
 import { AuthGuard } from '@nestjs/passport';
 import { isObservable, lastValueFrom } from 'rxjs';
 
 import { CodedException } from '../../common/coded.exception';
 import { UserService } from '../../routes/user/user.service';
+import { AssistantTokens } from '../assistant/assistant-tokens';
 import { TokenInfo } from '../auth.types';
 import {
   Access,
@@ -22,6 +23,7 @@ const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 interface AccessRequest {
   method: string;
+  headers: { authorization?: string };
   user?: ({ id: string } & Partial<SuspensionState>) | null;
   /** Set by passport from the strategy once the token verified. */
   authInfo?: TokenInfo;
@@ -36,6 +38,7 @@ export class AccessGuard extends AuthGuard('jwt') {
   constructor(
     private readonly reflector: Reflector,
     private readonly userService: UserService,
+    private readonly moduleRef: ModuleRef,
   ) {
     super();
   }
@@ -44,6 +47,14 @@ export class AccessGuard extends AuthGuard('jwt') {
   private async authenticate(context: ExecutionContext): Promise<void> {
     const activated = super.canActivate(context);
     await (isObservable(activated) ? lastValueFrom(activated) : activated);
+  }
+
+  /** An assistant's access token, which only the routes an assistant calls take. */
+  private async authenticateAssistant(request: AccessRequest): Promise<void> {
+    const tokens = this.moduleRef.get(AssistantTokens, { strict: false });
+    const { account, grant } = await tokens.verify(request.headers.authorization);
+    request.user = account;
+    request.authInfo = { staff: false, assistantGrant: grant };
   }
 
   /**
@@ -55,13 +66,15 @@ export class AccessGuard extends AuthGuard('jwt') {
     if (!suspension) {
       return;
     }
+    // Its assistant reads for it, and writes nothing: no write it keeps is the assistant's to make.
     const allowed =
-      access.kind === 'auth' &&
-      (READ_METHODS.has(request.method) ||
-        this.reflector.get<boolean | undefined>(
-          ALLOWED_WHILE_SUSPENDED_KEY,
-          context.getHandler(),
-        ) === true);
+      (access.kind === 'assistant' && READ_METHODS.has(request.method)) ||
+      (access.kind === 'auth' &&
+        (READ_METHODS.has(request.method) ||
+          this.reflector.get<boolean | undefined>(
+            ALLOWED_WHILE_SUSPENDED_KEY,
+            context.getHandler(),
+          ) === true));
     if (!allowed) {
       throw new CodedException(
         HttpStatus.FORBIDDEN,
@@ -89,6 +102,12 @@ export class AccessGuard extends AuthGuard('jwt') {
       if (request.authInfo?.staff === true) {
         request.user = null;
       }
+      return true;
+    }
+
+    if (access.kind === 'assistant') {
+      await this.authenticateAssistant(request);
+      this.refuseSuspended(access, request, context);
       return true;
     }
 

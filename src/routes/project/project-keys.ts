@@ -16,6 +16,14 @@ export const projectKeys = {
 
   cover: (projectId: string): string => `projects/${projectId}/image`,
 
+  /**
+   * One state of the assistant's workspace, its draft or its base. Each write gets keys of its own,
+   * so two writers racing on one revision never overwrite each other's blob before one of them wins.
+   */
+  aiState: (projectId: string, part: 'draft' | 'base', write: string): string =>
+    `ai/${projectId}/${part}/${write}`,
+  aiStates: (projectId: string): string => `ai/${projectId}/`,
+
   /** The short gameplay video, at one key whatever its container. */
   clip: (projectId: string): string => `projects/${projectId}/clip`,
 
@@ -40,6 +48,10 @@ export const projectKeys = {
       projectKeys.withheldCover(projectId),
       projectKeys.withheldClip(projectId),
     ],
-    prefixes: [projectKeys.checkpoints(projectId), projectKeys.saves(projectId)],
+    prefixes: [
+      projectKeys.checkpoints(projectId),
+      projectKeys.saves(projectId),
+      projectKeys.aiStates(projectId),
+    ],
   }),
 };

@@ -80,6 +80,14 @@ export function buildSwaggerDocument(app: INestApplication): OpenAPIObject {
       },
       'JWT-auth',
     )
+    .addBearerAuth(
+      {
+        type: 'http',
+        scheme: 'bearer',
+        description: 'An assistant’s access token, from the device flow of /ai/oauth',
+      },
+      'assistant',
+    )
     .build();
 
   const unions = Object.entries(WEBSOCKET_MESSAGE_UNIONS);

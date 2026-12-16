@@ -6,6 +6,7 @@ import { getEnv, getOptionalEnv } from '../config/env';
 import { MailModule } from '../mail/mail.module';
 import { UserModule } from '../routes/user/user.module';
 import { AccountMailService } from './account-mail.service';
+import { AssistantTokens } from './assistant/assistant-tokens';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { authLifetimes } from './auth.utils';
@@ -58,8 +59,9 @@ import { JwtStrategy } from './strategies/jwt.strategy';
     GithubAuthService,
     MicrosoftAuthService,
     JwtStrategy,
+    AssistantTokens,
   ],
-  exports: [JwtModule, AuthService],
+  exports: [JwtModule, AuthService, AssistantTokens],
   controllers: [AuthController],
 })
 export class AuthModule {}

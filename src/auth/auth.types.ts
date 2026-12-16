@@ -1,6 +1,7 @@
 import { Request } from 'express';
 
 import { SuspensionState } from './access/suspension';
+import type { AssistantGrant } from './assistant/assistant-tokens';
 import { UserDto } from './dto/user.dto';
 
 /** The scope of an access token issued by the staff sign-in of the admin console. */
@@ -15,10 +16,17 @@ export interface JwtPayload {
 /** What a verified access token says beyond whose it is. Reaches a guard as `request.authInfo`. */
 export interface TokenInfo {
   staff: boolean;
+  /** The grant of the assistant that sent it, on the routes an assistant calls. */
+  assistantGrant?: AssistantGrant;
 }
 
 export interface RequestWithUser extends Request {
   user: UserDto & SuspensionState;
+}
+
+/** A request to a route an assistant calls: the account it acts for, and its grant. */
+export interface RequestFromAssistant extends RequestWithUser {
+  authInfo: TokenInfo & { assistantGrant: AssistantGrant };
 }
 
 /** A request to a `@Public()` route: the account when a valid token came with it, else null. */

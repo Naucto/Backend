@@ -40,7 +40,8 @@ export type Access =
   | { kind: 'public' }
   | { kind: 'auth' }
   | { kind: 'role'; role: RequirableRole }
-  | { kind: 'staff'; role: RequirableRole };
+  | { kind: 'staff'; role: RequirableRole }
+  | { kind: 'assistant' };
 
 type AccessDecorator = ReturnType<typeof applyDecorators>;
 
@@ -66,6 +67,19 @@ export const RequiresRole = (role: RequirableRole): AccessDecorator =>
     ApiBearerAuth('JWT-auth'),
     ApiUnauthorizedResponse({ description: AUTHENTICATION_REQUIRED }),
     ApiForbiddenResponse({ description: `${role} role required` }),
+  );
+
+/**
+ * Open to the assistants an account connected, with the access token the device flow gave them,
+ * and to nothing else: a session token is refused here, and an assistant's everywhere else. The
+ * account it acts for is the request's user, and is refused as it would be in person: deleted,
+ * or suspended for anything but a read.
+ */
+export const RequiresAssistant = (): AccessDecorator =>
+  applyDecorators(
+    SetMetadata(ACCESS_KEY, { kind: 'assistant' } satisfies Access),
+    ApiBearerAuth('assistant'),
+    ApiUnauthorizedResponse({ description: `${AUTHENTICATION_REQUIRED}, as an assistant` }),
   );
 
 /**
