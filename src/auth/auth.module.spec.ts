@@ -1,15 +1,25 @@
 import { Module } from '@nestjs/common';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { Test, TestingModule } from '@nestjs/testing';
+import { ThrottlerModule } from '@nestjs/throttler';
 
 import { withEnv } from '../../test/env';
+import { ANALYTICS_THROTTLERS } from '../routes/analytics/analytics-throttler.guard';
 import { UserModule } from '../routes/user/user.module';
 import { AccessGuard } from './access/access.guard';
 import { AuthModule } from './auth.module';
 
-/** The global guard is built in the root module's injector, from what the root module imports. */
+/**
+ * The global guard is built in the root module's injector, from what the root module imports. The
+ * app registers the throttler once for every module, which the mailing routes of AuthModule need.
+ */
 @Module({
-  imports: [EventEmitterModule.forRoot(), AuthModule, UserModule],
+  imports: [
+    EventEmitterModule.forRoot(),
+    ThrottlerModule.forRoot({ throttlers: ANALYTICS_THROTTLERS }),
+    AuthModule,
+    UserModule,
+  ],
   providers: [AccessGuard],
 })
 class GuardConsumerModule {}

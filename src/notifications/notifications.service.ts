@@ -2,6 +2,10 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Prisma } from '@prisma/client';
 
+import { frontendLink } from '../config/frontend';
+import { MailService } from '../mail/mail.service';
+import { DEFAULT_MAIL_LOCALE } from '../mail/mail.types';
+import { MailRenderer } from '../mail/mail-renderer.service';
 import { PresenceServerMessage } from '../presence/dto/presence-message.dto';
 import { PresenceSocketHandler } from '../presence/presence.types';
 import { PrismaService } from '../prisma/prisma.service';
@@ -18,6 +22,13 @@ import { NotificationWebRTCServer } from './notifications.webrtc-server';
 
 const MAX_NOTIFICATIONS_PER_USER = 50;
 
+/**
+ * The kinds also sent by mail. Staff or the server raise them; a kind an account can raise at
+ * someone else (a friend request, a collaborator added) stays in the app, or any account could make
+ * the server mail anyone, as often and in whatever words it liked.
+ */
+const MAILED_KINDS: ReadonlySet<NotificationKind> = new Set(['MODERATION', 'FEATURED']);
+
 @Injectable()
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
@@ -27,6 +38,8 @@ export class NotificationsService {
     private readonly prisma: PrismaService,
     private readonly webrtcService: WebRTCService,
     jwtService: JwtService,
+    private readonly mail: MailService,
+    private readonly mailRenderer: MailRenderer,
   ) {
     this.notificationServer = new NotificationWebRTCServer(
       this.webrtcService,
@@ -117,7 +130,49 @@ export class NotificationsService {
 
     const payload = this.toPayload(created);
     this.notificationServer.sendToUser(input.userId, payload);
+    this.mailInBackground(input);
     return payload;
+  }
+
+  /** The notification is already stored and delivered in-app; its mail never holds that up. */
+  private mailInBackground(input: CreateNotificationInput): void {
+    this.mailNotification(input).catch((error: unknown) => {
+      this.logger.warn(
+        `Could not mail notification to user ${input.userId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    });
+  }
+
+  private async mailNotification(input: CreateNotificationInput): Promise<void> {
+    if (!this.mail.enabled || !MAILED_KINDS.has(input.kind ?? 'GENERIC')) {
+      return;
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: input.userId },
+      select: {
+        email: true,
+        username: true,
+        nickname: true,
+        emailNotifications: true,
+        emailVerifiedAt: true,
+        deletedAt: true,
+      },
+    });
+    // Only to an address its owner has confirmed and still wants these at.
+    if (!user || user.deletedAt || user.emailVerifiedAt === null || !user.emailNotifications) {
+      return;
+    }
+
+    const rendered = this.mailRenderer.notification(DEFAULT_MAIL_LOCALE, {
+      name: user.nickname ?? user.username,
+      title: input.title,
+      message: input.message,
+      url: frontendLink('/'),
+    });
+    await this.mail.send({ to: user.email, ...rendered });
   }
 
   async markAsRead(userId: string, notificationId: string): Promise<NotificationPayload> {
