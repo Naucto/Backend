@@ -540,13 +540,14 @@ describe('ProjectContentService', () => {
     });
 
     it('numbers two releases that race one after the other', async () => {
-      mockPublishable(encodeGame(3));
+      const game = encodeGame(3);
+      mockPublishable(game);
       const stored = history([1_000]);
       s3ServiceMock.downloadFile.mockImplementation(() =>
         Promise.resolve({
-          body: Readable.from(encodeGame(3)),
+          body: Readable.from(game),
           contentType: 'application/octet-stream',
-          contentLength: encodeGame(3).byteLength,
+          contentLength: game.byteLength,
         }),
       );
       const store = s3ServiceMock.uploadFile.getMockImplementation()!;
@@ -580,7 +581,9 @@ describe('ProjectContentService', () => {
     });
 
     it('names the release with the bytes it released, not a save made since', async () => {
-      mockPublishable(encodeGame(3));
+      // Each encoding draws its own Yjs client id, whose length varies: compare with this one.
+      const released = encodeGame(3);
+      mockPublishable(released);
 
       await service.publish(uuidOf(1), uuidOf(9));
 
@@ -589,7 +592,7 @@ describe('ProjectContentService', () => {
       const named = s3ServiceMock.uploadFile.mock.calls
         .map(([args]) => args as { keyName: string; file: { contentLength: number } })
         .find((args) => args.keyName.startsWith(`checkpoint/${uuidOf(1)}/`));
-      expect(named?.file.contentLength).toBe(encodeGame(3).byteLength);
+      expect(named?.file.contentLength).toBe(released.byteLength);
     });
 
     it('still publishes when the release cannot be named in the history', async () => {
