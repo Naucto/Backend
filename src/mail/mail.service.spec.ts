@@ -37,7 +37,6 @@ describe('MailService', () => {
     withEnv({
       SMTP_HOST: 'ssl0.ovh.net',
       SMTP_PORT: '465',
-      SMTP_SECURE: undefined,
       SMTP_USER: 'noreply@naucto.net',
       SMTP_PASSWORD: 'secret',
     });
@@ -55,7 +54,6 @@ describe('MailService', () => {
     withEnv({
       SMTP_HOST: 'mailpit',
       SMTP_PORT: '1025',
-      SMTP_SECURE: undefined,
       SMTP_USER: undefined,
       SMTP_PASSWORD: undefined,
     });
@@ -64,11 +62,18 @@ describe('MailService', () => {
     expect(createTransport).toHaveBeenCalledWith({ host: 'mailpit', port: 1025, secure: false });
   });
 
-  it('should send from MAIL_FROM', async () => {
-    withEnv({ SMTP_HOST: 'mailpit', MAIL_FROM: 'Naucto <hello@naucto.net>' });
+  it('should send as the mailbox it logs in to', async () => {
+    withEnv({ SMTP_HOST: 'ssl0.ovh.net', SMTP_USER: 'hello@naucto.net', SMTP_PASSWORD: 'secret' });
     await new MailService().send(message);
 
     expect(sendMail).toHaveBeenCalledWith({ from: 'Naucto <hello@naucto.net>', ...message });
+  });
+
+  it('should send as noreply@naucto.net to a server without authentication', async () => {
+    withEnv({ SMTP_HOST: 'mailpit', SMTP_USER: undefined, SMTP_PASSWORD: undefined });
+    await new MailService().send(message);
+
+    expect(sendMail).toHaveBeenCalledWith({ from: 'Naucto <noreply@naucto.net>', ...message });
   });
 
   it('should log, not raise, a mail sent in the background that the server refuses', async () => {

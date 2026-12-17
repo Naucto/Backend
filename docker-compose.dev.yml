@@ -82,7 +82,6 @@ services:
       # Mailpit rather than the SMTP server .env may name, so a dev stack never mails a real address.
       SMTP_HOST: mailpit
       SMTP_PORT: "1025"
-      SMTP_SECURE: "false"
       SMTP_USER: ""
       SMTP_PASSWORD: ""
     develop:

@@ -85,10 +85,8 @@ const ENV = {
   ADMIN_PANEL_URL: text,
   SMTP_HOST: text,
   SMTP_PORT: integer,
-  SMTP_SECURE: flag,
   SMTP_USER: text,
   SMTP_PASSWORD: text,
-  MAIL_FROM: text,
 
   AI_RETURN_ORIGINS: text,
 
