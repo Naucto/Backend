@@ -4,7 +4,9 @@ import { createTransport, Transporter } from 'nodemailer';
 import { getOptionalEnv } from '../config/env';
 import { MailMessage } from './mail.types';
 
-const DEFAULT_FROM = 'Naucto <noreply@naucto.net>';
+const SENDER_NAME = 'Naucto';
+/** A server without authentication, such as Mailpit, names no mailbox to send as. */
+const DEFAULT_FROM = `${SENDER_NAME} <noreply@naucto.net>`;
 const IMPLICIT_TLS_PORT = 465;
 
 /** The recipient as logs may show it: enough to tell two apart, not enough to read the address. */
@@ -17,7 +19,7 @@ function maskAddress(address: string): string {
 export class MailService {
   private readonly logger = new Logger(MailService.name);
   private readonly transport: Transporter | null;
-  private readonly from = getOptionalEnv('MAIL_FROM', DEFAULT_FROM);
+  private readonly from: string = DEFAULT_FROM;
 
   constructor() {
     const host = getOptionalEnv('SMTP_HOST');
@@ -34,9 +36,12 @@ export class MailService {
     this.transport = createTransport({
       host,
       port,
-      secure: getOptionalEnv('SMTP_SECURE', port === IMPLICIT_TLS_PORT),
+      secure: port === IMPLICIT_TLS_PORT,
       ...(user !== undefined && pass !== undefined ? { auth: { user, pass } } : {}),
     });
+    if (user !== undefined) {
+      this.from = `${SENDER_NAME} <${user}>`;
+    }
     this.logger.log(`Mail goes out through ${host}:${String(port)} as ${this.from}`);
   }
 
