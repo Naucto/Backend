@@ -633,6 +633,7 @@ export class HubService {
         name: `Fork of ${shown.name}`.slice(0, PROJECT_NAME_MAX_LENGTH),
         shortDesc: shown.shortDesc,
         longDesc: shown.longDesc,
+        tags: shown.tags,
         palette: sourceProject.palette,
         forkedFrom: { connect: { id: sourceProjectId } },
         creator: { connect: { id: userId } },
