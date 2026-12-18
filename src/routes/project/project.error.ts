@@ -2,7 +2,7 @@ import { HttpException, HttpStatus } from '@nestjs/common';
 
 import { ContentSizeBreakdown } from './content-size';
 import type { ProjectHiddenDto } from './dto/project-hidden.dto';
-import type { CheckpointLimitDto, ProjectTooLargeDto } from './dto/project-size.dto';
+import type { ProjectTooLargeDto } from './dto/project-size.dto';
 
 export const PROJECT_NOT_PUBLISHED_CODE = 'PROJECT_NOT_PUBLISHED';
 
@@ -38,28 +38,6 @@ export class ProjectHiddenException extends HttpException {
         message: 'This game is unavailable',
       } satisfies ProjectHiddenDto,
       HttpStatus.FORBIDDEN,
-    );
-  }
-}
-
-export const CHECKPOINT_LIMIT_CODE = 'CHECKPOINT_LIMIT';
-
-/** Raised when a project holds as many named versions as it may, and the name is new. */
-export class CheckpointLimitException extends HttpException {
-  constructor(
-    readonly count: number,
-    readonly max: number,
-  ) {
-    super(
-      {
-        statusCode: HttpStatus.BAD_REQUEST,
-        error: 'Bad Request',
-        code: CHECKPOINT_LIMIT_CODE,
-        message: `${count} versions out of ${max} - delete one to save another`,
-        count,
-        max,
-      } satisfies CheckpointLimitDto,
-      HttpStatus.BAD_REQUEST,
     );
   }
 }

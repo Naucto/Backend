@@ -4,6 +4,7 @@ import { buffer } from 'node:stream/consumers';
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
@@ -25,13 +26,9 @@ import {
   PROJECT_BLOB_MAX_BYTES,
   PROJECT_CONTENT_MAX_BYTES,
 } from './content-size';
-import {
-  PROJECT_DEFAULT_MAX_AUTOSAVES,
-  PROJECT_DEFAULT_MAX_CHECKPOINTS,
-} from './dto/project-field-limits';
+import { PROJECT_DEFAULT_MAX_VERSIONS } from './dto/project-field-limits';
 import { keepEditTime } from './keep-edit-time';
 import {
-  CheckpointLimitException,
   ProjectHiddenException,
   ProjectNotPublishedException,
   ProjectTooLargeException,
@@ -47,8 +44,7 @@ export type ProjectSave = {
 export type ProjectLimits = {
   maxContentBytes: number;
   maxBlobBytes: number;
-  maxCheckpoints: number;
-  maxAutosaves: number;
+  maxVersions: number;
 };
 
 export type ProjectSize = {
@@ -68,6 +64,9 @@ const RELEASE_CACHE_CONTROL = 'no-cache';
  */
 const newestFirst = (a: ProjectSave, b: ProjectSave): number =>
   Number(b.name) - Number(a.name) || b.date.getTime() - a.date.getTime();
+
+/** The named version each release leaves behind, numbered from 1. */
+export const RELEASE_VERSION = /^release (\d+)$/;
 
 /**
  * A version's name as it may land in an S3 key: anything that could climb out of the project's
@@ -121,8 +120,8 @@ async function lockReleaseState(
 
 @Injectable()
 export class ProjectContentService {
-  private readonly maxAutosaves: number;
-  private readonly maxCheckpoints: number;
+  private readonly logger = new Logger(ProjectContentService.name);
+  private readonly maxVersions: number;
   private readonly autosaveWindowMs: number;
 
   constructor(
@@ -133,13 +132,7 @@ export class ProjectContentService {
     private readonly facts: AnalyticsFactService,
     private readonly eventEmitter: EventEmitter2,
   ) {
-    // The default keeps only the last few autosaves: a state worth keeping longer is one the
-    // author names, and a named version is never pruned.
-    this.maxAutosaves = getOptionalEnv(
-      'S3_MAX_AUTO_HISTORY_VERSION',
-      PROJECT_DEFAULT_MAX_AUTOSAVES,
-    );
-    this.maxCheckpoints = getOptionalEnv('S3_MAX_CHECKPOINTS', PROJECT_DEFAULT_MAX_CHECKPOINTS);
+    this.maxVersions = getOptionalEnv('S3_MAX_VERSIONS', PROJECT_DEFAULT_MAX_VERSIONS);
     // Minutes in the environment; a slot stays open this long.
     this.autosaveWindowMs = getOptionalEnv('S3_AUTO_HISTORY_DELAY', 10) * 60000;
   }
@@ -193,9 +186,38 @@ export class ProjectContentService {
   }
 
   /**
+   * Brings the history back under the single cap once a new version is stored, autosaves and named
+   * versions counted together. Run after the upload, so a failed write never costs a version. The
+   * oldest autosave goes first, never the newest, which is the game as it stands and what a named
+   * version is copied from. Once only that one is left, the oldest named version goes. Nothing is
+   * ever refused: a release must not fail for want of room in the history.
+   */
+  private async keepWithinCap(projectId: string): Promise<void> {
+    const autosaves = (await this.listVersions(projectId)).sort(newestFirst);
+    const named = (await this.listCheckpoints(projectId)).sort(
+      (a, b) => a.date.getTime() - b.date.getTime(),
+    );
+    let excess = autosaves.length + named.length - this.maxVersions;
+    for (const stale of autosaves.slice(1).reverse()) {
+      if (excess <= 0) {
+        return;
+      }
+      await this.s3Service.deleteFile({ key: projectKeys.save(projectId, stale.name) });
+      excess--;
+    }
+    for (const stale of named) {
+      if (excess <= 0) {
+        return;
+      }
+      await this.s3Service.deleteFile({ key: projectKeys.checkpoint(projectId, stale.name) });
+      excess--;
+    }
+  }
+
+  /**
    * An autosave lands in a slot: one key per `autosaveWindowMs` window, rewritten by every save
    * inside the window, so a long session costs one slot per window rather than one per pause in
-   * the typing. Past the window a new slot opens and the oldest go, keeping `maxAutosaves`.
+   * the typing. Past the window a new slot opens, under the cap `keepWithinCap` keeps.
    */
   async save(projectId: string, file: Express.Multer.File): Promise<void> {
     // Decoded before anything is stored: a blob that is not a game document would otherwise become
@@ -215,15 +237,6 @@ export class ProjectContentService {
     const slot =
       newest && now - Number(newest.name) < this.autosaveWindowMs ? newest.name : String(now);
 
-    if (slot !== newest?.name) {
-      const kept = Math.max(this.maxAutosaves - 1, 0);
-      for (const stale of saves.slice(kept)) {
-        await this.s3Service.deleteFile({
-          key: projectKeys.save(projectId, stale.name),
-        });
-      }
-    }
-
     await this.prisma.workSession.updateMany({
       where: { projectId },
       data: { lastSaveAt: new Date() },
@@ -232,6 +245,9 @@ export class ProjectContentService {
       file,
       keyName: projectKeys.save(projectId, slot),
     });
+    if (slot !== newest?.name) {
+      await this.keepWithinCap(projectId);
+    }
 
     if (contentSize) {
       await this.storeContentSize(projectId, contentSize);
@@ -253,8 +269,7 @@ export class ProjectContentService {
     return {
       maxContentBytes: PROJECT_CONTENT_MAX_BYTES,
       maxBlobBytes: PROJECT_BLOB_MAX_BYTES,
-      maxCheckpoints: this.maxCheckpoints,
-      maxAutosaves: this.maxAutosaves,
+      maxVersions: this.maxVersions,
     };
   }
 
@@ -324,21 +339,24 @@ export class ProjectContentService {
     return projects.map((project) => project.id);
   }
 
-  /** Saving under a name that exists rewrites that version, so the cap only meets a new name. */
+  /** Saving under a name that exists rewrites that version, so only a new name can pass the cap. */
+  private async writeCheckpoint(
+    projectId: string,
+    name: string,
+    file: DownloadedFile,
+    existing: ProjectSave[],
+  ): Promise<void> {
+    await this.s3Service.uploadFile({ file, keyName: projectKeys.checkpoint(projectId, name) });
+    if (!existing.some((checkpoint) => checkpoint.name === name)) {
+      await this.keepWithinCap(projectId);
+    }
+  }
+
+  /** Names the game as it was last saved. */
   async checkpoint(projectId: string, rawName: string): Promise<void> {
     const name = keyName(rawName);
     const existing = await this.listCheckpoints(projectId);
-    const overwriting = existing.some((checkpoint) => checkpoint.name === name);
-    if (!overwriting && existing.length >= this.maxCheckpoints) {
-      throw new CheckpointLimitException(existing.length, this.maxCheckpoints);
-    }
-
-    const file = await this.fetchLastVersion(projectId);
-
-    await this.s3Service.uploadFile({
-      file: file,
-      keyName: projectKeys.checkpoint(projectId, name),
-    });
+    await this.writeCheckpoint(projectId, name, await this.fetchLastVersion(projectId), existing);
   }
 
   async removeCheckpoint(projectId: string, checkpoint: string): Promise<void> {
@@ -366,6 +384,7 @@ export class ProjectContentService {
     });
     await this.s3Service.setObjectPublicRead(releaseKey);
 
+    let released: AnalyticsFactType | null = null;
     await this.prisma.$transaction(async (tx) => {
       const before = await lockReleaseState(tx, projectId);
       // Hidden between the check of the caller and this lock: the release just uploaded must not
@@ -380,6 +399,7 @@ export class ProjectContentService {
           ? AnalyticsFactType.RELEASE_UPDATED
           : null;
       const revision = type ? before.revision + 1 : before.revision;
+      released = type;
 
       const publishedAt = new Date();
       await tx.project.update({
@@ -408,6 +428,38 @@ export class ProjectContentService {
       }
     });
     this.eventEmitter.emit(PROJECT_CHANGED, new ProjectChangedEvent(projectId));
+
+    // The history names each release once it has gone out, and only one that changed something: a
+    // version named for a release that did not happen is worse than none. It holds the bytes that
+    // were released, not the newest save, which an edit may already have moved on. The release is
+    // out by now, so failing to name it is said in the log and not to the author as a failed publish.
+    // The number is read and written under the row lock, or two releases racing would both take it.
+    if (released) {
+      try {
+        await this.prisma.$transaction(
+          async (tx) => {
+            await lockReleaseState(tx, projectId);
+            const existing = await this.listCheckpoints(projectId);
+            const numbers = existing.map((checkpoint) =>
+              Number(RELEASE_VERSION.exec(checkpoint.name)?.[1] ?? 0),
+            );
+            await this.writeCheckpoint(
+              projectId,
+              `release ${Math.max(0, ...numbers) + 1}`,
+              { ...file, body: Readable.from(bytes) },
+              existing,
+            );
+          },
+          // The lock is held across an upload, longer than the default five seconds allow.
+          { timeout: 30_000 },
+        );
+      } catch (error) {
+        this.logger.error(
+          `Project ${projectId} was released, but its release version was not saved`,
+          error,
+        );
+      }
+    }
   }
 
   async publish(projectId: string, actorUserId: string): Promise<void> {

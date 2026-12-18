@@ -43,9 +43,8 @@ describe('ProjectContentService', () => {
   beforeEach(async () => {
     withEnv({
       JWT_SECRET: 'jwt-secret',
-      S3_MAX_AUTO_HISTORY_VERSION: '5',
+      S3_MAX_VERSIONS: '5',
       S3_AUTO_HISTORY_DELAY: '10',
-      S3_MAX_CHECKPOINTS: '5',
     });
 
     const module: TestingModule = await mocks.compile();
@@ -55,12 +54,7 @@ describe('ProjectContentService', () => {
   });
 
   describe('configuration', () => {
-    const RELEVANT_KEYS = [
-      'S3_MAX_AUTO_HISTORY_VERSION',
-      'S3_AUTO_HISTORY_DELAY',
-      'S3_MAX_CHECKPOINTS',
-      'JWT_SECRET',
-    ] as const;
+    const RELEVANT_KEYS = ['S3_MAX_VERSIONS', 'S3_AUTO_HISTORY_DELAY', 'JWT_SECRET'] as const;
 
     const serviceWith = (
       env: Partial<Record<(typeof RELEVANT_KEYS)[number], string>>,
@@ -86,17 +80,13 @@ describe('ProjectContentService', () => {
       );
     };
     const blank = {
-      S3_MAX_AUTO_HISTORY_VERSION: '',
+      S3_MAX_VERSIONS: '',
       S3_AUTO_HISTORY_DELAY: '',
-      S3_MAX_CHECKPOINTS: '',
       JWT_SECRET: 'jwt-secret',
     };
 
     it('falls back to the defaults for values the environment leaves blank', () => {
-      expect(serviceWith(blank).getLimits()).toMatchObject({
-        maxCheckpoints: 20,
-        maxAutosaves: 4,
-      });
+      expect(serviceWith(blank).getLimits()).toMatchObject({ maxVersions: 24 });
     });
 
     it('keeps an autosave slot open for the default window when the delay is blank', async () => {
@@ -118,15 +108,43 @@ describe('ProjectContentService', () => {
     });
   });
 
+  /**
+   * Autosaves made `ages` ms ago, and named versions made in the order given, held in a store the
+   * uploads and deletes of the test change. Answers what the store holds.
+   */
+  const history = (ages: number[], named: string[] = []): (() => string[]) => {
+    const stored = new Map<string, Date>([
+      ...ages.map((age): [string, Date] => {
+        const at = Date.now() - age;
+        return [`save/${uuidOf(1)}/${at}`, new Date(at)];
+      }),
+      ...named.map((name, i): [string, Date] => [
+        `checkpoint/${uuidOf(1)}/${name}`,
+        new Date(1_000 + i),
+      ]),
+    ]);
+    s3ServiceMock.listObjects.mockImplementation(({ prefix }: { prefix: string }) =>
+      Promise.resolve(
+        [...stored]
+          .filter(([key]) => key.startsWith(prefix))
+          .map(([Key, LastModified]) => ({ Key, LastModified })),
+      ),
+    );
+    s3ServiceMock.uploadFile.mockImplementation(({ keyName }: { keyName: string }) => {
+      stored.set(keyName, new Date());
+      return Promise.resolve(undefined);
+    });
+    s3ServiceMock.deleteFile.mockImplementation(({ key }: { key: string }) => {
+      stored.delete(key);
+      return Promise.resolve(undefined);
+    });
+    return () => [...stored.keys()];
+  };
+
   describe('save', () => {
     const file = { originalname: 'game.bin' } as Express.Multer.File;
     const saves = (ages: number[]): void => {
-      s3ServiceMock.listObjects.mockResolvedValue(
-        ages.map((age) => {
-          const at = Date.now() - age;
-          return { Key: `save/${uuidOf(1)}/${at}`, LastModified: new Date(at) };
-        }),
-      );
+      history(ages);
     };
 
     beforeEach(() => {
@@ -171,14 +189,52 @@ describe('ProjectContentService', () => {
       expect(s3ServiceMock.deleteFile).toHaveBeenCalledTimes(3);
     });
 
-    it('keeps a single slot without reading past the list', async () => {
-      Object.assign(service, { maxAutosaves: 1 });
-      saves([660_000]);
+    it('never lets the newest autosave go, whatever the cap', async () => {
+      Object.assign(service, { maxVersions: 1 });
+      const stored = history([660_000]);
+
+      await service.save(uuidOf(1), file);
+
+      const written = s3ServiceMock.uploadFile.mock.calls[0]![0]!.keyName as string;
+      expect(stored()).toEqual([written]);
+    });
+
+    it('counts named versions against the same cap, and lets an older autosave go first', async () => {
+      history([660_000, 1_400_000], ['alpha', 'beta']);
+      Object.assign(service, { maxVersions: 4 });
+      const oldest = (await service.listVersions(uuidOf(1))).sort(
+        (a, b) => Number(a.name) - Number(b.name),
+      )[0]!.name;
 
       await service.save(uuidOf(1), file);
 
       expect(s3ServiceMock.deleteFile).toHaveBeenCalledTimes(1);
-      expect(s3ServiceMock.uploadFile).toHaveBeenCalledTimes(1);
+      expect(s3ServiceMock.deleteFile).toHaveBeenCalledWith({ key: `save/${uuidOf(1)}/${oldest}` });
+    });
+
+    it('lets the oldest named version go once only the newest autosave is left', async () => {
+      history([660_000], ['alpha', 'beta']);
+      Object.assign(service, { maxVersions: 2 });
+      const older = (await service.listVersions(uuidOf(1)))[0]!.name;
+
+      await service.save(uuidOf(1), file);
+
+      expect(s3ServiceMock.deleteFile.mock.calls.map(([{ key }]) => key)).toEqual([
+        `save/${uuidOf(1)}/${older}`,
+        `checkpoint/${uuidOf(1)}/alpha`,
+      ]);
+    });
+
+    it('keeps the whole history when the new slot cannot be stored', async () => {
+      Object.assign(service, { maxVersions: 24 });
+      const stored = history(Array.from({ length: 24 }, (_, i) => 660_000 + i * 700_000));
+      const before = stored();
+      s3ServiceMock.uploadFile.mockRejectedValue(new Error('storage down'));
+
+      await expect(service.save(uuidOf(1), file)).rejects.toThrow('storage down');
+
+      expect(s3ServiceMock.deleteFile).not.toHaveBeenCalled();
+      expect(stored()).toEqual(before);
     });
 
     it('starts the first slot on an empty history', async () => {
@@ -218,9 +274,7 @@ describe('ProjectContentService', () => {
 
   describe('checkpoint', () => {
     const named = (names: string[]): void => {
-      s3ServiceMock.listObjects.mockResolvedValue(
-        names.map((name) => ({ Key: `checkpoint/${uuidOf(1)}/${name}`, LastModified: new Date() })),
-      );
+      history([], names);
     };
 
     beforeEach(() => {
@@ -232,21 +286,39 @@ describe('ProjectContentService', () => {
       s3ServiceMock.uploadFile.mockResolvedValue(undefined);
     });
 
-    it('refuses a new name once the project holds as many as it may', async () => {
+    it('makes room for a new name at the cap rather than refusing it', async () => {
       named(['a', 'b', 'c', 'd', 'e']);
+      s3ServiceMock.deleteFile.mockResolvedValue(undefined);
 
-      await expect(service.checkpoint(uuidOf(1), 'f')).rejects.toMatchObject({
-        count: 5,
-        max: 5,
-      });
-      expect(s3ServiceMock.uploadFile).not.toHaveBeenCalled();
+      await service.checkpoint(uuidOf(1), 'f');
+
+      expect(s3ServiceMock.deleteFile).toHaveBeenCalledWith({ key: `checkpoint/${uuidOf(1)}/a` });
+      expect(s3ServiceMock.uploadFile).toHaveBeenCalledWith(
+        expect.objectContaining({ keyName: `checkpoint/${uuidOf(1)}/f` }),
+      );
     });
 
-    it('rewrites a name that exists even at the cap', async () => {
+    it('keeps every version, named ones included, when the new name cannot be stored', async () => {
+      Object.assign(service, { maxVersions: 24 });
+      const stored = history(
+        [660_000],
+        Array.from({ length: 23 }, (_, i) => `v${i}`),
+      );
+      const before = stored();
+      s3ServiceMock.uploadFile.mockRejectedValue(new Error('storage down'));
+
+      await expect(service.checkpoint(uuidOf(1), 'next')).rejects.toThrow('storage down');
+
+      expect(s3ServiceMock.deleteFile).not.toHaveBeenCalled();
+      expect(stored()).toEqual(before);
+    });
+
+    it('rewrites a name that exists at the cap without letting anything go', async () => {
       named(['a', 'b', 'c', 'd', 'e']);
 
       await service.checkpoint(uuidOf(1), ' c ');
 
+      expect(s3ServiceMock.deleteFile).not.toHaveBeenCalled();
       expect(s3ServiceMock.uploadFile).toHaveBeenCalledWith(
         expect.objectContaining({ keyName: `checkpoint/${uuidOf(1)}/c` }),
       );
@@ -332,8 +404,7 @@ describe('ProjectContentService', () => {
       expect(service.getLimits()).toEqual({
         maxContentBytes: PROJECT_CONTENT_MAX_BYTES,
         maxBlobBytes: 16 * 1024 * 1024,
-        maxCheckpoints: 5,
-        maxAutosaves: 5,
+        maxVersions: 5,
       });
     });
 
@@ -446,6 +517,106 @@ describe('ProjectContentService', () => {
   });
 
   describe('releases', () => {
+    it('names the version it releases after the highest release before it', async () => {
+      mockPublishable(encodeGame(3));
+      const saved = s3ServiceMock.listObjects.getMockImplementation();
+      s3ServiceMock.listObjects.mockImplementation((args: { prefix: string }) =>
+        args.prefix.startsWith('checkpoint/')
+          ? Promise.resolve(
+              ['release 1', 'alpha', 'release 3'].map((name) => ({
+                Key: `checkpoint/${uuidOf(1)}/${name}`,
+                LastModified: new Date(),
+              })),
+            )
+          : (saved?.(args) ??
+            Promise.resolve([{ Key: `save/${uuidOf(1)}/100`, LastModified: new Date(100) }])),
+      );
+
+      await service.publish(uuidOf(1), uuidOf(9));
+
+      expect(s3ServiceMock.uploadFile).toHaveBeenCalledWith(
+        expect.objectContaining({ keyName: `checkpoint/${uuidOf(1)}/release 4` }),
+      );
+    });
+
+    it('numbers two releases that race one after the other', async () => {
+      const game = encodeGame(3);
+      mockPublishable(game);
+      const stored = history([1_000]);
+      s3ServiceMock.downloadFile.mockImplementation(() =>
+        Promise.resolve({
+          body: Readable.from(game),
+          contentType: 'application/octet-stream',
+          contentLength: game.byteLength,
+        }),
+      );
+      const store = s3ServiceMock.uploadFile.getMockImplementation()!;
+      s3ServiceMock.uploadFile.mockImplementation(async (args: { keyName: string }) => {
+        await new Promise((resolve) => setImmediate(resolve));
+        return store(args);
+      });
+      // The row lock: one transaction at a time.
+      const unlocked = prismaMock.$transaction.getMockImplementation()!;
+      let held: Promise<unknown> = Promise.resolve();
+      prismaMock.$transaction.mockImplementation((arg) => {
+        const run = held.then(() => unlocked(arg));
+        held = run.catch(() => undefined);
+        return run;
+      });
+
+      try {
+        await Promise.all([
+          service.publish(uuidOf(1), uuidOf(9)),
+          service.publish(uuidOf(1), uuidOf(9)),
+        ]);
+      } finally {
+        prismaMock.$transaction.mockImplementation(unlocked);
+      }
+
+      expect(
+        stored()
+          .filter((key) => key.startsWith('checkpoint/'))
+          .sort(),
+      ).toEqual([`checkpoint/${uuidOf(1)}/release 1`, `checkpoint/${uuidOf(1)}/release 2`]);
+    });
+
+    it('names the release with the bytes it released, not a save made since', async () => {
+      // Each encoding draws its own Yjs client id, whose length varies: compare with this one.
+      const released = encodeGame(3);
+      mockPublishable(released);
+
+      await service.publish(uuidOf(1), uuidOf(9));
+
+      // The release reads the newest save once; naming it reads nothing again.
+      expect(s3ServiceMock.downloadFile).toHaveBeenCalledTimes(1);
+      const named = s3ServiceMock.uploadFile.mock.calls
+        .map(([args]) => args as { keyName: string; file: { contentLength: number } })
+        .find((args) => args.keyName.startsWith(`checkpoint/${uuidOf(1)}/`));
+      expect(named?.file.contentLength).toBe(released.byteLength);
+    });
+
+    it('still publishes when the release cannot be named in the history', async () => {
+      mockPublishable(encodeGame(3));
+      s3ServiceMock.uploadFile.mockImplementation((args: { keyName: string }) =>
+        args.keyName.startsWith('checkpoint/')
+          ? Promise.reject(new Error('storage down'))
+          : Promise.resolve(undefined),
+      );
+
+      await expect(service.publish(uuidOf(1), uuidOf(9))).resolves.toBeUndefined();
+      expect(txMock.project.update).toHaveBeenCalled();
+    });
+
+    it('names the first release of a game release 1', async () => {
+      mockPublishable(encodeGame(3));
+
+      await service.publish(uuidOf(1), uuidOf(9));
+
+      expect(s3ServiceMock.uploadFile).toHaveBeenLastCalledWith(
+        expect.objectContaining({ keyName: `checkpoint/${uuidOf(1)}/release 1` }),
+      );
+    });
+
     it('tells the edge to ask again before serving a release it kept', async () => {
       mockPublishable(encodeGame(3));
 
