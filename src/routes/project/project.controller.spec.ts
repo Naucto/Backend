@@ -709,6 +709,20 @@ describe('project controllers', () => {
     });
 
     it.each(downloads)(
+      'GET %s serves a game kept as text/html as bytes nobody sniffs into a page',
+      async (path, method) => {
+        jest
+          .spyOn(contentService, method)
+          .mockResolvedValue({ ...stored(), contentType: 'text/html' });
+
+        const response = await http().get(path).expect(HttpStatus.OK);
+
+        expect(response.headers['content-type']).toBe('application/octet-stream');
+        expect(response.headers['x-content-type-options']).toBe('nosniff');
+      },
+    );
+
+    it.each(downloads)(
       'GET %s answers 404 for an object the store does not hold',
       async (path, method) => {
         jest

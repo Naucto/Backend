@@ -146,6 +146,7 @@ describe('the AI workspace over HTTP', () => {
       })
       .expect(HttpStatus.OK);
     expect((response.body as Buffer).toString()).toBe('draft');
+    expect(response.headers['x-content-type-options']).toBe('nosniff');
     await http().get(`/ai/projects/${PROJECT}/workspace/elsewhere`).expect(HttpStatus.BAD_REQUEST);
   });
 

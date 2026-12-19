@@ -7,6 +7,7 @@ import { Response } from 'express';
 import { RequiresRole } from '../../auth/access/access.decorators';
 import { MODERATOR } from '../../auth/access/roles';
 import { RequestWithUser } from '../../auth/auth.types';
+import { GAME_CONTENT_TYPE } from '../project/project-content.service';
 import { ProjectId } from '../project/project-id.decorator';
 import { PreviewContentQueryDto, ProjectPreviewDto } from './dto/project-preview.dto';
 import { staffOf } from './staff-actor';
@@ -57,7 +58,8 @@ export class StaffPreviewController {
     }
 
     res.set({
-      'Content-Type': file.contentType ?? 'application/octet-stream',
+      'Content-Type': GAME_CONTENT_TYPE,
+      'X-Content-Type-Options': 'nosniff',
       ...(file.contentLength !== undefined ? { 'Content-Length': String(file.contentLength) } : {}),
       'Cache-Control': 'private, no-store',
     });

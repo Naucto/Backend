@@ -185,11 +185,14 @@ export class S3Service {
     metadata,
     keyName,
     cacheControl,
+    contentType,
   }: {
     file: Express.Multer.File | DownloadedFile;
     metadata?: Record<string, string>;
     keyName: string;
     cacheControl?: string;
+    /** Stored in place of the type the file carries, which an uploader declares as it likes. */
+    contentType?: string;
   }): Promise<void> {
     const resolvedBucketName = this.resolveBucket();
 
@@ -199,7 +202,7 @@ export class S3Service {
           Bucket: resolvedBucketName,
           Key: keyName,
           Body: file.buffer,
-          ContentType: file.mimetype,
+          ContentType: contentType ?? file.mimetype,
           Metadata: metadata,
           CacheControl: cacheControl,
         };
@@ -217,7 +220,7 @@ export class S3Service {
             Bucket: resolvedBucketName,
             Key: keyName,
             Body: file.body,
-            ContentType: file.contentType,
+            ContentType: contentType ?? file.contentType,
             Metadata: metadata,
             CacheControl: cacheControl,
           },
