@@ -37,8 +37,8 @@ export class TasksService {
   }
 
   /**
-   * Fills `Project.contentSize` for projects saved before the size budget
-   * existed. Runs in small batches until every project has a breakdown.
+   * Fills `Project.contentSizeTotal` for projects whose stored size was never read. Runs in small
+   * batches until every project has one.
    */
   @Cron(CronExpression.EVERY_5_MINUTES)
   async backfillProjectContentSizes(): Promise<number> {

@@ -25,7 +25,7 @@ const release = (id: number, overrides: Partial<ReleaseProject> = {}): ReleasePr
     publishedAt: new Date('2026-10-01T00:00:00Z'),
   }),
   tags: [],
-  contentSize: { code: 12 },
+  contentSizeTotal: 12,
   releaseContentHash: 'hash',
   releaseRevision: 3,
   commentCount: 0,
@@ -372,7 +372,6 @@ describe('HubFeedService', () => {
 
       expect(cards).not.toHaveLength(0);
       for (const card of cards) {
-        expect(card).not.toHaveProperty('contentSize');
         expect(card).not.toHaveProperty('contentSizeTotal');
         expect(card).not.toHaveProperty('releaseContentHash');
         expect(card).not.toHaveProperty('releaseRevision');

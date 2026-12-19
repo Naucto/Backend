@@ -1,13 +1,7 @@
 import { createHash } from 'node:crypto';
 import { buffer } from 'node:stream/consumers';
 
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  UnprocessableEntityException,
-} from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { AnalyticsFactType, Prisma, Project } from '@prisma/client';
 import { Readable } from 'stream';
@@ -19,13 +13,7 @@ import { AnalyticsFactService, releaseFactKey } from '../analytics/analytics-fac
 import { EdgeService, versionedUrl } from '../s3/edge.service';
 import { DownloadedFile } from '../s3/s3.interface';
 import { S3Service } from '../s3/s3.service';
-import {
-  computeContentSize,
-  ContentSizeBreakdown,
-  isContentSizeBreakdown,
-  PROJECT_BLOB_MAX_BYTES,
-  PROJECT_CONTENT_MAX_BYTES,
-} from './content-size';
+import { PROJECT_BLOB_MAX_BYTES, PROJECT_CONTENT_MAX_BYTES } from './content-size';
 import { PROJECT_DEFAULT_MAX_VERSIONS } from './dto/project-field-limits';
 import { keepEditTime } from './keep-edit-time';
 import {
@@ -49,7 +37,7 @@ export type ProjectLimits = {
 
 export type ProjectSize = {
   projectId: string;
-  contentSize: ContentSizeBreakdown;
+  contentBytes: number;
   maxContentBytes: number;
   withinBudget: boolean;
 };
@@ -143,17 +131,16 @@ export class ProjectContentService {
     this.autosaveWindowMs = getOptionalEnv('S3_AUTO_HISTORY_DELAY', 10) * 60000;
   }
 
-  /** Persists a size breakdown; passing the row keeps the write from counting as an edit. */
+  /** Persists the stored size; passing the row keeps the write from counting as an edit. */
   private async storeContentSize(
     projectId: string,
-    contentSize: ContentSizeBreakdown,
+    contentBytes: number,
     unedited?: { updatedAt: Date } | null,
   ): Promise<void> {
     await this.prisma.project.update({
       where: { id: projectId },
       data: {
-        contentSize: contentSize as unknown as Prisma.InputJsonObject,
-        contentSizeTotal: contentSize.total,
+        contentSizeTotal: contentBytes,
         ...(unedited ? keepEditTime(unedited) : {}),
       },
     });
@@ -226,17 +213,6 @@ export class ProjectContentService {
    * the typing. Past the window a new slot opens, under the cap `keepWithinCap` keeps.
    */
   async save(projectId: string, file: Express.Multer.File): Promise<void> {
-    // Decoded before anything is stored: a blob that is not a game document would otherwise become
-    // the newest save.
-    let contentSize: ContentSizeBreakdown | undefined;
-    if (file.buffer) {
-      try {
-        contentSize = computeContentSize(file.buffer);
-      } catch {
-        throw new UnprocessableEntityException('Not a game document');
-      }
-    }
-
     const saves = (await this.listVersions(projectId)).sort(newestFirst);
     const now = Date.now();
     const newest = saves[0];
@@ -256,9 +232,7 @@ export class ProjectContentService {
       await this.keepWithinCap(projectId);
     }
 
-    if (contentSize) {
-      await this.storeContentSize(projectId, contentSize);
-    }
+    await this.storeContentSize(projectId, file.size);
   }
 
   /** Stores the release of `sourceProjectId` as a new autosave of `targetProjectId`. */
@@ -281,49 +255,52 @@ export class ProjectContentService {
     };
   }
 
-  /** Decodes the latest save and persists its size breakdown, without counting as an edit. */
-  async recomputeContentSize(projectId: string): Promise<ContentSizeBreakdown> {
+  /**
+   * Reads the stored size of the latest save from the store, without downloading it, and persists
+   * it without counting as an edit. A project with no save weighs nothing.
+   */
+  async recomputeContentSize(projectId: string): Promise<number> {
     const project = await this.prisma.project.findUnique({
       where: { id: projectId },
       select: { updatedAt: true },
     });
-    const file = await this.fetchLastVersion(projectId);
-    const contentSize = computeContentSize(await buffer(file.body));
-    await this.storeContentSize(projectId, contentSize, project);
-    return contentSize;
+    const [newest] = (await this.listVersions(projectId)).sort(newestFirst);
+    const head = newest
+      ? await this.s3Service.getFileMetadataOrNull(projectKeys.save(projectId, newest.name))
+      : null;
+    const contentBytes = head?.ContentLength ?? 0;
+    await this.storeContentSize(projectId, contentBytes, project);
+    return contentBytes;
   }
 
-  /** Returns the stored breakdown, computing it from the latest save if missing. */
+  /** Returns the stored size, reading it from the latest save if missing. */
   async getContentSize(projectId: string): Promise<ProjectSize> {
-    const project = await this.projectService.requireProject(projectId, { contentSize: true });
-
-    const contentSize = isContentSizeBreakdown(project.contentSize)
-      ? project.contentSize
-      : await this.recomputeContentSize(projectId);
+    const project = await this.projectService.requireProject(projectId, {
+      contentSizeTotal: true,
+    });
+    const contentBytes = project.contentSizeTotal ?? (await this.recomputeContentSize(projectId));
 
     return {
       projectId,
-      contentSize,
+      contentBytes,
       maxContentBytes: PROJECT_CONTENT_MAX_BYTES,
-      withinBudget: contentSize.total <= PROJECT_CONTENT_MAX_BYTES,
+      withinBudget: contentBytes <= PROJECT_CONTENT_MAX_BYTES,
     };
   }
 
   /**
-   * Recomputes the size of the latest save and rejects it with a 413 when it
-   * exceeds the budget. Returns the release file so callers upload the exact
-   * bytes that were measured, and those bytes.
+   * Measures the latest save as stored and rejects it with a 413 when it exceeds the budget.
+   * Returns the release file so callers upload the exact bytes that were measured, and those bytes.
    */
   private async assertWithinBudget(
     projectId: string,
   ): Promise<{ file: DownloadedFile; bytes: Buffer }> {
     const file = await this.fetchLastVersion(projectId);
     const bytes = await buffer(file.body);
-    const contentSize = computeContentSize(bytes);
-    await this.storeContentSize(projectId, contentSize);
+    await this.storeContentSize(projectId, bytes.byteLength);
 
-    if (contentSize.total > PROJECT_CONTENT_MAX_BYTES) {
-      throw new ProjectTooLargeException(contentSize, PROJECT_CONTENT_MAX_BYTES);
+    if (bytes.byteLength > PROJECT_CONTENT_MAX_BYTES) {
+      throw new ProjectTooLargeException(bytes.byteLength, PROJECT_CONTENT_MAX_BYTES);
     }
 
     return {
@@ -336,7 +313,7 @@ export class ProjectContentService {
     };
   }
 
-  /** Projects whose size breakdown has never been computed (oldest first). */
+  /** Projects whose stored size has never been read (oldest first). */
   async findProjectsWithoutContentSize(limit: number): Promise<string[]> {
     const projects = await this.prisma.project.findMany({
       where: { contentSizeTotal: null },

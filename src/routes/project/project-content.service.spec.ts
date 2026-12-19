@@ -1,15 +1,11 @@
-import {
-  BadRequestException,
-  NotFoundException,
-  UnprocessableEntityException,
-} from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { TestingModule } from '@nestjs/testing';
 import { Readable } from 'stream';
 
 import { withEnv } from '../../../test/env';
-import { encodeGame, ProjectMocks } from '../../../test/project-mocks';
+import { gameBlob, ProjectMocks } from '../../../test/project-mocks';
 import { uuidOf } from '../../../test/uuid';
 import { PROJECT_CHANGED, ProjectChangedEvent } from '../../common/domain-events';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -142,7 +138,7 @@ describe('ProjectContentService', () => {
   };
 
   describe('save', () => {
-    const file = { originalname: 'game.bin' } as Express.Multer.File;
+    const file = { originalname: 'game.bin', size: 4 } as Express.Multer.File;
     const saves = (ages: number[]): void => {
       history(ages);
     };
@@ -259,26 +255,20 @@ describe('ProjectContentService', () => {
       expect(s3ServiceMock.uploadFile).toHaveBeenCalledTimes(1);
     });
 
-    it('stores a save as bytes, whatever type its uploader declared', async () => {
+    it('stores a save as bytes, whatever type its uploader declared and whatever it holds', async () => {
       saves([]);
+      const page = Buffer.from('<html><script>alert(1)</script></html>');
 
-      await service.save(uuidOf(1), { ...file, mimetype: 'text/html' });
+      await service.save(uuidOf(1), {
+        ...file,
+        mimetype: 'text/html',
+        buffer: page,
+        size: page.byteLength,
+      });
 
       expect(s3ServiceMock.uploadFile).toHaveBeenCalledWith(
         expect.objectContaining({ contentType: 'application/octet-stream' }),
       );
-    });
-
-    it('refuses a blob that is not a game document before storing it', async () => {
-      saves([]);
-
-      await expect(
-        service.save(uuidOf(1), {
-          buffer: Buffer.from('hello world, not a yjs update'),
-        } as unknown as Express.Multer.File),
-      ).rejects.toBeInstanceOf(UnprocessableEntityException);
-
-      expect(s3ServiceMock.uploadFile).not.toHaveBeenCalled();
     });
   });
 
@@ -439,57 +429,81 @@ describe('ProjectContentService', () => {
       });
     });
 
-    it('stores the breakdown when saving', async () => {
+    it('caps a released game at 1.2 MiB of stored bytes', () => {
+      expect(PROJECT_CONTENT_MAX_BYTES).toBe(1_258_291);
+    });
+
+    it('stores the size of the uploaded document when saving, whatever it holds', async () => {
+      s3ServiceMock.listObjects.mockResolvedValue([]);
+      prismaMock.workSession.updateMany.mockResolvedValue({ count: 0 });
+      s3ServiceMock.uploadFile.mockResolvedValue(undefined);
+      prismaMock.project.update.mockResolvedValue({});
+      const blob = Buffer.from('not a document anyone here reads');
+
+      await service.save(uuidOf(1), {
+        buffer: blob,
+        size: blob.byteLength,
+      } as unknown as Express.Multer.File);
+
+      expect(s3ServiceMock.uploadFile).toHaveBeenCalledTimes(1);
+      expect(prismaMock.project.update).toHaveBeenCalledWith({
+        where: { id: uuidOf(1) },
+        data: { contentSizeTotal: blob.byteLength },
+      });
+    });
+
+    it('keeps a save above the release cap rather than refusing it', async () => {
       s3ServiceMock.listObjects.mockResolvedValue([]);
       prismaMock.workSession.updateMany.mockResolvedValue({ count: 0 });
       s3ServiceMock.uploadFile.mockResolvedValue(undefined);
       prismaMock.project.update.mockResolvedValue({});
 
       await service.save(uuidOf(1), {
-        buffer: encodeGame(10),
+        size: PROJECT_CONTENT_MAX_BYTES + 1,
       } as unknown as Express.Multer.File);
 
-      expect(prismaMock.project.update).toHaveBeenCalledWith({
-        where: { id: uuidOf(1) },
-        data: {
-          contentSize: expect.objectContaining({ code: 10, schemaVersion: 1 }),
-          contentSizeTotal: 10,
-        },
-      });
+      expect(s3ServiceMock.uploadFile).toHaveBeenCalledTimes(1);
     });
 
-    it('returns the stored breakdown without touching S3', async () => {
-      const contentSize = {
-        code: 5,
-        sprites: 0,
-        flags: 0,
-        map: 0,
-        sound: 0,
-        palette: 0,
-        total: 5,
-        schemaVersion: 1,
-      };
-      prismaMock.project.findUnique.mockResolvedValue({ contentSize });
+    it('returns the stored size without touching S3', async () => {
+      prismaMock.project.findUnique.mockResolvedValue({ contentSizeTotal: 5 });
 
       const result = await service.getContentSize(uuidOf(1));
 
       expect(result).toEqual({
         projectId: uuidOf(1),
-        contentSize,
+        contentBytes: 5,
         maxContentBytes: PROJECT_CONTENT_MAX_BYTES,
         withinBudget: true,
       });
+      expect(s3ServiceMock.listObjects).not.toHaveBeenCalled();
       expect(s3ServiceMock.downloadFile).not.toHaveBeenCalled();
     });
 
-    it('computes and persists the breakdown when it is missing', async () => {
-      prismaMock.project.findUnique.mockResolvedValue({ contentSize: null });
-      prismaMock.project.update.mockResolvedValue({});
-      mockLastVersion(encodeGame(7));
+    it('says a project over the cap is not within the budget', async () => {
+      prismaMock.project.findUnique.mockResolvedValue({
+        contentSizeTotal: PROJECT_CONTENT_MAX_BYTES + 1,
+      });
 
       const result = await service.getContentSize(uuidOf(1));
 
-      expect(result.contentSize.code).toBe(7);
+      expect(result.withinBudget).toBe(false);
+    });
+
+    it('reads the size of the latest save from the store when it is missing, without downloading it', async () => {
+      prismaMock.project.findUnique.mockResolvedValue({ contentSizeTotal: null });
+      prismaMock.project.update.mockResolvedValue({});
+      s3ServiceMock.listObjects.mockResolvedValue([
+        { Key: `save/${uuidOf(1)}/100`, LastModified: new Date(100) },
+        { Key: `save/${uuidOf(1)}/200`, LastModified: new Date(200) },
+      ]);
+      s3ServiceMock.getFileMetadataOrNull.mockResolvedValue({ ContentLength: 7 });
+
+      const result = await service.getContentSize(uuidOf(1));
+
+      expect(result.contentBytes).toBe(7);
+      expect(s3ServiceMock.getFileMetadataOrNull).toHaveBeenCalledWith(`save/${uuidOf(1)}/200`);
+      expect(s3ServiceMock.downloadFile).not.toHaveBeenCalled();
       expect(prismaMock.project.update).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({ contentSizeTotal: 7 }),
@@ -497,11 +511,21 @@ describe('ProjectContentService', () => {
       );
     });
 
+    it('sizes a project with no save at zero', async () => {
+      prismaMock.project.findUnique.mockResolvedValue({ updatedAt: new Date() });
+      prismaMock.project.update.mockResolvedValue({});
+      s3ServiceMock.listObjects.mockResolvedValue([]);
+
+      await expect(service.recomputeContentSize(uuidOf(1))).resolves.toBe(0);
+      expect(s3ServiceMock.getFileMetadataOrNull).not.toHaveBeenCalled();
+    });
+
     it('sizes a project without marking it as edited', async () => {
       const updatedAt = new Date('2026-01-01T00:00:00Z');
       prismaMock.project.findUnique.mockResolvedValue({ updatedAt });
       prismaMock.project.update.mockResolvedValue({});
-      mockLastVersion(encodeGame(7));
+      mockLastVersion(gameBlob(7));
+      s3ServiceMock.getFileMetadataOrNull.mockResolvedValue({ ContentLength: 7 });
 
       await service.recomputeContentSize(uuidOf(1));
 
@@ -512,20 +536,34 @@ describe('ProjectContentService', () => {
       );
     });
 
-    it('rejects publishing a project above the budget with a 413', async () => {
-      mockPublishable(encodeGame(PROJECT_CONTENT_MAX_BYTES + 1));
+    it('rejects publishing a project above the budget with a 413 that carries its bytes', async () => {
+      mockPublishable(gameBlob(PROJECT_CONTENT_MAX_BYTES + 1));
 
-      await expect(service.publish(uuidOf(1), uuidOf(9))).rejects.toBeInstanceOf(
-        ProjectTooLargeException,
-      );
+      const refusal = service.publish(uuidOf(1), uuidOf(9));
+
+      await expect(refusal).rejects.toBeInstanceOf(ProjectTooLargeException);
+      await expect(refusal).rejects.toMatchObject({
+        contentBytes: PROJECT_CONTENT_MAX_BYTES + 1,
+        maxContentBytes: PROJECT_CONTENT_MAX_BYTES,
+      });
 
       expect(txMock.project.update).not.toHaveBeenCalled();
       expect(factsMock.record).not.toHaveBeenCalled();
       expect(s3ServiceMock.uploadFile).not.toHaveBeenCalled();
     });
 
+    it('publishes a project exactly at the budget', async () => {
+      mockPublishable(gameBlob(PROJECT_CONTENT_MAX_BYTES));
+
+      await service.publish(uuidOf(1), uuidOf(9));
+
+      expect(s3ServiceMock.uploadFile).toHaveBeenCalledWith(
+        expect.objectContaining({ keyName: `release/${uuidOf(1)}` }),
+      );
+    });
+
     it('publishes a project within the budget, and marks the row only once the blob is up', async () => {
-      mockPublishable(encodeGame(3));
+      mockPublishable(gameBlob(3));
 
       await service.publish(uuidOf(1), uuidOf(9));
 
@@ -549,7 +587,7 @@ describe('ProjectContentService', () => {
 
   describe('releases', () => {
     it('names the version it releases after the highest release before it', async () => {
-      mockPublishable(encodeGame(3));
+      mockPublishable(gameBlob(3));
       const saved = s3ServiceMock.listObjects.getMockImplementation();
       s3ServiceMock.listObjects.mockImplementation((args: { prefix: string }) =>
         args.prefix.startsWith('checkpoint/')
@@ -571,7 +609,7 @@ describe('ProjectContentService', () => {
     });
 
     it('numbers two releases that race one after the other', async () => {
-      const game = encodeGame(3);
+      const game = gameBlob(3);
       mockPublishable(game);
       const stored = history([1_000]);
       s3ServiceMock.downloadFile.mockImplementation(() =>
@@ -612,7 +650,7 @@ describe('ProjectContentService', () => {
     });
 
     it('stores the release and its version as bytes, whatever type the save was kept as', async () => {
-      const game = encodeGame(3);
+      const game = gameBlob(3);
       mockPublishable(game);
       s3ServiceMock.downloadFile.mockResolvedValue({
         body: Readable.from(game),
@@ -633,8 +671,7 @@ describe('ProjectContentService', () => {
     });
 
     it('names the release with the bytes it released, not a save made since', async () => {
-      // Each encoding draws its own Yjs client id, whose length varies: compare with this one.
-      const released = encodeGame(3);
+      const released = gameBlob(3);
       mockPublishable(released);
 
       await service.publish(uuidOf(1), uuidOf(9));
@@ -648,7 +685,7 @@ describe('ProjectContentService', () => {
     });
 
     it('still publishes when the release cannot be named in the history', async () => {
-      mockPublishable(encodeGame(3));
+      mockPublishable(gameBlob(3));
       s3ServiceMock.uploadFile.mockImplementation((args: { keyName: string }) =>
         args.keyName.startsWith('checkpoint/')
           ? Promise.reject(new Error('storage down'))
@@ -660,7 +697,7 @@ describe('ProjectContentService', () => {
     });
 
     it('names the first release of a game release 1', async () => {
-      mockPublishable(encodeGame(3));
+      mockPublishable(gameBlob(3));
 
       await service.publish(uuidOf(1), uuidOf(9));
 
@@ -670,7 +707,7 @@ describe('ProjectContentService', () => {
     });
 
     it('tells the edge to ask again before serving a release it kept', async () => {
-      mockPublishable(encodeGame(3));
+      mockPublishable(gameBlob(3));
 
       await service.publish(uuidOf(1), uuidOf(9));
 
@@ -680,7 +717,7 @@ describe('ProjectContentService', () => {
     });
 
     it('dates the first publication only on a row that has none yet', async () => {
-      mockPublishable(encodeGame(3));
+      mockPublishable(gameBlob(3));
 
       await service.publish(uuidOf(1), uuidOf(9));
 
@@ -750,7 +787,7 @@ describe('ProjectContentService', () => {
     });
 
     it('takes back a release uploaded while the game was being hidden', async () => {
-      mockPublishable(encodeGame(3));
+      mockPublishable(gameBlob(3));
       txMock.$queryRaw.mockResolvedValue([
         { publishedAt: null, hiddenAt: new Date(), releaseContentHash: null, releaseRevision: 0 },
       ]);
@@ -918,7 +955,7 @@ describe('ProjectContentService', () => {
 
     beforeEach(() => {
       row = { publishedAt: null, releaseContentHash: null, releaseRevision: 0 };
-      mockPublishable(encodeGame(3));
+      mockPublishable(gameBlob(3));
       prismaMock.project.findUnique.mockImplementation(() =>
         Promise.resolve({
           publishedAt: row.publishedAt,
@@ -937,8 +974,8 @@ describe('ProjectContentService', () => {
     });
 
     it('records a publish, then an update per content change, and nothing for a retry', async () => {
-      const contentA = encodeGame(3);
-      const contentB = encodeGame(4);
+      const contentA = gameBlob(3);
+      const contentB = gameBlob(4);
 
       await releaseWith(contentA);
       await releaseWith(contentB);
@@ -956,7 +993,7 @@ describe('ProjectContentService', () => {
     });
 
     it('records the acting collaborator and the project with each transition', async () => {
-      await releaseWith(encodeGame(3));
+      await releaseWith(gameBlob(3));
 
       expect(factsMock.record).toHaveBeenCalledWith(
         txMock,
@@ -968,7 +1005,7 @@ describe('ProjectContentService', () => {
       await service.unpublish(uuidOf(1), uuidOf(9));
       expect(recorded()).toEqual([]);
 
-      await releaseWith(encodeGame(3));
+      await releaseWith(gameBlob(3));
       await service.unpublish(uuidOf(1), uuidOf(9));
 
       expect(recorded()).toEqual([
@@ -978,7 +1015,7 @@ describe('ProjectContentService', () => {
     });
 
     it('treats a changed published description as an update of the same content', async () => {
-      const content = encodeGame(3);
+      const content = gameBlob(3);
       await releaseWith(content);
 
       prismaMock.project.findUnique.mockImplementation(() =>

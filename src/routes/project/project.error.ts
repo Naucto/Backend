@@ -1,6 +1,5 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
 
-import { ContentSizeBreakdown } from './content-size';
 import type { ProjectHiddenDto } from './dto/project-hidden.dto';
 import type { ProjectTooLargeDto } from './dto/project-size.dto';
 
@@ -44,10 +43,10 @@ export class ProjectHiddenException extends HttpException {
 
 export const PROJECT_TOO_LARGE_CODE = 'PROJECT_TOO_LARGE';
 
-/** Raised when a game's logical content exceeds the publishing budget. */
+/** Raised when a game's stored document exceeds the publishing budget. */
 export class ProjectTooLargeException extends HttpException {
   constructor(
-    readonly contentSize: ContentSizeBreakdown,
+    readonly contentBytes: number,
     readonly maxContentBytes: number,
   ) {
     super(
@@ -56,9 +55,8 @@ export class ProjectTooLargeException extends HttpException {
         error: 'Payload Too Large',
         code: PROJECT_TOO_LARGE_CODE,
         message:
-          `Project content is ${contentSize.total} bytes, ` +
-          `above the ${maxContentBytes} bytes limit`,
-        contentSize,
+          `Project content is ${contentBytes} bytes, ` + `above the ${maxContentBytes} bytes limit`,
+        contentBytes,
         maxContentBytes,
       } satisfies ProjectTooLargeDto,
       HttpStatus.PAYLOAD_TOO_LARGE,
