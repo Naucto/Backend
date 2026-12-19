@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 
 import { PrismaService } from '../../prisma/prisma.service';
-import { RELEASE_VERSION } from '../../routes/project/project-content.service';
+import { GAME_CONTENT_TYPE, RELEASE_VERSION } from '../../routes/project/project-content.service';
 import { projectKeys } from '../../routes/project/project-keys';
 import { S3Service } from '../../routes/s3/s3.service';
 
@@ -51,6 +51,7 @@ export class LegacyPublishedVersionRepair {
         await this.s3.uploadFile({
           file: await this.s3.downloadFile({ key: legacyKey }),
           keyName: projectKeys.checkpoint(id, target),
+          contentType: GAME_CONTENT_TYPE,
         });
       }
       await this.s3.deleteFile({ key: legacyKey });

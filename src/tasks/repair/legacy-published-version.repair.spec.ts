@@ -69,6 +69,9 @@ describe('LegacyPublishedVersionRepair', () => {
       [checkpoint('release 1')]: 'a',
       [checkpoint('alpha')]: 'b',
     });
+    expect(s3Mock.uploadFile).toHaveBeenCalledWith(
+      expect.objectContaining({ contentType: 'application/octet-stream' }),
+    );
   });
 
   it('names it release 0 when the game was released again since the deploy', async () => {

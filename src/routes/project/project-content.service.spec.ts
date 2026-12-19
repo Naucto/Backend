@@ -282,6 +282,27 @@ describe('ProjectContentService', () => {
     });
   });
 
+  describe('copyReleaseToSave', () => {
+    it('stores the copy as bytes, whatever type the release was kept as', async () => {
+      s3ServiceMock.downloadFile.mockResolvedValue({
+        body: Readable.from('x'),
+        contentType: 'text/html',
+        contentLength: 1,
+      });
+      s3ServiceMock.uploadFile.mockResolvedValue(undefined);
+
+      await service.copyReleaseToSave(uuidOf(2), uuidOf(1));
+
+      expect(s3ServiceMock.downloadFile).toHaveBeenCalledWith({ key: `release/${uuidOf(2)}` });
+      expect(s3ServiceMock.uploadFile).toHaveBeenCalledWith(
+        expect.objectContaining({
+          keyName: expect.stringMatching(new RegExp(`^save/${uuidOf(1)}/\\d+$`)),
+          contentType: 'application/octet-stream',
+        }),
+      );
+    });
+  });
+
   describe('checkpoint', () => {
     const named = (names: string[]): void => {
       history([], names);

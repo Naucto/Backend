@@ -419,8 +419,8 @@ export class ProjectContentController {
       res,
       async () => {
         const file = await this.contentService.fetchCheckpoint(id, name);
-        // attachment() also guesses a Content-Type from the name, so it runs before the stored
-        // type is set.
+        // attachment() also guesses a Content-Type from the name, so it runs before the game's
+        // type that sendFile sets.
         res.attachment(name);
         return file;
       },
