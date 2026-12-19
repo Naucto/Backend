@@ -57,9 +57,10 @@ model Project {
   releaseContentHash String?
   userId       String            @db.Uuid
 
-  // Logical size breakdown of the last saved content (see src/routes/project/content-size.ts)
-  contentSize      Json? @map("content_size")
-  contentSizeTotal Int?  @map("content_size_total")
+  // Bytes of the latest save as stored. A save may hold up to the upload cap; the figure is compared
+  // with the release cap of src/routes/project/content-size.ts when the game is published. Null
+  // until read: the backfill task fills it.
+  contentBytes     Int?  @map("content_size_total")
 
   forkedFromId String?           @db.Uuid @map("forked_from_id")
 

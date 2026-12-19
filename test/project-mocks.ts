@@ -2,12 +2,10 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Test, TestingModule } from '@nestjs/testing';
 import { MonetizationType, Prisma, ProjectStatus } from '@prisma/client';
 import { Readable } from 'stream';
-import * as Y from 'yjs';
 
 import { NotificationsService } from '../src/notifications/notifications.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { AnalyticsFactService } from '../src/routes/analytics/analytics-fact.service';
-import { GAME_KEYS } from '../src/routes/project/content-size';
 import { HubService } from '../src/routes/project/hub.service';
 import { ProjectService } from '../src/routes/project/project.service';
 import { ProjectContentService } from '../src/routes/project/project-content.service';
@@ -60,8 +58,7 @@ export const aProject = (overrides: Partial<ProjectWithPeople> = {}): ProjectWit
   releaseRevision: 0,
   releaseContentHash: null,
   forkedFromId: null,
-  contentSize: null,
-  contentSizeTotal: null,
+  contentBytes: null,
   creator: { id: uuidOf(42), username: 'creatorUser' },
   collaborators: [{ id: uuidOf(1), username: 'user1' }],
   ...overrides,
@@ -86,16 +83,8 @@ export const released = aProject({
 export const knownError = (code: string): Prisma.PrismaClientKnownRequestError =>
   new Prisma.PrismaClientKnownRequestError(code, { code, clientVersion: 'test' });
 
-export const encodeGame = (codeLength: number): Buffer => {
-  const doc = new Y.Doc();
-  doc.getMap<unknown>(GAME_KEYS.meta).set('schemaVersion', 1);
-  const file = new Y.Map<unknown>();
-  const text = new Y.Text();
-  doc.getMap<unknown>(GAME_KEYS.codeFiles).set('main', file);
-  file.set('text', text);
-  text.insert(0, 'x'.repeat(codeLength));
-  return Buffer.from(Y.encodeStateAsUpdate(doc));
-};
+/** A saved game document of `bytes` bytes: the Backend never reads inside one. */
+export const gameBlob = (bytes: number): Buffer => Buffer.alloc(bytes, 1);
 
 /** The release state a release change reads under its row lock. */
 export interface ReleaseStateRow {

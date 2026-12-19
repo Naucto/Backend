@@ -5,42 +5,10 @@ import { PROJECT_BLOB_MAX_BYTES, PROJECT_CONTENT_MAX_BYTES } from '../content-si
 import { PROJECT_TOO_LARGE_CODE } from '../project.error';
 import { PROJECT_DEFAULT_MAX_VERSIONS } from './project-field-limits';
 
-export class ContentSizeBreakdownDto {
-  @ApiProperty({ example: 2048, description: 'UTF-8 bytes of Lua source' })
-  code!: number;
-
-  @ApiProperty({ example: 512, description: 'Painted sprite-sheet pixels' })
-  sprites!: number;
-
-  @ApiProperty({ example: 4, description: 'Sprites with at least one flag set' })
-  flags!: number;
-
-  @ApiProperty({ example: 300, description: 'Map tiles set' })
-  map!: number;
-
-  @ApiProperty({
-    example: 1024,
-    description: 'UTF-8 bytes of instruments, patterns, songs, sfx and samples',
-  })
-  sound!: number;
-
-  @ApiProperty({ example: 112, description: 'Bytes of the colour palette' })
-  palette!: number;
-
-  @ApiProperty({ example: 4000, description: 'Sum of every category' })
-  total!: number;
-
-  @ApiProperty({
-    example: 1,
-    description: 'Game document schema version (0 = legacy document)',
-  })
-  schemaVersion!: number;
-}
-
 export class ProjectLimitsDto {
   @ApiProperty({
     example: PROJECT_CONTENT_MAX_BYTES,
-    description: 'Maximum logical content size (bytes) a game can be published at',
+    description: 'Maximum size (bytes) of the stored game document a game can be published at',
   })
   maxContentBytes!: number;
 
@@ -66,12 +34,15 @@ export class ProjectSizeDto {
   })
   projectId!: string;
 
-  @ApiProperty({ type: ContentSizeBreakdownDto })
-  contentSize!: ContentSizeBreakdownDto;
+  @ApiProperty({
+    example: 524288,
+    description: "Size (bytes) of the project's latest save as stored",
+  })
+  contentBytes!: number;
 
   @ApiProperty({
     example: PROJECT_CONTENT_MAX_BYTES,
-    description: 'Maximum logical content size (bytes) a game can be published at',
+    description: 'Maximum size (bytes) of the stored game document a game can be published at',
   })
   maxContentBytes!: number;
 
@@ -93,12 +64,15 @@ export class ProjectTooLargeDto {
   code!: string;
 
   @ApiProperty({
-    example: `Project content is 1200000 bytes, above the ${PROJECT_CONTENT_MAX_BYTES} bytes limit`,
+    example: `Project content is 1300000 bytes, above the ${PROJECT_CONTENT_MAX_BYTES} bytes limit`,
   })
   message!: string;
 
-  @ApiProperty({ type: ContentSizeBreakdownDto })
-  contentSize!: ContentSizeBreakdownDto;
+  @ApiProperty({
+    example: 1300000,
+    description: 'Size (bytes) of the stored game document that was refused',
+  })
+  contentBytes!: number;
 
   @ApiProperty({ example: PROJECT_CONTENT_MAX_BYTES })
   maxContentBytes!: number;

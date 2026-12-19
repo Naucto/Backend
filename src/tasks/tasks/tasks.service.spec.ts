@@ -58,16 +58,16 @@ describe('TasksService', () => {
   });
 
   describe('backfillProjectContentSizes', () => {
-    it('recomputes every project lacking a breakdown and survives failures', async () => {
+    it('recomputes every project lacking a stored size and survives failures', async () => {
       contentServiceMock.findProjectsWithoutContentSize.mockResolvedValue([
         uuidOf(1),
         uuidOf(2),
         uuidOf(3),
       ]);
       contentServiceMock.recomputeContentSize
-        .mockResolvedValueOnce({ total: 1 })
+        .mockResolvedValueOnce(1)
         .mockRejectedValueOnce(new Error('no save'))
-        .mockResolvedValueOnce({ total: 3 });
+        .mockResolvedValueOnce(3);
 
       await expect(service.backfillProjectContentSizes()).resolves.toBe(2);
 

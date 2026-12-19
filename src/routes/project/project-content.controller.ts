@@ -135,15 +135,14 @@ export class ProjectContentController {
   @Get(':id/size')
   @UseGuards(ProjectCollaboratorGuard)
   @ApiOperation({
-    summary: "Get the size breakdown of the project's latest save",
+    summary: "Get the stored size of the project's latest save",
     description:
-      'Logical content size per category (code, sprites, flags, map, sound, palette) ' +
-      'computed from the decoded game document, compared against the publishing budget.',
+      'Bytes of the latest saved game document as stored, compared against the publishing budget.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({
     status: 200,
-    description: 'Size breakdown',
+    description: 'Stored size and budget',
     type: ProjectSizeDto,
   })
   @ApiResponse({ status: 403, description: 'Forbidden' })
