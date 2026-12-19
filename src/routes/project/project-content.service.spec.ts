@@ -448,7 +448,7 @@ describe('ProjectContentService', () => {
       expect(s3ServiceMock.uploadFile).toHaveBeenCalledTimes(1);
       expect(prismaMock.project.update).toHaveBeenCalledWith({
         where: { id: uuidOf(1) },
-        data: { contentSizeTotal: blob.byteLength },
+        data: { contentBytes: blob.byteLength },
       });
     });
 
@@ -466,7 +466,7 @@ describe('ProjectContentService', () => {
     });
 
     it('returns the stored size without touching S3', async () => {
-      prismaMock.project.findUnique.mockResolvedValue({ contentSizeTotal: 5 });
+      prismaMock.project.findUnique.mockResolvedValue({ contentBytes: 5 });
 
       const result = await service.getContentSize(uuidOf(1));
 
@@ -482,7 +482,7 @@ describe('ProjectContentService', () => {
 
     it('says a project over the cap is not within the budget', async () => {
       prismaMock.project.findUnique.mockResolvedValue({
-        contentSizeTotal: PROJECT_CONTENT_MAX_BYTES + 1,
+        contentBytes: PROJECT_CONTENT_MAX_BYTES + 1,
       });
 
       const result = await service.getContentSize(uuidOf(1));
@@ -491,7 +491,7 @@ describe('ProjectContentService', () => {
     });
 
     it('reads the size of the latest save from the store when it is missing, without downloading it', async () => {
-      prismaMock.project.findUnique.mockResolvedValue({ contentSizeTotal: null });
+      prismaMock.project.findUnique.mockResolvedValue({ contentBytes: null });
       prismaMock.project.update.mockResolvedValue({});
       s3ServiceMock.listObjects.mockResolvedValue([
         { Key: `save/${uuidOf(1)}/100`, LastModified: new Date(100) },
@@ -506,7 +506,7 @@ describe('ProjectContentService', () => {
       expect(s3ServiceMock.downloadFile).not.toHaveBeenCalled();
       expect(prismaMock.project.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({ contentSizeTotal: 7 }),
+          data: expect.objectContaining({ contentBytes: 7 }),
         }),
       );
     });
@@ -531,7 +531,7 @@ describe('ProjectContentService', () => {
 
       expect(prismaMock.project.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({ contentSizeTotal: 7, updatedAt }),
+          data: expect.objectContaining({ contentBytes: 7, updatedAt }),
         }),
       );
     });

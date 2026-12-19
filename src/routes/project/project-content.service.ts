@@ -140,7 +140,7 @@ export class ProjectContentService {
     await this.prisma.project.update({
       where: { id: projectId },
       data: {
-        contentSizeTotal: contentBytes,
+        contentBytes,
         ...(unedited ? keepEditTime(unedited) : {}),
       },
     });
@@ -276,9 +276,9 @@ export class ProjectContentService {
   /** Returns the stored size, reading it from the latest save if missing. */
   async getContentSize(projectId: string): Promise<ProjectSize> {
     const project = await this.projectService.requireProject(projectId, {
-      contentSizeTotal: true,
+      contentBytes: true,
     });
-    const contentBytes = project.contentSizeTotal ?? (await this.recomputeContentSize(projectId));
+    const contentBytes = project.contentBytes ?? (await this.recomputeContentSize(projectId));
 
     return {
       projectId,
@@ -316,7 +316,7 @@ export class ProjectContentService {
   /** Projects whose stored size has never been read (oldest first). */
   async findProjectsWithoutContentSize(limit: number): Promise<string[]> {
     const projects = await this.prisma.project.findMany({
-      where: { contentSizeTotal: null },
+      where: { contentBytes: null },
       select: { id: true },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       take: limit,

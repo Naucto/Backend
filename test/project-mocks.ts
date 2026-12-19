@@ -58,7 +58,7 @@ export const aProject = (overrides: Partial<ProjectWithPeople> = {}): ProjectWit
   releaseRevision: 0,
   releaseContentHash: null,
   forkedFromId: null,
-  contentSizeTotal: null,
+  contentBytes: null,
   creator: { id: uuidOf(42), username: 'creatorUser' },
   collaborators: [{ id: uuidOf(1), username: 'user1' }],
   ...overrides,
