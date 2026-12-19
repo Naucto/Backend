@@ -259,6 +259,16 @@ describe('ProjectContentService', () => {
       expect(s3ServiceMock.uploadFile).toHaveBeenCalledTimes(1);
     });
 
+    it('stores a save as bytes, whatever type its uploader declared', async () => {
+      saves([]);
+
+      await service.save(uuidOf(1), { ...file, mimetype: 'text/html' });
+
+      expect(s3ServiceMock.uploadFile).toHaveBeenCalledWith(
+        expect.objectContaining({ contentType: 'application/octet-stream' }),
+      );
+    });
+
     it('refuses a blob that is not a game document before storing it', async () => {
       saves([]);
 
@@ -580,6 +590,27 @@ describe('ProjectContentService', () => {
       ).toEqual([`checkpoint/${uuidOf(1)}/release 1`, `checkpoint/${uuidOf(1)}/release 2`]);
     });
 
+    it('stores the release and its version as bytes, whatever type the save was kept as', async () => {
+      const game = encodeGame(3);
+      mockPublishable(game);
+      s3ServiceMock.downloadFile.mockResolvedValue({
+        body: Readable.from(game),
+        contentType: 'text/html',
+        contentLength: game.byteLength,
+      });
+
+      await service.publish(uuidOf(1), uuidOf(9));
+
+      const types = s3ServiceMock.uploadFile.mock.calls.map(([args]) => {
+        const upload = args as { keyName: string; contentType?: string };
+        return [upload.keyName, upload.contentType];
+      });
+      expect(types).toEqual([
+        [`release/${uuidOf(1)}`, 'application/octet-stream'],
+        [`checkpoint/${uuidOf(1)}/release 1`, 'application/octet-stream'],
+      ]);
+    });
+
     it('names the release with the bytes it released, not a save made since', async () => {
       // Each encoding draws its own Yjs client id, whose length varies: compare with this one.
       const released = encodeGame(3);
@@ -743,10 +774,12 @@ describe('ProjectContentService', () => {
 
       await service.copyToWithheld(uuidOf(1));
 
-      expect(s3ServiceMock.uploadFile.mock.calls.map(([upload]) => upload.keyName)).toEqual([
-        `withheld/${uuidOf(1)}/release`,
-        `withheld/${uuidOf(1)}/cover`,
-        `withheld/${uuidOf(1)}/clip`,
+      expect(
+        s3ServiceMock.uploadFile.mock.calls.map(([upload]) => [upload.keyName, upload.contentType]),
+      ).toEqual([
+        [`withheld/${uuidOf(1)}/release`, 'application/octet-stream'],
+        [`withheld/${uuidOf(1)}/cover`, undefined],
+        [`withheld/${uuidOf(1)}/clip`, undefined],
       ]);
       expect(s3ServiceMock.setObjectPublicRead).not.toHaveBeenCalled();
     });
@@ -770,7 +803,11 @@ describe('ProjectContentService', () => {
       });
 
       expect(s3ServiceMock.uploadFile).toHaveBeenCalledWith(
-        expect.objectContaining({ keyName: `release/${uuidOf(1)}`, cacheControl: 'no-cache' }),
+        expect.objectContaining({
+          keyName: `release/${uuidOf(1)}`,
+          cacheControl: 'no-cache',
+          contentType: 'application/octet-stream',
+        }),
       );
       expect(s3ServiceMock.setObjectPublicRead.mock.calls).toEqual([
         [`release/${uuidOf(1)}`],

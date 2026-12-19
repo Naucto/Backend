@@ -196,6 +196,32 @@ describe('S3Service', () => {
       expect(mockS3.send).toHaveBeenCalledTimes(1);
     });
 
+    it('stores the type it is given in place of the one the file declares', async () => {
+      mockS3.send.mockResolvedValueOnce({});
+      const done = jest.fn().mockResolvedValue({});
+      (Upload as unknown as jest.Mock).mockImplementation(() => ({ done }));
+
+      await s3Service.uploadFile({
+        file: { ...multerFile, mimetype: 'text/html' },
+        keyName: `save/${uuidOf(1)}/1`,
+        contentType: 'application/octet-stream',
+      });
+      await s3Service.uploadFile({
+        file: { body: Readable.from(['content']), contentType: 'text/html' },
+        keyName: `release/${uuidOf(1)}`,
+        contentType: 'application/octet-stream',
+      });
+
+      expect(PutObjectCommand).toHaveBeenCalledWith(
+        expect.objectContaining({ ContentType: 'application/octet-stream' }),
+      );
+      expect(Upload).toHaveBeenCalledWith(
+        expect.objectContaining({
+          params: expect.objectContaining({ ContentType: 'application/octet-stream' }),
+        }),
+      );
+    });
+
     it('names the key in the failure of a buffered upload', async () => {
       mockS3.send.mockRejectedValueOnce(new Error('Access Denied'));
 

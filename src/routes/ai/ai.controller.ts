@@ -35,6 +35,7 @@ import { RequestFromAssistant, RequestWithUser } from '../../auth/auth.types';
 import { ProjectCollaboratorGuard } from '../../auth/guards/project.guard';
 import { ParseIdPipe } from '../../common/pipes/parse-id.pipe';
 import { GameBlobsUpload } from '../project/game-blob-upload.decorator';
+import { GAME_CONTENT_TYPE } from '../project/project-content.service';
 import { DownloadedFile } from '../s3/s3.interface';
 import { AiService, AiTokenError } from './ai.service';
 import { AiProvenanceService } from './ai-provenance.service';
@@ -79,7 +80,8 @@ async function sendState(
   headers: Record<string, string> = {},
 ): Promise<void> {
   res.set({
-    'Content-Type': 'application/octet-stream',
+    'Content-Type': GAME_CONTENT_TYPE,
+    'X-Content-Type-Options': 'nosniff',
     'Content-Length': String(file.contentLength),
     'Cache-Control': 'no-store',
     ...headers,

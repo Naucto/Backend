@@ -32,7 +32,7 @@ import { SignedUrlResponseDto } from './dto/project-response.dto';
 import { ProjectCheckpointsResponseDto, ProjectVersionsResponseDto } from './dto/project-saves.dto';
 import { ProjectLimitsDto, ProjectSizeDto, ProjectTooLargeDto } from './dto/project-size.dto';
 import { GameBlobUpload, REQUIRED_GAME_BLOB } from './game-blob-upload.decorator';
-import { ProjectContentService } from './project-content.service';
+import { GAME_CONTENT_TYPE, ProjectContentService } from './project-content.service';
 import { ProjectId } from './project-id.decorator';
 
 @ApiTags('projects')
@@ -44,8 +44,9 @@ export class ProjectContentController {
   private readonly logger = new Logger(ProjectContentController.name);
 
   /**
-   * Streams a stored file as the response. A missing object answers 404; once the body has started
-   * a failure can only close the connection, the status line being already sent.
+   * Streams a stored game document as the response, as bytes whatever type the store kept, and
+   * never sniffed into a page. A missing object answers 404; once the body has started a failure
+   * can only close the connection, the status line being already sent.
    */
   private async sendFile(
     res: Response,
@@ -63,7 +64,8 @@ export class ProjectContentController {
     }
 
     res.set({
-      'Content-Type': file.contentType,
+      'Content-Type': GAME_CONTENT_TYPE,
+      'X-Content-Type-Options': 'nosniff',
       'Content-Length': file.contentLength,
       ...headers,
     });

@@ -54,6 +54,12 @@ export type ProjectSize = {
   withinBudget: boolean;
 };
 
+/**
+ * A game document is opaque bytes, whatever type its uploader declared: it is stored and served as
+ * such, so no browser ever renders a save or a release as a page of the site.
+ */
+export const GAME_CONTENT_TYPE = 'application/octet-stream';
+
 // The release sits at one key for the life of the game and the player fetches it straight from
 // the edge, so every copy on the way has to ask before serving what it kept.
 const RELEASE_CACHE_CONTROL = 'no-cache';
@@ -244,6 +250,7 @@ export class ProjectContentService {
     await this.s3Service.uploadFile({
       file,
       keyName: projectKeys.save(projectId, slot),
+      contentType: GAME_CONTENT_TYPE,
     });
     if (slot !== newest?.name) {
       await this.keepWithinCap(projectId);
@@ -262,6 +269,7 @@ export class ProjectContentService {
     await this.s3Service.uploadFile({
       file: releaseContent,
       keyName: projectKeys.save(targetProjectId, String(Date.now())),
+      contentType: GAME_CONTENT_TYPE,
     });
   }
 
@@ -346,7 +354,11 @@ export class ProjectContentService {
     file: DownloadedFile,
     existing: ProjectSave[],
   ): Promise<void> {
-    await this.s3Service.uploadFile({ file, keyName: projectKeys.checkpoint(projectId, name) });
+    await this.s3Service.uploadFile({
+      file,
+      keyName: projectKeys.checkpoint(projectId, name),
+      contentType: GAME_CONTENT_TYPE,
+    });
     if (!existing.some((checkpoint) => checkpoint.name === name)) {
       await this.keepWithinCap(projectId);
     }
@@ -381,6 +393,7 @@ export class ProjectContentService {
       file: file,
       keyName: releaseKey,
       cacheControl: RELEASE_CACHE_CONTROL,
+      contentType: GAME_CONTENT_TYPE,
     });
     await this.s3Service.setObjectPublicRead(releaseKey);
 
@@ -594,7 +607,7 @@ export class ProjectContentService {
   /** Copies one object when it exists, and says whether it did. */
   private async copy(
     from: string,
-    target: { key: string; cacheControl?: string; publicRead?: boolean },
+    target: { key: string; cacheControl?: string; contentType?: string; publicRead?: boolean },
   ): Promise<boolean> {
     if (!(await this.s3Service.fileExists(from))) {
       return false;
@@ -603,6 +616,7 @@ export class ProjectContentService {
       file: await this.s3Service.downloadFile({ key: from }),
       keyName: target.key,
       ...(target.cacheControl ? { cacheControl: target.cacheControl } : {}),
+      ...(target.contentType ? { contentType: target.contentType } : {}),
     });
     if (target.publicRead) {
       await this.s3Service.setObjectPublicRead(target.key);
@@ -618,6 +632,7 @@ export class ProjectContentService {
   async copyToWithheld(projectId: string): Promise<void> {
     await this.copy(projectKeys.release(projectId), {
       key: projectKeys.withheldRelease(projectId),
+      contentType: GAME_CONTENT_TYPE,
     });
     await this.copy(projectKeys.cover(projectId), { key: projectKeys.withheldCover(projectId) });
     await this.copy(projectKeys.clip(projectId), { key: projectKeys.withheldClip(projectId) });
@@ -639,6 +654,7 @@ export class ProjectContentService {
     await this.copy(projectKeys.withheldRelease(projectId), {
       key: projectKeys.release(projectId),
       cacheControl: RELEASE_CACHE_CONTROL,
+      contentType: GAME_CONTENT_TYPE,
       publicRead: true,
     });
     const cover = projectKeys.cover(projectId);
