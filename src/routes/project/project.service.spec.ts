@@ -374,38 +374,6 @@ describe('ProjectService', () => {
       );
     });
 
-    it('stores the palette of the game in lower case, in the order given', async () => {
-      prismaMock.project.findUnique.mockResolvedValue(draft);
-      prismaMock.project.update.mockResolvedValue(draft);
-
-      await service.update(uuidOf(1), { ...updateDto, palette: ['#FAFDFF', '#16171a'] });
-
-      expect(prismaMock.project.update).toHaveBeenCalledWith({
-        where: { id: uuidOf(1) },
-        data: { ...updateDto, palette: ['#fafdff', '#16171a'] },
-        omit: { legacyId: true },
-      });
-    });
-
-    it('leaves the palette alone when the update does not name it, and empties it when asked', async () => {
-      prismaMock.project.findUnique.mockResolvedValue(draft);
-      prismaMock.project.update.mockResolvedValue(draft);
-
-      await service.update(uuidOf(1), updateDto);
-      await service.update(uuidOf(1), { ...updateDto, palette: [] });
-
-      expect(prismaMock.project.update).toHaveBeenNthCalledWith(1, {
-        where: { id: uuidOf(1) },
-        data: updateDto,
-        omit: { legacyId: true },
-      });
-      expect(prismaMock.project.update).toHaveBeenNthCalledWith(2, {
-        where: { id: uuidOf(1) },
-        data: { ...updateDto, palette: [] },
-        omit: { legacyId: true },
-      });
-    });
-
     it('should throw NotFoundException if project does not exist', async () => {
       prismaMock.project.findUnique.mockResolvedValue(null);
 

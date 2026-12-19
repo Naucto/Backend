@@ -283,9 +283,6 @@ export class ProjectService {
       data: {
         ...updateProjectDto,
         ...(updateProjectDto.tags ? { tags: normalizeTags(updateProjectDto.tags) } : {}),
-        ...(updateProjectDto.palette
-          ? { palette: updateProjectDto.palette.map((colour) => colour.toLowerCase()) }
-          : {}),
       },
       omit: WITHOUT_LEGACY_ID,
     });

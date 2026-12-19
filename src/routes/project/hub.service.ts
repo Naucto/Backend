@@ -607,7 +607,6 @@ export class HubService {
       publishedShortDesc: true,
       publishedLongDesc: true,
       publishedTags: true,
-      palette: true,
     });
 
     if (!sourceProject.publishedAt) {
@@ -634,7 +633,6 @@ export class HubService {
         shortDesc: shown.shortDesc,
         longDesc: shown.longDesc,
         tags: shown.tags,
-        palette: sourceProject.palette,
         forkedFrom: { connect: { id: sourceProjectId } },
         creator: { connect: { id: userId } },
         collaborators: { connect: [{ id: userId }] },
