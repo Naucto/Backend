@@ -34,7 +34,6 @@ export const aProject = (overrides: Partial<ProjectWithPeople> = {}): ProjectWit
   publishedShortDesc: null,
   publishedLongDesc: null,
   publishedTags: [],
-  palette: [],
   aiCategories: [],
   status: ProjectStatus.IN_PROGRESS,
   iconUrl: null,

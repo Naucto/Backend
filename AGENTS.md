@@ -570,10 +570,6 @@ on the client side only: the routes answer whatever the flag says.
   `#rrggbb`; no style means the client derives a colour from the project id. A withheld game takes
   no new cover, clip or disk and does not give its clip up (`PROJECT_HIDDEN`), and a suspended
   account sets none of the three.
-- `Project.palette` mirrors the palette of the game's content, written by the editor through
-  `PUT /projects/:id` as the name and the tags are, so a client can draw with the game's colours
-  without the engine. It is live as well, travels with project and release answers but not with
-  hub cards, and a fork starts with its source's.
 
 **Collections** (`src/routes/collections/`), a person's lists of games:
 
