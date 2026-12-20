@@ -1,5 +1,6 @@
 import { uuidOf } from '../../../test/uuid';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ProjectService } from '../project/project.service';
 import { AnalyticsErasureService } from './analytics-erasure.service';
 import { UserAnalyticsService } from './user-analytics.service';
 
@@ -18,18 +19,27 @@ describe('UserAnalyticsService', () => {
     project: { findMany: jest.fn() },
   };
   const erasure = { erase: jest.fn() };
+  const projects = { lookOf: jest.fn() };
+  const creator = { id: uuidOf(3), username: 'maker' };
+  const disk = { color: '#ff8426', finish: 'gloss' };
   let service: UserAnalyticsService;
 
   beforeEach(() => {
     jest.clearAllMocks();
     prisma.analyticsVisitor.findMany.mockResolvedValue([{ id: 'v1' }]);
     prisma.project.findMany.mockResolvedValue([
-      { id: uuidOf(7), name: 'Draft', publishedName: 'Game' },
+      { id: uuidOf(7), name: 'Draft', publishedName: 'Game', creator },
     ]);
+    projects.lookOf.mockReturnValue({
+      coverUrl: 'https://cdn.example.com/cover?v=1',
+      clipUrl: 'https://cdn.example.com/clip?v=1',
+      disk,
+    });
     prisma.analyticsUserDaily.findFirst.mockResolvedValue(null);
     service = new UserAnalyticsService(
       prisma as unknown as PrismaService,
       erasure as unknown as AnalyticsErasureService,
+      projects as unknown as ProjectService,
     );
   });
 
@@ -67,11 +77,40 @@ describe('UserAnalyticsService', () => {
         lastActiveAt: '2026-10-07T20:00:00.000Z',
         lastActiveIsExact: true,
       });
-      expect(summary.topGames[0]).toEqual({
+      expect(summary.topGames[0]).toMatchObject({
         releaseId: uuidOf(7),
         name: 'Game',
         plays: 3,
         playtimeMs: 90_000,
+      });
+    });
+
+    it('draws a game as the hub does: its creator, its cover and its disk, and no clip', async () => {
+      const summary = await service.summary(uuidOf(5), NOW);
+
+      expect(summary.topGames[0]).toEqual({
+        releaseId: uuidOf(7),
+        name: 'Game',
+        creator,
+        coverUrl: 'https://cdn.example.com/cover?v=1',
+        disk,
+        plays: 3,
+        playtimeMs: 90_000,
+      });
+      expect(projects.lookOf).toHaveBeenCalledWith(expect.objectContaining({ id: uuidOf(7) }));
+    });
+
+    it('answers a game since deleted by its id and its counts alone', async () => {
+      const summary = await service.summary(uuidOf(5), NOW);
+
+      expect(summary.topGames[1]).toEqual({
+        releaseId: uuidOf(8),
+        name: null,
+        creator: null,
+        coverUrl: null,
+        disk: null,
+        plays: 1,
+        playtimeMs: 10_000,
       });
     });
 

@@ -2,6 +2,9 @@ import { Injectable } from '@nestjs/common';
 
 import { NO_RELEASE_ID } from '../../common/ids';
 import { PrismaService } from '../../prisma/prisma.service';
+import { hubName } from '../project/hub-fields';
+import { ProjectService } from '../project/project.service';
+import { CREATOR_SELECT } from '../project/project-select';
 import {
   AnalyticsErasureService,
   releaseViewKeyOfUser,
@@ -11,6 +14,7 @@ import { utcDay } from './analytics-time';
 import {
   UserAnalyticsEraseResponseDto,
   UserAnalyticsExportDto,
+  UserAnalyticsGameDto,
   UserAnalyticsSummaryDto,
 } from './dto/user-analytics.dto';
 
@@ -22,6 +26,11 @@ interface GameTotal {
   playtimeMs: number;
 }
 
+/** What the summary says of a game beside its counts, all null once the game is gone. */
+type PlayedGame = Pick<UserAnalyticsGameDto, 'name' | 'creator' | 'coverUrl' | 'disk'>;
+
+const GONE: PlayedGame = { name: null, creator: null, coverUrl: null, disk: null };
+
 /**
  * What analytics holds about one account: a summary for its settings and the admin panel, a full
  * export, and erasure. The history projected from final days is combined with the raw activity of
@@ -32,6 +41,7 @@ export class UserAnalyticsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly erasure: AnalyticsErasureService,
+    private readonly projects: ProjectService,
   ) {}
 
   async summary(userId: string, now = new Date()): Promise<UserAnalyticsSummaryDto> {
@@ -81,7 +91,7 @@ export class UserAnalyticsService {
         });
 
     const top = [...games].sort((a, b) => b.playtimeMs - a.playtimeMs).slice(0, TOP_GAMES);
-    const names = await this.namesOf(top.map((game) => game.releaseId));
+    const played = await this.playedGames(top.map((game) => game.releaseId));
     return {
       tracked: visitors.length > 0,
       linkedBrowsers: visitors.length,
@@ -96,7 +106,7 @@ export class UserAnalyticsService {
       gamesPlayed: games.filter((game) => game.plays > 0 || game.playtimeMs > 0).length,
       topGames: top.map((game) => ({
         releaseId: game.releaseId,
-        name: names.get(game.releaseId) ?? null,
+        ...(played.get(game.releaseId) ?? GONE),
         plays: game.plays,
         playtimeMs: game.playtimeMs,
       })),
@@ -226,14 +236,32 @@ export class UserAnalyticsService {
     return { erasedBrowsers: await this.erasure.erase(userId) };
   }
 
-  private async namesOf(releaseIds: string[]): Promise<Map<string, string>> {
+  /** How each game still there is named and drawn, as a card of the hub would show it. */
+  private async playedGames(releaseIds: string[]): Promise<Map<string, PlayedGame>> {
     if (releaseIds.length === 0) {
       return new Map();
     }
     const projects = await this.prisma.project.findMany({
       where: { id: { in: releaseIds } },
-      select: { id: true, name: true, publishedName: true },
+      select: {
+        id: true,
+        name: true,
+        publishedName: true,
+        iconUrl: true,
+        coverVersion: true,
+        clipVersion: true,
+        diskColor: true,
+        diskFinish: true,
+        diskColor2: true,
+        diskGradDir: true,
+        creator: { select: CREATOR_SELECT },
+      },
     });
-    return new Map(projects.map((project) => [project.id, project.publishedName ?? project.name]));
+    return new Map(
+      projects.map((project) => {
+        const { coverUrl, disk } = this.projects.lookOf(project);
+        return [project.id, { name: hubName(project), creator: project.creator, coverUrl, disk }];
+      }),
+    );
   }
 }

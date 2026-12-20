@@ -3,6 +3,7 @@ import { ThrottlerModule } from '@nestjs/throttler';
 
 import { PresenceModule } from '../../presence/presence.module';
 import { FeaturesModule } from '../features/features.module';
+import { ProjectModule } from '../project/project.module';
 import { AdminAnalyticsController } from './admin-analytics.controller';
 import { AnalyticsCoreModule } from './analytics-core.module';
 import { AnalyticsFinalizeService } from './analytics-finalize.service';
@@ -27,6 +28,7 @@ import { UserAnalyticsService } from './user-analytics.service';
     AnalyticsCoreModule,
     FeaturesModule,
     PresenceModule,
+    ProjectModule,
     ThrottlerModule.forRoot({ throttlers: ANALYTICS_THROTTLERS }),
   ],
   controllers: [

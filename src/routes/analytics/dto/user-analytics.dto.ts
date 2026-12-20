@@ -1,5 +1,8 @@
 import { ApiProperty } from '@nestjs/swagger';
 
+import { DiskStyleDto } from '../../project/dto/disk-style.dto';
+import { UserBasicInfoDto } from '../../project/dto/project-response.dto';
+
 export class UserAnalyticsTotalsDto {
   @ApiProperty({ description: 'Games started, a restart counting as a new play' }) plays!: number;
   @ApiProperty({ description: 'Time games ran in a visible tab' }) playtimeMs!: number;
@@ -9,6 +12,26 @@ export class UserAnalyticsGameDto {
   @ApiProperty({ format: 'uuid' }) releaseId!: string;
   @ApiProperty({ type: String, nullable: true, description: 'Null for a game since deleted' })
   name!: string | null;
+  @ApiProperty({
+    type: UserBasicInfoDto,
+    nullable: true,
+    description: 'Who made it. Null for a game since deleted',
+  })
+  creator!: UserBasicInfoDto | null;
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'Address of the cover, usable as is: it changes when the cover does. Null without a cover, or for a game since deleted',
+  })
+  coverUrl!: string | null;
+  @ApiProperty({
+    type: DiskStyleDto,
+    nullable: true,
+    description:
+      'The disk its author chose. Null when none was chosen, a client then deriving a colour from the id, or for a game since deleted',
+  })
+  disk!: DiskStyleDto | null;
   @ApiProperty() plays!: number;
   @ApiProperty() playtimeMs!: number;
 }

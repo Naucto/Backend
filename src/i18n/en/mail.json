@@ -9,7 +9,6 @@
     "subject": "Confirm your email address",
     "preheader": "One last step: confirm your email to save, publish and play with friends.",
     "tag": "Welcome",
-    "eyebrow": "Verification",
     "heading": "Confirm your email address",
     "intro": "Hi {name}, thanks for signing up. Confirm your email address to save, publish and play with friends.",
     "action": "Confirm my email",
@@ -20,7 +19,6 @@
     "subject": "Reset your password",
     "preheader": "Choose a new password for your Naucto account.",
     "tag": "Security",
-    "eyebrow": "Password reset",
     "heading": "Reset your password",
     "intro": "Hi {name}, someone asked to reset the password of your account. Choose a new one with the button below.",
     "action": "Choose a new password",
@@ -29,8 +27,7 @@
   },
   "notification": {
     "tag": "Notification",
-    "eyebrow": "Activity",
     "action": "Open Naucto",
-    "settings": "You can stop these emails in Settings → Account."
+    "settings": "You can stop these emails in your settings, under Account."
   }
 }
