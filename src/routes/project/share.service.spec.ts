@@ -124,6 +124,51 @@ describe('ShareService', () => {
     });
   });
 
+  describe('oembed', () => {
+    it('frames a game named by its page or its frame, no larger than the room given', async () => {
+      hub.fetchRelease.mockResolvedValue(release());
+
+      const answer = await service.oembed({
+        url: `https://naucto.net/embed/${GAME.toUpperCase()}`,
+        maxWidth: 400,
+      });
+
+      expect(hub.fetchRelease).toHaveBeenCalledWith(GAME);
+      expect(answer).toMatchObject({
+        type: 'rich',
+        title: 'Space <Cat>',
+        author_name: 'theo',
+        author_url: 'https://naucto.net/u/theo',
+        provider_url: 'https://naucto.net',
+        width: 400,
+        height: 440,
+        thumbnail_url: 'https://cdn.example/projects/c/image?v=1',
+      });
+      expect(answer.html).toContain(`src="https://naucto.net/embed/${GAME}"`);
+      expect(answer.html).toContain('title="Space &lt;Cat&gt;"');
+    });
+
+    it('knows no address but a game of the web app', async () => {
+      for (const url of [
+        'not a url',
+        `https://evil.example/play/${GAME}`,
+        'https://naucto.net/hub',
+        `https://naucto.net/edit/${GAME}`,
+      ]) {
+        await expect(service.oembed({ url })).rejects.toBeInstanceOf(NotFoundException);
+      }
+      expect(hub.fetchRelease).not.toHaveBeenCalled();
+    });
+
+    it('is offered by the preview page', async () => {
+      hub.fetchRelease.mockResolvedValue(release());
+      const page = await service.gamePreview(GAME);
+      expect(page).toContain(
+        `<link rel="alternate" type="application/json+oembed" href="https://naucto.net/oembed?url=https%3A%2F%2Fnaucto.net%2Fplay%2F${GAME}&amp;format=json"`,
+      );
+    });
+  });
+
   describe('gamesSitemap', () => {
     it('lists the games on the hub at their address, with their last release', async () => {
       prisma.project.findMany.mockResolvedValue([

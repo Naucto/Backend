@@ -1,4 +1,4 @@
-import { ExecutionContext, HttpStatus, INestApplication } from '@nestjs/common';
+import { ExecutionContext, HttpStatus, INestApplication, ValidationPipe } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
@@ -12,7 +12,7 @@ const GAME = uuidOf(3);
 
 describe('share routes', () => {
   let app: INestApplication;
-  const share = { gamePreview: jest.fn(), gamesSitemap: jest.fn() };
+  const share = { gamePreview: jest.fn(), gamesSitemap: jest.fn(), oembed: jest.fn() };
   const http = (): ReturnType<typeof request> => request(app.getHttpServer());
 
   beforeEach(async () => {
@@ -28,6 +28,10 @@ describe('share routes', () => {
       ],
     }).compile();
     app = module.createNestApplication({ logger: false });
+    // As main.ts sets it, so the query is validated and its numbers parsed.
+    app.useGlobalPipes(
+      new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
+    );
     await app.init();
   });
 
@@ -62,5 +66,20 @@ describe('share routes', () => {
     expect(response.status).toBe(HttpStatus.OK);
     expect(response.headers['content-type']).toMatch(/^application\/xml/);
     expect(response.text).toBe('<?xml version="1.0"?><urlset/>');
+  });
+
+  it('answers oEmbed in JSON for the room the consumer has, and refuses XML', async () => {
+    share.oembed.mockResolvedValue({ version: '1.0', type: 'rich' });
+    const url = `https://naucto.net/play/${GAME}`;
+
+    const response = await http().get('/share/oembed').query({ url, maxwidth: '400' });
+
+    expect(response.status).toBe(HttpStatus.OK);
+    expect(response.body).toEqual({ version: '1.0', type: 'rich' });
+    expect(share.oembed).toHaveBeenCalledWith({ url, maxWidth: 400, maxHeight: undefined });
+
+    const xml = await http().get('/share/oembed').query({ url, format: 'xml' });
+    expect(xml.status).toBe(HttpStatus.NOT_IMPLEMENTED);
+    expect((await http().get('/share/oembed')).status).toBe(HttpStatus.BAD_REQUEST);
   });
 });

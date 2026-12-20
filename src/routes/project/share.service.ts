@@ -1,15 +1,33 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 
 import { siteUrls } from '../../common/site-urls';
 import { PrismaService } from '../../prisma/prisma.service';
 import { readImageSize } from '../../util/image-size';
 import { S3Service } from '../s3/s3.service';
+import { OembedDto } from './dto/oembed.dto';
 import { HubService } from './hub.service';
 import { projectKeys } from './project-keys';
 import { PUBLISHED } from './project-select';
 
 /** What one sitemap file may list, by the sitemaps.org protocol. */
 const SITEMAP_MAX_URLS = 50_000;
+
+/** The frame oEmbed offers: the console's screen at twice its size, with the game's name over it. */
+const EMBED_WIDTH = 640;
+const EMBED_HEIGHT = 440;
+
+/** How long a consumer of oEmbed may keep an answer, in seconds. */
+const OEMBED_CACHE_SECONDS = 3600;
+
+/** A page of a game on the web app, or its frame: the two addresses oEmbed is asked about. */
+const GAME_PATH = /^\/(?:play|embed)\/([0-9a-f-]{36})\/?$/i;
+
+/** What a consumer of oEmbed asks about: a page of the web app, and the room it has. */
+export interface OembedRequest {
+  url: string;
+  maxWidth?: number | undefined;
+  maxHeight?: number | undefined;
+}
 
 /** Where a PNG, GIF or WebP states its size, and where nearly every JPEG does. */
 const IMAGE_HEADER_BYTES = 64 * 1024;
@@ -21,6 +39,23 @@ const ENTITIES: Record<string, string> = {
   '"': '&quot;',
   "'": '&#39;',
 };
+
+/** The id of the game a page of the web app shows, or null for any other address. */
+function gameIdOf(url: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  const match = GAME_PATH.exec(parsed.pathname);
+  const id = match?.[1]?.toLowerCase();
+  // Only the web app's own pages: the id must name a game there, at the origin it is served from.
+  if (!id || parsed.origin !== new URL(siteUrls.play(id)).origin) {
+    return null;
+  }
+  return id;
+}
 
 /** Text and addresses as they may stand in an attribute or between tags of HTML or XML. */
 const escape = (text: string): string => text.replace(/[&<>"']/g, (char) => ENTITIES[char]!);
@@ -113,6 +148,7 @@ export class ShareService {
 <meta charset="utf-8">
 <title>${escape(release.name)} — Naucto</title>
 <link rel="canonical" href="${escape(address)}">
+<link rel="alternate" type="application/json+oembed" href="${escape(siteUrls.oembed(address))}" title="${escape(release.name)}">
 ${head}
 </head>
 <body>
@@ -122,6 +158,36 @@ ${head}
 </body>
 </html>
 `;
+  }
+
+  /**
+   * A game as a frame another site shows, by the oEmbed protocol: the iframe of its /embed/ page,
+   * no larger than the consumer has room for. A 404 for an address that names no game of the web
+   * app, and what the hub answers for a game that is not on it.
+   */
+  async oembed({ url, maxWidth, maxHeight }: OembedRequest): Promise<OembedDto> {
+    const projectId = gameIdOf(url);
+    if (!projectId) {
+      throw new NotFoundException('Not the address of a game on Naucto');
+    }
+    const release = await this.hubService.fetchRelease(projectId);
+    const width = Math.min(EMBED_WIDTH, maxWidth ?? EMBED_WIDTH);
+    const height = Math.min(EMBED_HEIGHT, maxHeight ?? EMBED_HEIGHT);
+
+    return {
+      version: '1.0',
+      type: 'rich',
+      provider_name: 'Naucto',
+      provider_url: new URL(siteUrls.play(release.id)).origin,
+      title: release.name,
+      author_name: release.creator.username,
+      author_url: siteUrls.profile(release.creator.username),
+      html: `<iframe src="${escape(siteUrls.embed(release.id))}" title="${escape(release.name)}" width="${String(width)}" height="${String(height)}" frameborder="0" allow="fullscreen; gamepad; autoplay" allowfullscreen></iframe>`,
+      width,
+      height,
+      ...(release.coverUrl ? { thumbnail_url: release.coverUrl } : {}),
+      cache_age: OEMBED_CACHE_SECONDS,
+    };
   }
 
   /** The address of every game on the hub, the latest released first, for search engines. */
