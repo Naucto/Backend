@@ -64,12 +64,12 @@ export class ProjectTooLargeDto {
   code!: string;
 
   @ApiProperty({
-    example: `Project content is 1300000 bytes, above the ${PROJECT_CONTENT_MAX_BYTES} bytes limit`,
+    example: `Project content is 4300000 bytes, above the ${PROJECT_CONTENT_MAX_BYTES} bytes limit`,
   })
   message!: string;
 
   @ApiProperty({
-    example: 1300000,
+    example: 4300000,
     description: 'Size (bytes) of the stored game document that was refused',
   })
   contentBytes!: number;

@@ -540,8 +540,8 @@ describe('ProjectContentService', () => {
       });
     });
 
-    it('caps a released game at 1.2 MiB of stored bytes', () => {
-      expect(PROJECT_CONTENT_MAX_BYTES).toBe(1_258_291);
+    it('caps a released game at 4 MiB of stored bytes', () => {
+      expect(PROJECT_CONTENT_MAX_BYTES).toBe(4_194_304);
     });
 
     it('stores the size of the uploaded document when saving, whatever it holds', async () => {
