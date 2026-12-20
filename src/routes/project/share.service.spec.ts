@@ -1,0 +1,122 @@
+import { NotFoundException } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+
+import { withEnv } from '../../../test/env';
+import { uuidOf } from '../../../test/uuid';
+import { PrismaService } from '../../prisma/prisma.service';
+import { S3Service } from '../s3/s3.service';
+import { HubService } from './hub.service';
+import { ShareService } from './share.service';
+
+const GAME = uuidOf(3);
+
+describe('ShareService', () => {
+  let service: ShareService;
+  const prisma = { project: { findMany: jest.fn() } };
+  const s3 = { getFileMetadataOrNull: jest.fn() };
+  const hub = { fetchRelease: jest.fn() };
+
+  const release = (fields: Record<string, unknown> = {}): Record<string, unknown> => ({
+    id: GAME,
+    name: 'Space <Cat>',
+    shortDesc: 'Meow in orbit',
+    longDesc: null,
+    coverUrl: 'https://cdn.example/projects/c/image?v=1',
+    clipUrl: null,
+    disk: null,
+    creator: { id: uuidOf(1), username: 'theo' },
+    ...fields,
+  });
+
+  /** The content of the tag `key` names, as the page writes it. */
+  const tag = (page: string, key: string): string | null =>
+    new RegExp(`<meta (?:name|property)="${key}" content="([^"]*)">`).exec(page)?.[1] ?? null;
+
+  beforeEach(async () => {
+    jest.resetAllMocks();
+    withEnv({ FRONTEND_URL: 'https://naucto.net' });
+    const module = await Test.createTestingModule({
+      providers: [
+        ShareService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: S3Service, useValue: s3 },
+        { provide: HubService, useValue: hub },
+      ],
+    }).compile();
+    service = module.get(ShareService);
+  });
+
+  describe('gamePreview', () => {
+    it('describes the game with its name, its description, its cover and its address', async () => {
+      hub.fetchRelease.mockResolvedValue(release());
+
+      const page = await service.gamePreview(GAME);
+
+      expect(hub.fetchRelease).toHaveBeenCalledWith(GAME);
+      expect(tag(page, 'og:title')).toBe('Space &lt;Cat&gt;');
+      expect(tag(page, 'og:description')).toBe('Meow in orbit');
+      expect(tag(page, 'og:image')).toBe('https://cdn.example/projects/c/image?v=1');
+      expect(tag(page, 'og:url')).toBe(`https://naucto.net/play/${GAME}`);
+      expect(tag(page, 'twitter:card')).toBe('summary_large_image');
+      expect(page).toContain('<title>Space &lt;Cat&gt; — Naucto</title>');
+      expect(page).not.toContain('<Cat>');
+      expect(tag(page, 'og:video')).toBeNull();
+    });
+
+    it('prefers the long description and falls back to who made it', async () => {
+      hub.fetchRelease.mockResolvedValueOnce(release({ longDesc: 'A long tale' }));
+      expect(tag(await service.gamePreview(GAME), 'og:description')).toBe('A long tale');
+
+      hub.fetchRelease.mockResolvedValueOnce(release({ shortDesc: '' }));
+      expect(tag(await service.gamePreview(GAME), 'og:description')).toContain('A game by theo');
+    });
+
+    it('offers the clip as a video of the type it is stored with', async () => {
+      hub.fetchRelease.mockResolvedValue(release({ clipUrl: 'https://cdn.example/clip?v=2' }));
+      s3.getFileMetadataOrNull.mockResolvedValue({ ContentType: 'video/webm;codecs=vp9' });
+
+      const page = await service.gamePreview(GAME);
+
+      expect(tag(page, 'og:type')).toBe('video.other');
+      expect(tag(page, 'og:video')).toBe('https://cdn.example/clip?v=2');
+      expect(tag(page, 'og:video:type')).toBe('video/webm');
+      expect(tag(page, 'og:video:width')).toBe('320');
+    });
+
+    it('colours the card with the disk and draws a small one without a cover', async () => {
+      hub.fetchRelease.mockResolvedValue(
+        release({ coverUrl: null, disk: { color: '#ff77a8', finish: 'MATTE' } }),
+      );
+
+      const page = await service.gamePreview(GAME);
+
+      expect(tag(page, 'theme-color')).toBe('#ff77a8');
+      expect(tag(page, 'twitter:card')).toBe('summary');
+      expect(tag(page, 'og:image')).toBeNull();
+    });
+
+    it('answers what the hub answers for a game that is not on it', async () => {
+      hub.fetchRelease.mockRejectedValue(new NotFoundException());
+
+      await expect(service.gamePreview(GAME)).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('gamesSitemap', () => {
+    it('lists the games on the hub at their address, with their last release', async () => {
+      prisma.project.findMany.mockResolvedValue([
+        { id: GAME, publishedAt: new Date('2026-12-19T21:04:00Z') },
+      ]);
+
+      const sitemap = await service.gamesSitemap();
+
+      expect(prisma.project.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ hiddenAt: null }) }),
+      );
+      expect(sitemap).toContain(
+        `<url><loc>https://naucto.net/play/${GAME}</loc><lastmod>2026-12-19T21:04:00.000Z</lastmod></url>`,
+      );
+      expect(sitemap.startsWith('<?xml version="1.0" encoding="UTF-8"?>')).toBe(true);
+    });
+  });
+});

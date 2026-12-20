@@ -76,6 +76,8 @@ import { ProjectController } from './routes/project/project.controller';
 import { ProjectService } from './routes/project/project.service';
 import { ProjectContentController } from './routes/project/project-content.controller';
 import { ProjectContentService } from './routes/project/project-content.service';
+import { ShareController } from './routes/project/share.controller';
+import { ShareService } from './routes/project/share.service';
 import { ProjectCommentController } from './routes/project-comment/project-comment.controller';
 import { ProjectCommentService } from './routes/project-comment/project-comment.service';
 import { HubFeedController } from './routes/recommendations/hub-feed.controller';
@@ -113,6 +115,7 @@ const nullProvider = (token: InjectionToken): Provider => ({
     HubController,
     ProjectContentController,
     ProjectController,
+    ShareController,
     MultiplayerController,
     ProjectCommentController,
     NotificationsController,
@@ -151,6 +154,7 @@ const nullProvider = (token: InjectionToken): Provider => ({
     nullProvider(ProjectService),
     nullProvider(ProjectContentService),
     nullProvider(HubService),
+    nullProvider(ShareService),
     nullProvider(S3Client),
     nullProvider(S3Service),
     nullProvider(EdgeService),
