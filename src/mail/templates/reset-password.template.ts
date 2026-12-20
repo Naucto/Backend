@@ -17,7 +17,6 @@ export function renderResetPassword(
     subject: t('resetPassword.subject'),
     preheader: t('resetPassword.preheader'),
     tag: t('resetPassword.tag'),
-    eyebrow: t('resetPassword.eyebrow'),
     heading: t('resetPassword.heading'),
     paragraphs: [t('resetPassword.intro', { name: params.name })],
     action: { label: t('resetPassword.action'), url: params.url, backup: true },
