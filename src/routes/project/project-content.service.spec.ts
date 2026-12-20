@@ -5,7 +5,7 @@ import { TestingModule } from '@nestjs/testing';
 import { Readable } from 'stream';
 
 import { withEnv } from '../../../test/env';
-import { gameBlob, ProjectMocks } from '../../../test/project-mocks';
+import { aProject, gameBlob, ProjectMocks } from '../../../test/project-mocks';
 import { uuidOf } from '../../../test/uuid';
 import { PROJECT_CHANGED, ProjectChangedEvent } from '../../common/domain-events';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -13,6 +13,13 @@ import { AnalyticsFactService } from '../analytics/analytics-fact.service';
 import { EdgeService } from '../s3/edge.service';
 import { S3Service } from '../s3/s3.service';
 import { PROJECT_CONTENT_MAX_BYTES } from './content-size';
+import {
+  PROJECT_LONG_DESC_MAX_LENGTH,
+  PROJECT_MAX_TAGS,
+  PROJECT_NAME_MAX_LENGTH,
+  PROJECT_SHORT_DESC_MAX_LENGTH,
+  PROJECT_TAG_MAX_LENGTH,
+} from './dto/project-field-limits';
 import {
   ProjectHiddenException,
   ProjectNotPublishedException,
@@ -23,6 +30,7 @@ import { ProjectContentService } from './project-content.service';
 
 describe('ProjectContentService', () => {
   let service: ProjectContentService;
+  let projectService: ProjectService;
 
   const mocks = new ProjectMocks();
   const {
@@ -45,6 +53,7 @@ describe('ProjectContentService', () => {
 
     const module: TestingModule = await mocks.compile();
     service = module.get<ProjectContentService>(ProjectContentService);
+    projectService = module.get<ProjectService>(ProjectService);
 
     jest.clearAllMocks();
   });
@@ -290,6 +299,108 @@ describe('ProjectContentService', () => {
           contentType: 'application/octet-stream',
         }),
       );
+    });
+  });
+
+  describe('import', () => {
+    const IMPORTER = uuidOf(9);
+    const imported = aProject({ id: uuidOf(60), userId: IMPORTER });
+    const document = {
+      originalname: 'snake.ncto',
+      buffer: gameBlob(64),
+      size: 64,
+    } as Express.Multer.File;
+
+    beforeEach(() => {
+      prismaMock.user.findUnique.mockResolvedValue({ id: IMPORTER });
+      prismaMock.project.create.mockResolvedValue(imported);
+      prismaMock.project.update.mockResolvedValue({});
+      prismaMock.workSession.updateMany.mockResolvedValue({ count: 0 });
+      s3ServiceMock.listObjects.mockResolvedValue([]);
+      s3ServiceMock.uploadFile.mockResolvedValue(undefined);
+    });
+
+    it('creates a draft of the importer whose first save is the document as sent', async () => {
+      await expect(service.import(IMPORTER, { name: 'Snake' }, document)).resolves.toBe(imported);
+
+      expect(prismaMock.project.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            name: 'Snake',
+            shortDesc: '',
+            longDesc: null,
+            tags: [],
+            creator: { connect: { id: IMPORTER } },
+            collaborators: { connect: [{ id: IMPORTER }] },
+          }),
+        }),
+      );
+      expect(s3ServiceMock.uploadFile).toHaveBeenCalledWith(
+        expect.objectContaining({
+          file: document,
+          keyName: expect.stringMatching(new RegExp(`^save/${uuidOf(60)}/\\d+$`)),
+          contentType: 'application/octet-stream',
+        }),
+      );
+      expect(prismaMock.project.update).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: uuidOf(60) }, data: { contentBytes: 64 } }),
+      );
+      expect(factsMock.record).toHaveBeenCalledWith(
+        txMock,
+        expect.objectContaining({ projectId: uuidOf(60), actorUserId: IMPORTER }),
+      );
+    });
+
+    it('fits the texts of the file to the limits of a project rather than refusing them', async () => {
+      const tags = [
+        ' Arcade ',
+        'arcade',
+        '',
+        'x'.repeat(PROJECT_TAG_MAX_LENGTH + 10),
+        ...Array.from({ length: 20 }, (_, i) => `t${i}`),
+      ];
+
+      await service.import(
+        IMPORTER,
+        {
+          name: 'n'.repeat(PROJECT_NAME_MAX_LENGTH + 10),
+          shortDesc: 's'.repeat(PROJECT_SHORT_DESC_MAX_LENGTH + 10),
+          longDesc: 'l'.repeat(PROJECT_LONG_DESC_MAX_LENGTH + 10),
+          tags,
+        },
+        document,
+      );
+
+      const { data } = prismaMock.project.create.mock.calls[0]![0] as {
+        data: { name: string; shortDesc: string; longDesc: string; tags: string[] };
+      };
+      expect(data.name).toBe('n'.repeat(PROJECT_NAME_MAX_LENGTH));
+      expect(data.shortDesc).toBe('s'.repeat(PROJECT_SHORT_DESC_MAX_LENGTH));
+      expect(data.longDesc).toBe('l'.repeat(PROJECT_LONG_DESC_MAX_LENGTH));
+      expect(data.tags[0]).toBe('Arcade');
+      expect(data.tags).not.toContain('arcade');
+      expect(data.tags[1]).toBe('x'.repeat(PROJECT_TAG_MAX_LENGTH));
+      expect(data.tags.length).toBeLessThanOrEqual(PROJECT_MAX_TAGS);
+    });
+
+    it('deletes the draft again when its document is not stored, and says why', async () => {
+      const failure = new Error('store down');
+      s3ServiceMock.uploadFile.mockRejectedValue(failure);
+      const remove = jest.spyOn(projectService, 'remove').mockResolvedValue(undefined);
+
+      await expect(service.import(IMPORTER, { name: 'Snake' }, document)).rejects.toBe(failure);
+
+      expect(remove).toHaveBeenCalledWith(uuidOf(60));
+      expect(factsMock.record).not.toHaveBeenCalled();
+    });
+
+    it('creates nothing for an account that is gone', async () => {
+      prismaMock.user.findUnique.mockResolvedValue(null);
+
+      await expect(service.import(IMPORTER, { name: 'Snake' }, document)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(prismaMock.project.create).not.toHaveBeenCalled();
     });
   });
 

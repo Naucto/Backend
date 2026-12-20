@@ -6,11 +6,17 @@ import { PROJECT_BLOB_MAX_BYTES } from './content-size';
 
 /**
  * A route taking a game document as the multipart `file`. Multer stops reading at the blob limit
- * and answers 413 itself, before any pipe runs, so the size is checked here and nowhere else.
+ * and answers 413 itself, before any pipe runs, so the size is checked here and nowhere else. A
+ * route that takes text fields beside the file bounds them with `fieldSize`, past which multer
+ * answers 400.
  */
-export function GameBlobUpload(): MethodDecorator & ClassDecorator {
+export function GameBlobUpload(
+  fieldLimits: { fieldSize?: number } = {},
+): MethodDecorator & ClassDecorator {
   return applyDecorators(
-    UseInterceptors(FileInterceptor('file', { limits: { fileSize: PROJECT_BLOB_MAX_BYTES } })),
+    UseInterceptors(
+      FileInterceptor('file', { limits: { ...fieldLimits, fileSize: PROJECT_BLOB_MAX_BYTES } }),
+    ),
     ApiConsumes('multipart/form-data'),
     ApiResponse({ status: 413, description: 'File too large' }),
     ApiResponse({ status: 422, description: 'File validation failed' }),

@@ -14,7 +14,12 @@ import { EdgeService, versionedUrl } from '../s3/edge.service';
 import { DownloadedFile } from '../s3/s3.interface';
 import { S3Service } from '../s3/s3.service';
 import { PROJECT_BLOB_MAX_BYTES, PROJECT_CONTENT_MAX_BYTES } from './content-size';
-import { PROJECT_DEFAULT_MAX_VERSIONS } from './dto/project-field-limits';
+import {
+  PROJECT_DEFAULT_MAX_VERSIONS,
+  PROJECT_LONG_DESC_MAX_LENGTH,
+  PROJECT_NAME_MAX_LENGTH,
+  PROJECT_SHORT_DESC_MAX_LENGTH,
+} from './dto/project-field-limits';
 import { keepEditTime } from './keep-edit-time';
 import {
   ProjectHiddenException,
@@ -23,6 +28,8 @@ import {
 } from './project.error';
 import { ProjectService } from './project.service';
 import { projectKeys } from './project-keys';
+import { ProjectEx, WITH_PEOPLE, WITHOUT_LEGACY_ID } from './project-select';
+import { normalizeTags } from './project-tags';
 
 export type ProjectSave = {
   name: string;
@@ -34,6 +41,14 @@ export type ProjectLimits = {
   maxBlobBytes: number;
   maxVersions: number;
 };
+
+/** What a game brought back from a file says of itself, as its client read it from the document. */
+export interface ImportedGame {
+  name: string;
+  shortDesc?: string | undefined;
+  longDesc?: string | undefined;
+  tags?: string[] | undefined;
+}
 
 export type ProjectSize = {
   projectId: string;
@@ -245,6 +260,50 @@ export class ProjectContentService {
       keyName: projectKeys.save(targetProjectId, String(Date.now())),
       contentType: GAME_CONTENT_TYPE,
     });
+  }
+
+  /**
+   * Brings a game document back as a new draft of `userId`, the document as its first save: both
+   * or neither. Its texts come from a file nobody typed now, so they are cut to the project's
+   * limits rather than refused. The document itself is not read: the client checked it.
+   */
+  async import(userId: string, game: ImportedGame, file: Express.Multer.File): Promise<ProjectEx> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true },
+    });
+
+    if (!user) {
+      throw new NotFoundException(`User with ID ${userId} not found`);
+    }
+
+    const project = await this.prisma.project.create({
+      data: {
+        name: game.name.slice(0, PROJECT_NAME_MAX_LENGTH),
+        shortDesc: (game.shortDesc ?? '').slice(0, PROJECT_SHORT_DESC_MAX_LENGTH),
+        longDesc: game.longDesc?.slice(0, PROJECT_LONG_DESC_MAX_LENGTH) ?? null,
+        tags: normalizeTags(game.tags),
+        creator: { connect: { id: userId } },
+        collaborators: { connect: [{ id: userId }] },
+      },
+      include: WITH_PEOPLE,
+      omit: WITHOUT_LEGACY_ID,
+    });
+
+    try {
+      await this.save(project.id, file);
+    } catch (error) {
+      // A draft whose document never arrived would sit in its owner's list as an empty project.
+      await this.projectService.remove(project.id);
+      throw error;
+    }
+
+    // Only now is the draft there to stay: a failed save above deletes it again.
+    await this.prisma.$transaction((tx) =>
+      this.projectService.recordProjectCreated(tx, project.id, userId),
+    );
+
+    return project;
   }
 
   getLimits(): ProjectLimits {

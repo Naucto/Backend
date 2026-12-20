@@ -1,6 +1,7 @@
 import { pipeline } from 'node:stream/promises';
 
 import {
+  Body,
   Controller,
   Delete,
   Get,
@@ -24,11 +25,20 @@ import { RequestWithUser } from '../../auth/auth.types';
 import { ProjectCollaboratorGuard } from '../../auth/guards/project.guard';
 import { S3ObjectNotFoundException } from '../s3/s3.error';
 import { DownloadedFile } from '../s3/s3.interface';
+import { ImportProjectDto } from './dto/import-project.dto';
 import {
   ProjectActionResponseDto,
   VersionDeletedResponseDto,
 } from './dto/project-action-response.dto';
-import { SignedUrlResponseDto } from './dto/project-response.dto';
+import {
+  PROJECT_IMPORT_FIELD_MAX_BYTES,
+  PROJECT_LONG_DESC_MAX_LENGTH,
+  PROJECT_MAX_TAGS,
+  PROJECT_NAME_MAX_LENGTH,
+  PROJECT_SHORT_DESC_MAX_LENGTH,
+  PROJECT_TAG_MAX_LENGTH,
+} from './dto/project-field-limits';
+import { ProjectResponseDto, SignedUrlResponseDto } from './dto/project-response.dto';
 import { ProjectCheckpointsResponseDto, ProjectVersionsResponseDto } from './dto/project-saves.dto';
 import { ProjectLimitsDto, ProjectSizeDto, ProjectTooLargeDto } from './dto/project-size.dto';
 import { GameBlobUpload, REQUIRED_GAME_BLOB } from './game-blob-upload.decorator';
@@ -130,6 +140,46 @@ export class ProjectContentController {
   })
   getLimits(): ProjectLimitsDto {
     return this.contentService.getLimits();
+  }
+
+  @Post('import')
+  @GameBlobUpload({ fieldSize: PROJECT_IMPORT_FIELD_MAX_BYTES })
+  @ApiOperation({
+    summary: 'Import a game file as a new draft of the caller',
+    description:
+      'Creates a project and stores the uploaded game document as its first save, both or ' +
+      'neither: `GET /projects/:id/content` then answers the same bytes. The document is not read ' +
+      'here, the client checks it is a game it can open. Its texts come from the file, so they are ' +
+      `fitted rather than refused: the name trimmed and cut to ${PROJECT_NAME_MAX_LENGTH} ` +
+      `characters, the short description to ${PROJECT_SHORT_DESC_MAX_LENGTH}, the long one to ` +
+      `${PROJECT_LONG_DESC_MAX_LENGTH}, the tags trimmed and cut to ${PROJECT_TAG_MAX_LENGTH}, ` +
+      `without empties or repeats in another case, and kept to the first ${PROJECT_MAX_TAGS}. ` +
+      `A text field over ${PROJECT_IMPORT_FIELD_MAX_BYTES} bytes is refused.`,
+  })
+  @ApiBody({ type: ImportProjectDto })
+  @ApiResponse({
+    status: 201,
+    description: 'The draft, its first save in place',
+    type: ProjectResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'A name empty once trimmed, a text field sent twice or not as text, or one over ' +
+      `${PROJECT_IMPORT_FIELD_MAX_BYTES} bytes`,
+  })
+  @ApiResponse({ status: 403, description: 'The account is suspended (`ACCOUNT_SUSPENDED`)' })
+  @HttpCode(HttpStatus.CREATED)
+  async import(
+    @UploadedFile(REQUIRED_GAME_BLOB) file: Express.Multer.File,
+    @Body() dto: ImportProjectDto,
+    @Req() req: RequestWithUser,
+  ): Promise<ProjectResponseDto> {
+    return this.contentService.import(
+      req.user.id,
+      { name: dto.name, shortDesc: dto.shortDesc, longDesc: dto.longDesc, tags: dto.tags },
+      file,
+    );
   }
 
   @Get(':id/size')
