@@ -13,7 +13,7 @@ const GAME = uuidOf(3);
 describe('ShareService', () => {
   let service: ShareService;
   const prisma = { project: { findMany: jest.fn() } };
-  const s3 = { getFileMetadataOrNull: jest.fn(), readFileStart: jest.fn() };
+  const s3 = { readFileStart: jest.fn() };
   const hub = { fetchRelease: jest.fn() };
 
   const release = (fields: Record<string, unknown> = {}): Record<string, unknown> => ({
@@ -34,7 +34,6 @@ describe('ShareService', () => {
 
   beforeEach(async () => {
     jest.resetAllMocks();
-    s3.getFileMetadataOrNull.mockResolvedValue(null);
     s3.readFileStart.mockResolvedValue(null);
     withEnv({ FRONTEND_URL: 'https://naucto.net' });
     const module = await Test.createTestingModule({
@@ -73,17 +72,15 @@ describe('ShareService', () => {
       expect(tag(await service.gamePreview(GAME), 'og:description')).toContain('A game by theo');
     });
 
-    it('offers the clip as a video of the type it is stored with', async () => {
+    it('shows the cover large and offers no clip, which Discord draws black', async () => {
       hub.fetchRelease.mockResolvedValue(release({ clipUrl: 'https://cdn.example/clip?v=2' }));
-      s3.getFileMetadataOrNull.mockResolvedValue({ ContentType: 'video/webm;codecs=vp9' });
 
       const page = await service.gamePreview(GAME);
 
-      expect(tag(page, 'og:type')).toBe('video.other');
-      expect(tag(page, 'og:video')).toBe('https://cdn.example/clip?v=2');
-      expect(tag(page, 'og:video:type')).toBe('video/webm');
-      expect(tag(page, 'og:video:width')).toBeNull();
-      expect(page.indexOf('og:video"')).toBeLessThan(page.indexOf('og:image"'));
+      expect(tag(page, 'og:type')).toBe('website');
+      expect(tag(page, 'og:video')).toBeNull();
+      expect(tag(page, 'twitter:card')).toBe('summary_large_image');
+      expect(tag(page, 'og:image')).toBe('https://cdn.example/projects/c/image?v=1');
     });
 
     it('states the size of the cover its header gives, and nothing when it gives none', async () => {
