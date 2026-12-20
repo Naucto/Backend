@@ -15,7 +15,9 @@ export class CoverShapeDto {
   @ApiProperty({ enum: [COVER_SHAPE_CODE] })
   code!: typeof COVER_SHAPE_CODE;
 
-  @ApiProperty({ example: 'A cover is 5:4 and 450×360 at most, not 320×180' })
+  @ApiProperty({
+    example: `A cover has the shape of ${PROJECT_COVER_WIDTH}×${PROJECT_COVER_HEIGHT} and is no larger, not 320×180`,
+  })
   message!: string;
 
   @ApiProperty({

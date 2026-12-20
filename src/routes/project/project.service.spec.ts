@@ -432,6 +432,7 @@ describe('ProjectService', () => {
       [900, 720],
       [600, 800],
       [450, 361],
+      [0, 0],
     ])('refuses a cover of %i by %i with COVER_SHAPE, storing nothing', async (width, height) => {
       const file = { buffer: pngOf(width, height) } as Express.Multer.File;
 

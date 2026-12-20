@@ -24,7 +24,7 @@ import { WorkSessionService } from '../work-session/work-session.service';
 import { AddCollaboratorDto, RemoveCollaboratorDto } from './dto/collaborator-project.dto';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { DiskStyleDto } from './dto/disk-style.dto';
-import { PROJECT_COVER_WIDTH } from './dto/project-field-limits';
+import { PROJECT_COVER_HEIGHT, PROJECT_COVER_WIDTH } from './dto/project-field-limits';
 import { UpdateProjectDto } from './dto/update-project.dto';
 import { diskOf } from './hub-fields';
 import { CoverShapeException, ProjectHiddenException } from './project.error';
@@ -372,9 +372,11 @@ export class ProjectService {
     if (!size) {
       throw new UnprocessableEntityException('The picture has no size this server can read');
     }
-    // 5:4 to the nearest pixel, so a picture scaled down by any tool that rounds still fits.
+    // The shape of the largest cover to the nearest pixel, so a picture scaled down by any tool
+    // that rounds still fits.
     const { width, height } = size;
-    if (width < 1 || width > PROJECT_COVER_WIDTH || Math.round((width * 4) / 5) !== height) {
+    const shaped = Math.round((width * PROJECT_COVER_HEIGHT) / PROJECT_COVER_WIDTH) === height;
+    if (width < 1 || width > PROJECT_COVER_WIDTH || !shaped) {
       throw new CoverShapeException(width, height);
     }
     const project = await this.findOne(id);

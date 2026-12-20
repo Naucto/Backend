@@ -41,7 +41,12 @@ import { ImageUrlResponseDto } from './dto/image-url-response.dto';
 import { LegacyProjectDto } from './dto/legacy-project.dto';
 import { ProjectActionResponseDto } from './dto/project-action-response.dto';
 import { ProjectClipDto } from './dto/project-clip.dto';
-import { PROJECT_CLIP_MAX_BYTES, PROJECT_CLIP_TYPES } from './dto/project-field-limits';
+import {
+  PROJECT_CLIP_MAX_BYTES,
+  PROJECT_CLIP_TYPES,
+  PROJECT_COVER_HEIGHT,
+  PROJECT_COVER_WIDTH,
+} from './dto/project-field-limits';
 import { ProjectHiddenDto } from './dto/project-hidden.dto';
 import {
   PaginatedProjectsResponseDto,
@@ -402,7 +407,7 @@ export class ProjectController {
         file: {
           type: 'string',
           format: 'binary',
-          description: 'PNG, JPEG, GIF or WebP, 5:4 and 450×360 at most, 5 MiB',
+          description: `PNG, JPEG, GIF or WebP, the shape of ${PROJECT_COVER_WIDTH}×${PROJECT_COVER_HEIGHT} and no larger, 5 MiB`,
         },
       },
     },
@@ -418,8 +423,8 @@ export class ProjectController {
   @ApiResponse({
     status: 422,
     description:
-      'Not a PNG, JPEG, GIF or WebP, a header with no size, or not 5:4 and 450×360 at most ' +
-      '(`COVER_SHAPE`)',
+      'Not a PNG, JPEG, GIF or WebP, a header with no size, or not the shape of ' +
+      `${PROJECT_COVER_WIDTH}×${PROJECT_COVER_HEIGHT} and no larger (\`COVER_SHAPE\`)`,
     type: CoverShapeDto,
   })
   @HttpCode(HttpStatus.CREATED)

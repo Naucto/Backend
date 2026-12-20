@@ -1,6 +1,7 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
 
 import type { CoverShapeDto } from './dto/cover-shape.dto';
+import { PROJECT_COVER_HEIGHT, PROJECT_COVER_WIDTH } from './dto/project-field-limits';
 import type { ProjectHiddenDto } from './dto/project-hidden.dto';
 import type { ProjectTooLargeDto } from './dto/project-size.dto';
 
@@ -78,7 +79,7 @@ export class CoverShapeException extends HttpException {
         statusCode: HttpStatus.UNPROCESSABLE_ENTITY,
         error: 'Unprocessable Entity',
         code: COVER_SHAPE_CODE,
-        message: `A cover is 5:4 and 450×360 at most, not ${width}×${height}`,
+        message: `A cover has the shape of ${PROJECT_COVER_WIDTH}×${PROJECT_COVER_HEIGHT} and is no larger, not ${width}×${height}`,
         width,
         height,
       } satisfies CoverShapeDto,
