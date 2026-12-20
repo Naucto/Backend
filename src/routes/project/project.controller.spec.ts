@@ -39,6 +39,7 @@ import { ProjectService } from './project.service';
 import { ProjectContentController } from './project-content.controller';
 import { ProjectContentService } from './project-content.service';
 import { projectIdOf } from './project-id.decorator';
+import { ShareService } from './share.service';
 
 // The signature detector is an ES module this Jest setup cannot load, and the upload validator
 // refuses every file without it. This one knows the two containers a clip may come in.
@@ -128,6 +129,7 @@ describe('project controllers', () => {
         ProjectService,
         ProjectContentService,
         HubService,
+        ShareService,
         { provide: PrismaService, useValue: prisma },
         { provide: S3Service, useValue: s3 },
         { provide: EdgeService, useValue: edge },

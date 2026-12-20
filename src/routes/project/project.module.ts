@@ -9,6 +9,8 @@ import { ProjectController } from './project.controller';
 import { ProjectService } from './project.service';
 import { ProjectContentController } from './project-content.controller';
 import { ProjectContentService } from './project-content.service';
+import { ShareController } from './share.controller';
+import { ShareService } from './share.service';
 
 @Module({
   imports: [PrismaModule, S3Module, AnalyticsCoreModule],
@@ -17,8 +19,8 @@ import { ProjectContentService } from './project-content.service';
   // `limits`, `count`) therefore come before the one holding `:id`, and inside a controller every
   // literal route is declared above the first `:id` one; a literal route registered below would be
   // caught by `:id` and answer 400 for a segment that is not an id.
-  controllers: [HubController, ProjectContentController, ProjectController],
-  providers: [ProjectService, ProjectContentService, HubService],
+  controllers: [HubController, ProjectContentController, ProjectController, ShareController],
+  providers: [ProjectService, ProjectContentService, HubService, ShareService],
   exports: [ProjectService, ProjectContentService, HubService],
 })
 export class ProjectModule {}
