@@ -10,6 +10,16 @@ export const PROJECT_SHORT_DESC_MAX_LENGTH = 50;
 export const PROJECT_LONG_DESC_MAX_LENGTH = 300;
 /** Tags a project carries; a tag filter reads no more than this many either. */
 export const PROJECT_MAX_TAGS = 12;
+/**
+ * Characters of one tag. A longer tag is cut rather than refused on every path that writes tags,
+ * so a project that already holds a longer one still saves.
+ */
+export const PROJECT_TAG_MAX_LENGTH = 32;
+/**
+ * Bytes of one text field of a multipart import: far above the longest text a project holds, far
+ * below the megabyte a multipart parser lets through by default.
+ */
+export const PROJECT_IMPORT_FIELD_MAX_BYTES = 16 * 1024;
 
 /** A colour as the API takes it, in either case; it is stored and answered in lower case. */
 export const HEX_COLOR = /^#[0-9a-f]{6}$/i;

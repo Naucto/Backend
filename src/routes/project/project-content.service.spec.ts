@@ -18,6 +18,7 @@ import {
   PROJECT_MAX_TAGS,
   PROJECT_NAME_MAX_LENGTH,
   PROJECT_SHORT_DESC_MAX_LENGTH,
+  PROJECT_TAG_MAX_LENGTH,
 } from './dto/project-field-limits';
 import {
   ProjectHiddenException,
@@ -351,7 +352,13 @@ describe('ProjectContentService', () => {
     });
 
     it('fits the texts of the file to the limits of a project rather than refusing them', async () => {
-      const tags = [' Arcade ', 'arcade', '', ...Array.from({ length: 20 }, (_, i) => `t${i}`)];
+      const tags = [
+        ' Arcade ',
+        'arcade',
+        '',
+        'x'.repeat(PROJECT_TAG_MAX_LENGTH + 10),
+        ...Array.from({ length: 20 }, (_, i) => `t${i}`),
+      ];
 
       await service.import(
         IMPORTER,
@@ -372,6 +379,7 @@ describe('ProjectContentService', () => {
       expect(data.longDesc).toBe('l'.repeat(PROJECT_LONG_DESC_MAX_LENGTH));
       expect(data.tags[0]).toBe('Arcade');
       expect(data.tags).not.toContain('arcade');
+      expect(data.tags[1]).toBe('x'.repeat(PROJECT_TAG_MAX_LENGTH));
       expect(data.tags.length).toBeLessThanOrEqual(PROJECT_MAX_TAGS);
     });
 

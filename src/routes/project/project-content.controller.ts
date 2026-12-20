@@ -31,10 +31,12 @@ import {
   VersionDeletedResponseDto,
 } from './dto/project-action-response.dto';
 import {
+  PROJECT_IMPORT_FIELD_MAX_BYTES,
   PROJECT_LONG_DESC_MAX_LENGTH,
   PROJECT_MAX_TAGS,
   PROJECT_NAME_MAX_LENGTH,
   PROJECT_SHORT_DESC_MAX_LENGTH,
+  PROJECT_TAG_MAX_LENGTH,
 } from './dto/project-field-limits';
 import { ProjectResponseDto, SignedUrlResponseDto } from './dto/project-response.dto';
 import { ProjectCheckpointsResponseDto, ProjectVersionsResponseDto } from './dto/project-saves.dto';
@@ -141,7 +143,7 @@ export class ProjectContentController {
   }
 
   @Post('import')
-  @GameBlobUpload()
+  @GameBlobUpload({ fieldSize: PROJECT_IMPORT_FIELD_MAX_BYTES })
   @ApiOperation({
     summary: 'Import a game file as a new draft of the caller',
     description:
@@ -150,8 +152,9 @@ export class ProjectContentController {
       'here, the client checks it is a game it can open. Its texts come from the file, so they are ' +
       `fitted rather than refused: the name trimmed and cut to ${PROJECT_NAME_MAX_LENGTH} ` +
       `characters, the short description to ${PROJECT_SHORT_DESC_MAX_LENGTH}, the long one to ` +
-      `${PROJECT_LONG_DESC_MAX_LENGTH}, the tags trimmed, without empties or repeats in another ` +
-      `case, and kept to the first ${PROJECT_MAX_TAGS}.`,
+      `${PROJECT_LONG_DESC_MAX_LENGTH}, the tags trimmed and cut to ${PROJECT_TAG_MAX_LENGTH}, ` +
+      `without empties or repeats in another case, and kept to the first ${PROJECT_MAX_TAGS}. ` +
+      `A text field over ${PROJECT_IMPORT_FIELD_MAX_BYTES} bytes is refused.`,
   })
   @ApiBody({ type: ImportProjectDto })
   @ApiResponse({
@@ -161,7 +164,9 @@ export class ProjectContentController {
   })
   @ApiResponse({
     status: 400,
-    description: 'A name empty once trimmed, or a text field sent twice or not as text',
+    description:
+      'A name empty once trimmed, a text field sent twice or not as text, or one over ' +
+      `${PROJECT_IMPORT_FIELD_MAX_BYTES} bytes`,
   })
   @ApiResponse({ status: 403, description: 'The account is suspended (`ACCOUNT_SUSPENDED`)' })
   @HttpCode(HttpStatus.CREATED)

@@ -35,7 +35,7 @@ import { S3Service } from '../s3/s3.service';
 import { UserService } from '../user/user.service';
 import { PROJECT_BLOB_MAX_BYTES } from './content-size';
 import { DISK_FINISHES, DISK_GRAD_DIRS } from './dto/disk-style-limits';
-import { PROJECT_CLIP_MAX_BYTES } from './dto/project-field-limits';
+import { PROJECT_CLIP_MAX_BYTES, PROJECT_IMPORT_FIELD_MAX_BYTES } from './dto/project-field-limits';
 import { HubController } from './hub.controller';
 import type { ReleaseWindow } from './hub.service';
 import { HubService } from './hub.service';
@@ -955,6 +955,16 @@ describe('POST /projects/import', () => {
       .field('shortDesc', 's'.repeat(500))
       .attach('file', DOCUMENT, 'snake.ncto')
       .expect(HttpStatus.CREATED);
+  });
+
+  it('refuses a text field over the size an import takes, before the service is asked', async () => {
+    await importAs(IMPORTER)
+      .field('name', 'Snake')
+      .field('tags', 't'.repeat(PROJECT_IMPORT_FIELD_MAX_BYTES + 1))
+      .attach('file', DOCUMENT, 'snake.ncto')
+      .expect(HttpStatus.BAD_REQUEST);
+
+    expect(contentService.import).not.toHaveBeenCalled();
   });
 
   it('refuses a caller who is not signed in', async () => {
