@@ -126,6 +126,9 @@ describe('mail layout', () => {
     expect(light).toContain('.b-page{background-color:#e6e8ec!important}');
     expect(light).toContain('.b-primary{background-color:#15181d!important}');
     expect(light).toContain("url('https://naucto.net/img/email-scrim-light.png')");
+    // With pictures off, the logo shown on each ground leaves its name readable there.
+    expect(inline).toMatch(/<img class="only-dark"[^>]*alt="NAUCTO"[^>]*color:#ede6da;/);
+    expect(inline).toMatch(/<img class="only-light"[^>]*alt="NAUCTO"[^>]*color:#15181d;/);
     // Every class the light palette restyles is one the mail uses, and the other way round.
     const restyled = [...light.matchAll(/\.([bfu]-\w+)\{/g)].map((match) => match[1]);
     const used = new Set(

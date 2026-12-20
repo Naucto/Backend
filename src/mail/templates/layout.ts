@@ -87,8 +87,12 @@ const PREHEADER_FILLER = ' ͏ '.repeat(40);
 const LOGO_WIDTH = 132;
 const LOGO_HEIGHT = 24;
 const CARD_WIDTH = 560;
+/** The kit's pixel (`--nc-px`): every stroke of its drawings is one or more of them. */
+const KIT_PX = 3;
 /** The face of a large kit button: its 40px less the frame above and the frame and skirt below. */
 const BUTTON_FACE_HEIGHT = 31;
+/** The dialog's head row: the kit's tallest control (`--nc-h-xl`, 44px) less the rule under it. */
+const HEAD_ROW_HEIGHT = 44 - KIT_PX;
 
 const TABLE = 'role="presentation" cellpadding="0" cellspacing="0" border="0"';
 const NO_TEXT = 'font-size:0;line-height:0;';
@@ -123,7 +127,7 @@ class Painter {
       classes.push(this.use('f', paint.fg, `color:${PALETTE.light[paint.fg]}`));
     }
     if (paint.borderBottom) {
-      colours += `border-bottom:3px solid ${PALETTE.dark[paint.borderBottom]};`;
+      colours += `border-bottom:${String(KIT_PX)}px solid ${PALETTE.dark[paint.borderBottom]};`;
       classes.push(
         this.use(
           'u',
@@ -176,10 +180,10 @@ interface Bevel {
  */
 function bevel(painter: Painter, drawing: Bevel): string {
   const px = (role: Role | null): string =>
-    `<td width="3" height="3"${painter.attrs(role ? { bg: role } : {}, `width:3px;height:3px;${NO_TEXT}`)}></td>`;
+    `<td width="${String(KIT_PX)}" height="${String(KIT_PX)}"${painter.attrs(role ? { bg: role } : {}, `width:${String(KIT_PX)}px;height:${String(KIT_PX)}px;${NO_TEXT}`)}></td>`;
   const run = (role: Role): string =>
-    `<td height="3"${painter.attrs({ bg: role }, `height:3px;${NO_TEXT}`)}></td>`;
-  const side = `<td width="3"${painter.attrs({ bg: drawing.edge }, `width:3px;${NO_TEXT}`)}></td>`;
+    `<td height="${String(KIT_PX)}"${painter.attrs({ bg: role }, `height:${String(KIT_PX)}px;${NO_TEXT}`)}></td>`;
+  const side = `<td width="${String(KIT_PX)}"${painter.attrs({ bg: drawing.edge }, `width:${String(KIT_PX)}px;${NO_TEXT}`)}></td>`;
   const bottom = drawing.bottom ?? drawing.edge;
   let rows: string[];
   if (drawing.steps === 1) {
@@ -263,11 +267,12 @@ function backupLink(painter: Painter, url: string, backupLabel: string): string 
 
 /**
  * The logo for each ground: the dark one shown, the light one hidden until the light scheme swaps
- * them. Gold on cream cannot be read on a light ground.
+ * them, since cream and gold cannot be read on a light ground. With pictures off, each one's
+ * alternative text is in the ink of its own ground.
  */
 function logos(): string {
   const img = (ground: 'dark' | 'light', hidden: boolean): string =>
-    `<img class="only-${ground}" src="${escapeHtml(frontendLink(`/img/email-logo-on-${ground}.png`))}" width="${String(LOGO_WIDTH)}" height="${String(LOGO_HEIGHT)}" alt="NAUCTO" style="${hidden ? 'display:none;max-height:0;overflow:hidden;mso-hide:all;' : 'display:block;'}width:${String(LOGO_WIDTH)}px;height:${String(LOGO_HEIGHT)}px;border:0;outline:none;${MONO_FONT}font-size:16px;letter-spacing:2px;color:${PALETTE.dark.ink};">`;
+    `<img class="only-${ground}" src="${escapeHtml(frontendLink(`/img/email-logo-on-${ground}.png`))}" width="${String(LOGO_WIDTH)}" height="${String(LOGO_HEIGHT)}" alt="NAUCTO" style="${hidden ? 'display:none;max-height:0;overflow:hidden;mso-hide:all;' : 'display:block;'}width:${String(LOGO_WIDTH)}px;height:${String(LOGO_HEIGHT)}px;border:0;outline:none;${MONO_FONT}font-size:16px;letter-spacing:2px;color:${PALETTE[ground].ink};">`;
   return img('dark', false) + img('light', true);
 }
 
@@ -305,7 +310,7 @@ export function renderLayout({ locale, t }: MailTranslator, layout: MailLayout):
 
   const dialog =
     `<table ${TABLE} width="100%">` +
-    `<tr><td${painter.attrs({ borderBottom: 'line' }, 'height:41px;padding:0 20px;')}>${label(painter, layout.tag, 'goldInk')}</td></tr>` +
+    `<tr><td${painter.attrs({ borderBottom: 'line' }, `height:${String(HEAD_ROW_HEIGHT)}px;padding:0 20px;`)}>${label(painter, layout.tag, 'goldInk')}</td></tr>` +
     `<tr><td style="padding:20px 20px 0 20px;">` +
     `<h1${painter.attrs({ fg: 'ink' }, `margin:0 0 10px 0;${DISPLAY_FONT}font-size:20px;line-height:23px;font-weight:normal;mso-line-height-rule:exactly;`)}>${escapeHtml(layout.heading)}</h1>` +
     paragraphs +
