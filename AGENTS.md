@@ -565,7 +565,9 @@ on the client side only: the routes answer whatever the flag says.
   out its content size and release hash. Its `coverUrl` and `clipUrl` come from the row
   (`Project.coverVersion`, `Project.clipVersion`, written at upload); a list never asks the store
   about a cover or a clip.
-- How a game is drawn is live, not released: the cover, the clip (`POST`/`DELETE
+- How a game is drawn is live, not released: the cover (`POST /projects/:id/image`, PNG, JPEG,
+  GIF or WebP by type and content, 5 MiB, and the 5:4 of a disk's label at 450×360 at most, read
+  from its header by `readImageSize` and refused as `COVER_SHAPE`), the clip (`POST`/`DELETE
   /projects/:id/clip`, WebM or MP4 by declared type and by content, 4 MiB, public-read) and the
   disk style (`PATCH /projects/:id/disk`) change the moment a collaborator sets them, take no part
   in the release hash, and reach every answer through `ProjectService.lookOf`. A disk colour is any

@@ -19,6 +19,7 @@ import { Readable, Writable } from 'stream';
 import request from 'supertest';
 
 import { withEnv } from '../../../test/env';
+import { pngOf } from '../../../test/image-headers';
 import { uuidOf } from '../../../test/uuid';
 import { ACCESS_KEY } from '../../auth/access/access.decorators';
 import { ProjectCollaboratorGuard, ProjectCreatorGuard } from '../../auth/guards/project.guard';
@@ -302,7 +303,7 @@ describe('project controllers', () => {
       const file = {
         originalname: 'écran.png',
         mimetype: 'image/png',
-        buffer: Buffer.from('png'),
+        buffer: pngOf(450, 360),
       } as Express.Multer.File;
 
       await projectController.uploadProjectImage(OWN_PROJECT, file, {
