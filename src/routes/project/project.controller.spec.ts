@@ -13,6 +13,8 @@ import {
 } from '@nestjs/common/constants';
 import { APP_GUARD } from '@nestjs/core';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { JwtService } from '@nestjs/jwt';
+import { PassportModule } from '@nestjs/passport';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Response } from 'express';
 import { Readable, Writable } from 'stream';
@@ -21,12 +23,16 @@ import request from 'supertest';
 import { withEnv } from '../../../test/env';
 import { uuidOf } from '../../../test/uuid';
 import { ACCESS_KEY } from '../../auth/access/access.decorators';
+import { AccessGuard } from '../../auth/access/access.guard';
+import { ACCOUNT_SUSPENDED } from '../../auth/access/suspension';
 import { ProjectCollaboratorGuard, ProjectCreatorGuard } from '../../auth/guards/project.guard';
+import { JwtStrategy } from '../../auth/strategies/jwt.strategy';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AnalyticsFactService } from '../analytics/analytics-fact.service';
 import { EdgeService } from '../s3/edge.service';
 import { S3DownloadException, S3ObjectNotFoundException } from '../s3/s3.error';
 import { S3Service } from '../s3/s3.service';
+import { UserService } from '../user/user.service';
 import { PROJECT_BLOB_MAX_BYTES } from './content-size';
 import { DISK_FINISHES, DISK_GRAD_DIRS } from './dto/disk-style-limits';
 import { PROJECT_CLIP_MAX_BYTES } from './dto/project-field-limits';
@@ -813,6 +819,22 @@ describe('project controllers', () => {
       });
     });
 
+    it('POST /projects/import answers from its own route, not from an :id one', async () => {
+      const findOne = jest.spyOn(projectService, 'findOne');
+      const imported = jest
+        .spyOn(contentService, 'import')
+        .mockResolvedValue({ id: uuidOf(60) } as never);
+
+      await http()
+        .post('/projects/import')
+        .field('name', 'Snake')
+        .attach('file', Buffer.from('blob'), 'snake.ncto')
+        .expect(HttpStatus.CREATED);
+
+      expect(imported).toHaveBeenCalledTimes(1);
+      expect(findOne).not.toHaveBeenCalled();
+    });
+
     it('GET /projects/count answers from its own route, not from the :id one', async () => {
       const findOne = jest.spyOn(projectService, 'findOne');
       const count = jest.spyOn(projectService, 'countUserProjects').mockResolvedValue(3);
@@ -823,5 +845,193 @@ describe('project controllers', () => {
       expect(count).toHaveBeenCalledWith(SIGNED_IN_USER, {});
       expect(findOne).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('POST /projects/import', () => {
+  const SECRET = 'import-spec-secret';
+  const IMPORTER = uuidOf(7);
+  const SUSPENDED = uuidOf(8);
+  const DOCUMENT = Buffer.from([0x01, 0x02, 0x00, 0xff, 0x7f]);
+
+  let app: INestApplication;
+  const contentService = { import: jest.fn() };
+  const userService = { findOne: jest.fn(), getUserRole: jest.fn() };
+  const tokenFor = (userId: string): string =>
+    `Bearer ${new JwtService({ secret: SECRET }).sign({ sub: userId, email: 'someone@example.com' })}`;
+  const importAs = (userId: string): request.Test =>
+    request(app.getHttpServer()).post('/projects/import').set('Authorization', tokenFor(userId));
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    withEnv({ JWT_SECRET: SECRET });
+    contentService.import.mockResolvedValue({ id: uuidOf(60), name: 'Snake' });
+    userService.findOne.mockImplementation(async (id: string) => ({
+      id,
+      password: 'hash',
+      deletedAt: null,
+      suspendedAt: id === SUSPENDED ? new Date('2026-01-01') : null,
+      suspendedUntil: null,
+    }));
+
+    // The real access guard, so the refusals are the ones a caller meets.
+    const module = await Test.createTestingModule({
+      imports: [PassportModule],
+      controllers: [ProjectContentController],
+      providers: [
+        JwtStrategy,
+        { provide: UserService, useValue: userService },
+        { provide: ProjectContentService, useValue: contentService },
+        // The other routes of the controller check ownership; this one has no project yet.
+        { provide: PrismaService, useValue: {} },
+        { provide: APP_GUARD, useClass: AccessGuard },
+      ],
+    }).compile();
+
+    app = module.createNestApplication({ logger: false });
+    app.useGlobalPipes(
+      new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
+    );
+    await app.init();
+  });
+
+  afterEach(async () => {
+    await app.close();
+  });
+
+  it('creates the draft from the file and the texts sent with it, and answers it', async () => {
+    const response = await importAs(IMPORTER)
+      .field('name', '  Snake  ')
+      .field('shortDesc', 'Eat the apples')
+      .field('longDesc', 'Arrow keys to turn.')
+      .field('tags', 'Arcade')
+      .attach('file', DOCUMENT, 'snake.ncto')
+      .expect(HttpStatus.CREATED);
+
+    expect(response.body).toEqual({ id: uuidOf(60), name: 'Snake' });
+    expect(contentService.import).toHaveBeenCalledWith(
+      IMPORTER,
+      {
+        name: 'Snake',
+        shortDesc: 'Eat the apples',
+        longDesc: 'Arrow keys to turn.',
+        tags: ['Arcade'],
+      },
+      expect.objectContaining({ buffer: DOCUMENT, size: DOCUMENT.length }),
+    );
+  });
+
+  it('takes several tags as the field repeated', async () => {
+    await importAs(IMPORTER)
+      .field('name', 'Snake')
+      .field('tags', 'Arcade')
+      .field('tags', 'Classic, retro')
+      .attach('file', DOCUMENT, 'snake.ncto')
+      .expect(HttpStatus.CREATED);
+
+    expect(contentService.import).toHaveBeenCalledWith(
+      IMPORTER,
+      expect.objectContaining({ tags: ['Arcade', 'Classic, retro'] }),
+      expect.anything(),
+    );
+  });
+
+  it('takes a game with nothing but a name', async () => {
+    await importAs(IMPORTER)
+      .field('name', 'Snake')
+      .attach('file', DOCUMENT, 'snake.ncto')
+      .expect(HttpStatus.CREATED);
+
+    expect(contentService.import).toHaveBeenCalledWith(
+      IMPORTER,
+      { name: 'Snake', shortDesc: undefined, longDesc: undefined, tags: undefined },
+      expect.anything(),
+    );
+  });
+
+  it('takes texts longer than a project holds, which the service fits', async () => {
+    await importAs(IMPORTER)
+      .field('name', 'n'.repeat(200))
+      .field('shortDesc', 's'.repeat(500))
+      .attach('file', DOCUMENT, 'snake.ncto')
+      .expect(HttpStatus.CREATED);
+  });
+
+  it('refuses a caller who is not signed in', async () => {
+    await request(app.getHttpServer())
+      .post('/projects/import')
+      .field('name', 'Snake')
+      .attach('file', DOCUMENT, 'snake.ncto')
+      .expect(HttpStatus.UNAUTHORIZED);
+
+    expect(contentService.import).not.toHaveBeenCalled();
+  });
+
+  it('refuses a suspended account, and names the refusal', async () => {
+    const response = await importAs(SUSPENDED)
+      .field('name', 'Snake')
+      .attach('file', DOCUMENT, 'snake.ncto')
+      .expect(HttpStatus.FORBIDDEN);
+
+    expect(response.body).toMatchObject({ code: ACCOUNT_SUSPENDED });
+    expect(contentService.import).not.toHaveBeenCalled();
+  });
+
+  it('refuses a file over the size of a game document with 413', async () => {
+    await importAs(IMPORTER)
+      .field('name', 'Snake')
+      .attach('file', Buffer.alloc(PROJECT_BLOB_MAX_BYTES + 1), 'snake.ncto')
+      .expect(HttpStatus.PAYLOAD_TOO_LARGE);
+
+    expect(contentService.import).not.toHaveBeenCalled();
+  });
+
+  it('refuses a request without a file with 422', async () => {
+    await importAs(IMPORTER).field('name', 'Snake').expect(HttpStatus.UNPROCESSABLE_ENTITY);
+
+    expect(contentService.import).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no name', {}],
+    ['an empty name', { name: '' }],
+    ['a name of spaces only', { name: '   ' }],
+  ])('refuses %s with 400', async (_case, fields: Record<string, string>) => {
+    let pending = importAs(IMPORTER);
+    for (const [key, value] of Object.entries(fields)) {
+      pending = pending.field(key, value);
+    }
+
+    await pending.attach('file', DOCUMENT, 'snake.ncto').expect(HttpStatus.BAD_REQUEST);
+
+    expect(contentService.import).not.toHaveBeenCalled();
+  });
+
+  it.each(['name', 'shortDesc', 'longDesc'])(
+    'refuses a %s sent twice, which is no longer a text',
+    async (field) => {
+      let pending = importAs(IMPORTER);
+      if (field !== 'name') {
+        pending = pending.field('name', 'Snake');
+      }
+
+      await pending
+        .field(field, 'one')
+        .field(field, 'two')
+        .attach('file', DOCUMENT, 'snake.ncto')
+        .expect(HttpStatus.BAD_REQUEST);
+
+      expect(contentService.import).not.toHaveBeenCalled();
+    },
+  );
+
+  it('refuses a field it does not know', async () => {
+    await importAs(IMPORTER)
+      .field('name', 'Snake')
+      .field('status', 'COMPLETED')
+      .attach('file', DOCUMENT, 'snake.ncto')
+      .expect(HttpStatus.BAD_REQUEST);
+
+    expect(contentService.import).not.toHaveBeenCalled();
   });
 });
