@@ -137,6 +137,29 @@ export class S3Service {
     }
   }
 
+  /**
+   * The first bytes of an object, at most `length`: enough to read what a header states without
+   * fetching the whole file. Null when nothing is stored under the key.
+   */
+  async readFileStart(key: string, length: number): Promise<Uint8Array | null> {
+    const resolvedBucketName = this.resolveBucket();
+    try {
+      const response = await this.s3.send(
+        new GetObjectCommand({
+          Bucket: resolvedBucketName,
+          Key: key,
+          Range: `bytes=0-${length - 1}`,
+        }),
+      );
+      return response.Body ? await response.Body.transformToByteArray() : null;
+    } catch (error) {
+      if (isNotFound(error)) {
+        return null;
+      }
+      throw new S3DownloadException(resolvedBucketName, key, error);
+    }
+  }
+
   async downloadFile({ key }: { key: string }): Promise<DownloadedFile> {
     const resolvedBucketName = this.resolveBucket();
     try {
