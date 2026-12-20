@@ -12,7 +12,7 @@ import { PUBLISHED } from './project-select';
 /** What one sitemap file may list, by the sitemaps.org protocol. */
 const SITEMAP_MAX_URLS = 50_000;
 
-/** The frame the embed code asks for, as the web app's Embed button writes it. */
+/** The frame oEmbed offers: the console's screen at twice its size, with the game's name over it. */
 const EMBED_WIDTH = 640;
 const EMBED_HEIGHT = 440;
 
