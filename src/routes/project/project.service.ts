@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -14,6 +15,7 @@ import { pageWindow } from '../../common/page-window';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { CreateNotificationInput } from '../../notifications/notifications.types';
 import { PrismaService } from '../../prisma/prisma.service';
+import { readImageSize } from '../../util/image-size';
 import { AnalyticsFactService, projectCreatedFactKey } from '../analytics/analytics-fact.service';
 import { EdgeService, versionedUrl } from '../s3/edge.service';
 import { DownloadedFile } from '../s3/s3.interface';
@@ -22,9 +24,10 @@ import { WorkSessionService } from '../work-session/work-session.service';
 import { AddCollaboratorDto, RemoveCollaboratorDto } from './dto/collaborator-project.dto';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { DiskStyleDto } from './dto/disk-style.dto';
+import { PROJECT_COVER_WIDTH } from './dto/project-field-limits';
 import { UpdateProjectDto } from './dto/update-project.dto';
 import { diskOf } from './hub-fields';
-import { ProjectHiddenException } from './project.error';
+import { CoverShapeException, ProjectHiddenException } from './project.error';
 import { projectKeys } from './project-keys';
 import {
   DEFAULT_LIMIT,
@@ -365,6 +368,15 @@ export class ProjectService {
   }
 
   async uploadImage(id: string, file: Express.Multer.File, uploaderId: string): Promise<void> {
+    const size = readImageSize(file.buffer);
+    if (!size) {
+      throw new UnprocessableEntityException('The picture has no size this server can read');
+    }
+    // 5:4 to the nearest pixel, so a picture scaled down by any tool that rounds still fits.
+    const { width, height } = size;
+    if (width < 1 || width > PROJECT_COVER_WIDTH || Math.round((width * 4) / 5) !== height) {
+      throw new CoverShapeException(width, height);
+    }
     const project = await this.findOne(id);
     // A cover is public the moment it is stored, which is what withholding a game takes away.
     if (project.hiddenAt) {

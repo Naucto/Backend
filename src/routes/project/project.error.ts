@@ -1,5 +1,6 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
 
+import type { CoverShapeDto } from './dto/cover-shape.dto';
 import type { ProjectHiddenDto } from './dto/project-hidden.dto';
 import type { ProjectTooLargeDto } from './dto/project-size.dto';
 
@@ -60,6 +61,28 @@ export class ProjectTooLargeException extends HttpException {
         maxContentBytes,
       } satisfies ProjectTooLargeDto,
       HttpStatus.PAYLOAD_TOO_LARGE,
+    );
+  }
+}
+
+export const COVER_SHAPE_CODE = 'COVER_SHAPE';
+
+/** Raised when a cover is not the shape of a disk's label, read from its header. */
+export class CoverShapeException extends HttpException {
+  constructor(
+    readonly width: number,
+    readonly height: number,
+  ) {
+    super(
+      {
+        statusCode: HttpStatus.UNPROCESSABLE_ENTITY,
+        error: 'Unprocessable Entity',
+        code: COVER_SHAPE_CODE,
+        message: `A cover is 5:4 and 450×360 at most, not ${width}×${height}`,
+        width,
+        height,
+      } satisfies CoverShapeDto,
+      HttpStatus.UNPROCESSABLE_ENTITY,
     );
   }
 }

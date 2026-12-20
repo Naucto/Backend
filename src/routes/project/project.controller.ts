@@ -34,6 +34,7 @@ import { AllowedWhileSuspended, Public, RequiresAuth } from '../../auth/access/a
 import { UserDto } from '../../auth/dto/user.dto';
 import { ProjectCollaboratorGuard, ProjectCreatorGuard } from '../../auth/guards/project.guard';
 import { AddCollaboratorDto, RemoveCollaboratorDto } from './dto/collaborator-project.dto';
+import { CoverShapeDto } from './dto/cover-shape.dto';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { ProjectDiskDto } from './dto/disk-style.dto';
 import { ImageUrlResponseDto } from './dto/image-url-response.dto';
@@ -401,7 +402,7 @@ export class ProjectController {
         file: {
           type: 'string',
           format: 'binary',
-          description: 'Project image file (JPEG, PNG, GIF, WebP)',
+          description: 'PNG, JPEG, GIF or WebP, 5:4 and 450×360 at most, 5 MiB',
         },
       },
     },
@@ -413,8 +414,14 @@ export class ProjectController {
     type: ProjectActionResponseDto,
   })
   @ApiResponse({ status: 403, description: 'Forbidden' })
-  @ApiResponse({ status: 413, description: 'File too large' })
-  @ApiResponse({ status: 422, description: 'Invalid file type or size' })
+  @ApiResponse({ status: 413, description: 'Larger than 5 MiB' })
+  @ApiResponse({
+    status: 422,
+    description:
+      'Not a PNG, JPEG, GIF or WebP, a header with no size, or not 5:4 and 450×360 at most ' +
+      '(`COVER_SHAPE`)',
+    type: CoverShapeDto,
+  })
   @HttpCode(HttpStatus.CREATED)
   async uploadProjectImage(
     @ProjectId() id: string,

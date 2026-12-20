@@ -1,11 +1,18 @@
-import { BadRequestException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Logger,
+  NotFoundException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
 import { TestingModule } from '@nestjs/testing';
 
 import { withEnv } from '../../../test/env';
+import { pngOf } from '../../../test/image-headers';
 import { draft, ProjectMocks, released } from '../../../test/project-mocks';
 import { uuidOf } from '../../../test/uuid';
 import { PROJECT_CHANGED, ProjectChangedEvent } from '../../common/domain-events';
-import { ProjectHiddenException } from './project.error';
+import { COVER_SHAPE_CODE, CoverShapeException, ProjectHiddenException } from './project.error';
 import { ProjectService } from './project.service';
 import { COLLABORATOR_SELECT, CREATOR_SELECT } from './project-select';
 
@@ -388,7 +395,7 @@ describe('ProjectService', () => {
       s3ServiceMock.uploadFile.mockResolvedValue(undefined);
       s3ServiceMock.setObjectPublicRead.mockResolvedValue(undefined);
       s3ServiceMock.getFileMetadataOrNull.mockResolvedValue({ ETag: '"5d41"' });
-      const file = { originalname: 'cover.png' } as Express.Multer.File;
+      const file = { originalname: 'cover.png', buffer: pngOf(450, 360) } as Express.Multer.File;
 
       await service.uploadImage(uuidOf(1), file, uuidOf(7));
 
@@ -404,6 +411,47 @@ describe('ProjectService', () => {
         PROJECT_CHANGED,
         new ProjectChangedEvent(uuidOf(1)),
       );
+    });
+
+    it.each([
+      [450, 360],
+      [225, 180],
+      [333, 266],
+    ])('takes a cover of %i by %i, the shape of a disk label', async (width, height) => {
+      prismaMock.project.findUnique.mockResolvedValue(draft);
+      prismaMock.project.update.mockResolvedValue(draft);
+      const file = { buffer: pngOf(width, height) } as Express.Multer.File;
+
+      await service.uploadImage(uuidOf(1), file, uuidOf(7));
+
+      expect(s3ServiceMock.uploadFile).toHaveBeenCalled();
+    });
+
+    it.each([
+      [320, 180],
+      [900, 720],
+      [600, 800],
+      [450, 361],
+    ])('refuses a cover of %i by %i with COVER_SHAPE, storing nothing', async (width, height) => {
+      const file = { buffer: pngOf(width, height) } as Express.Multer.File;
+
+      const refusal = service.uploadImage(uuidOf(1), file, uuidOf(7));
+
+      await expect(refusal).rejects.toBeInstanceOf(CoverShapeException);
+      await expect(refusal).rejects.toMatchObject({
+        response: { code: COVER_SHAPE_CODE, width, height },
+      });
+      expect(s3ServiceMock.uploadFile).not.toHaveBeenCalled();
+      expect(prismaMock.project.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses a picture whose header it cannot read', async () => {
+      const file = { buffer: Buffer.from('not a picture') } as Express.Multer.File;
+
+      await expect(service.uploadImage(uuidOf(1), file, uuidOf(7))).rejects.toBeInstanceOf(
+        UnprocessableEntityException,
+      );
+      expect(s3ServiceMock.uploadFile).not.toHaveBeenCalled();
     });
   });
 

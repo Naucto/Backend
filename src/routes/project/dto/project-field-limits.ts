@@ -15,8 +15,15 @@ export const PROJECT_MAX_TAGS = 12;
 export const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
 /**
- * A clip is some 25 seconds of the game at its native 320×180, without sound: the size leaves
- * room for a busy screen at the bitrate a browser records at.
+ * A cover is cut to the label of a disk, which is 5:4: twice a 225×180 window on the game's
+ * 320×180 screen, so pixel art stays whole. A smaller picture of that shape is taken too.
+ */
+export const PROJECT_COVER_WIDTH = 450;
+export const PROJECT_COVER_HEIGHT = 360;
+
+/**
+ * A clip is some 25 seconds of the game framed as a cover is, at 450×360 and without sound: the
+ * size leaves room for a busy screen at the bitrate a browser records at.
  */
 export const PROJECT_CLIP_MAX_BYTES = 4 * 1024 * 1024;
 /** The two containers a browser records in. */
