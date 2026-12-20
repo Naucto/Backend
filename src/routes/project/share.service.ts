@@ -72,8 +72,8 @@ function compact(count: number): string {
 }
 
 /** `count` and its noun, singular for one. */
-function counted(count: number, noun: string, plural = `${noun}s`): string {
-  return `${compact(count)} ${count === 1 ? noun : plural}`;
+function counted(count: number, noun: string): string {
+  return `${compact(count)} ${noun}${count === 1 ? '' : 's'}`;
 }
 
 /**
@@ -86,7 +86,7 @@ function cardSummary(release: ReleaseProject): string {
     `👀 ${counted(release.viewCount, 'view')}`,
     `🎮 ${counted(release.uniquePlayers, 'player')}`,
     `❤️ ${counted(release.likes, 'like')}`,
-    ...(release.forkCount > 0 ? [`🔀 ${counted(release.forkCount, 'remix', 'remixes')}`] : []),
+    ...(release.commentCount > 0 ? [`💬 ${counted(release.commentCount, 'comment')}`] : []),
   ].join('\u2003');
   const tags = release.tags.map((tag) => `#${tag}`).join(' ');
   return tags ? `${counts}\n${tags}` : counts;

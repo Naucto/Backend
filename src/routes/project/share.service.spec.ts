@@ -28,7 +28,7 @@ describe('ShareService', () => {
     viewCount: 1234,
     uniquePlayers: 1,
     likes: 0,
-    forkCount: 0,
+    commentCount: 0,
     tags: [],
     ...fields,
   });
@@ -80,12 +80,12 @@ describe('ShareService', () => {
 
     it('opens the card with the counts and the tags, which a search engine is not told', async () => {
       hub.fetchRelease.mockResolvedValueOnce(
-        release({ tags: ['coop', 'platformer'], likes: 2, forkCount: 15_400 }),
+        release({ tags: ['coop', 'platformer'], likes: 2, commentCount: 15_400 }),
       );
       const page = await service.gamePreview(GAME);
 
       expect(tag(page, 'og:description')).toBe(
-        '👀 1.2k views\u2003🎮 1 player\u2003❤️ 2 likes\u2003🔀 15k remixes\n#coop #platformer\n\nMeow in orbit',
+        '👀 1.2k views\u2003🎮 1 player\u2003❤️ 2 likes\u2003💬 15k comments\n#coop #platformer\n\nMeow in orbit',
       );
       expect(tag(page, 'description')).toBe('Meow in orbit');
 
