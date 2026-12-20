@@ -13,7 +13,7 @@ const GAME = uuidOf(3);
 describe('ShareService', () => {
   let service: ShareService;
   const prisma = { project: { findMany: jest.fn() } };
-  const s3 = { getFileMetadataOrNull: jest.fn() };
+  const s3 = { getFileMetadataOrNull: jest.fn(), readFileStart: jest.fn() };
   const hub = { fetchRelease: jest.fn() };
 
   const release = (fields: Record<string, unknown> = {}): Record<string, unknown> => ({
@@ -34,6 +34,8 @@ describe('ShareService', () => {
 
   beforeEach(async () => {
     jest.resetAllMocks();
+    s3.getFileMetadataOrNull.mockResolvedValue(null);
+    s3.readFileStart.mockResolvedValue(null);
     withEnv({ FRONTEND_URL: 'https://naucto.net' });
     const module = await Test.createTestingModule({
       providers: [
@@ -80,7 +82,27 @@ describe('ShareService', () => {
       expect(tag(page, 'og:type')).toBe('video.other');
       expect(tag(page, 'og:video')).toBe('https://cdn.example/clip?v=2');
       expect(tag(page, 'og:video:type')).toBe('video/webm');
-      expect(tag(page, 'og:video:width')).toBe('320');
+      expect(tag(page, 'og:video:width')).toBeNull();
+      expect(page.indexOf('og:video"')).toBeLessThan(page.indexOf('og:image"'));
+    });
+
+    it('states the size of the cover its header gives, and nothing when it gives none', async () => {
+      hub.fetchRelease.mockResolvedValue(release());
+      // A PNG signature, then an IHDR of 450×360.
+      const png = new Uint8Array(24);
+      png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      new DataView(png.buffer).setUint32(16, 450);
+      new DataView(png.buffer).setUint32(20, 360);
+      s3.readFileStart.mockResolvedValue(png);
+
+      const page = await service.gamePreview(GAME);
+
+      expect(tag(page, 'og:image:width')).toBe('450');
+      expect(tag(page, 'og:image:height')).toBe('360');
+      expect(tag(page, 'twitter:image')).toBe('https://cdn.example/projects/c/image?v=1');
+
+      s3.readFileStart.mockResolvedValue(null);
+      expect(tag(await service.gamePreview(GAME), 'og:image:width')).toBeNull();
     });
 
     it('colours the card with the disk and draws a small one without a cover', async () => {
