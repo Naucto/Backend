@@ -25,6 +25,11 @@ describe('ShareService', () => {
     clipUrl: null,
     disk: null,
     creator: { id: uuidOf(1), username: 'theo' },
+    viewCount: 1234,
+    uniquePlayers: 1,
+    likes: 0,
+    forkCount: 0,
+    tags: [],
     ...fields,
   });
 
@@ -55,7 +60,8 @@ describe('ShareService', () => {
 
       expect(hub.fetchRelease).toHaveBeenCalledWith(GAME);
       expect(tag(page, 'og:title')).toBe('Space &lt;Cat&gt;');
-      expect(tag(page, 'og:description')).toBe('Meow in orbit');
+      expect(tag(page, 'og:description')).toMatch(/\n\nMeow in orbit$/);
+      expect(tag(page, 'description')).toBe('Meow in orbit');
       expect(tag(page, 'og:image')).toBe('https://cdn.example/projects/c/image?v=1');
       expect(tag(page, 'og:url')).toBe(`https://naucto.net/play/${GAME}`);
       expect(tag(page, 'twitter:card')).toBe('summary_large_image');
@@ -66,10 +72,27 @@ describe('ShareService', () => {
 
     it('prefers the long description and falls back to who made it', async () => {
       hub.fetchRelease.mockResolvedValueOnce(release({ longDesc: 'A long tale' }));
-      expect(tag(await service.gamePreview(GAME), 'og:description')).toBe('A long tale');
+      expect(tag(await service.gamePreview(GAME), 'description')).toBe('A long tale');
 
       hub.fetchRelease.mockResolvedValueOnce(release({ shortDesc: '' }));
-      expect(tag(await service.gamePreview(GAME), 'og:description')).toContain('A game by theo');
+      expect(tag(await service.gamePreview(GAME), 'description')).toContain('A game by theo');
+    });
+
+    it('opens the card with the counts and the tags, which a search engine is not told', async () => {
+      hub.fetchRelease.mockResolvedValueOnce(
+        release({ tags: ['coop', 'platformer'], likes: 2, forkCount: 15_400 }),
+      );
+      const page = await service.gamePreview(GAME);
+
+      expect(tag(page, 'og:description')).toBe(
+        '👀 1.2k views\u2003🎮 1 player\u2003❤️ 2 likes\u2003🔀 15k remixes\n#coop #platformer\n\nMeow in orbit',
+      );
+      expect(tag(page, 'description')).toBe('Meow in orbit');
+
+      hub.fetchRelease.mockResolvedValueOnce(release());
+      expect(tag(await service.gamePreview(GAME), 'og:description')).toBe(
+        '👀 1.2k views\u2003🎮 1 player\u2003❤️ 0 likes\n\nMeow in orbit',
+      );
     });
 
     it('shows the cover large and offers no clip, which Discord draws black', async () => {

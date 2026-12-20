@@ -7,7 +7,7 @@ import { S3Service } from '../s3/s3.service';
 import { OembedDto } from './dto/oembed.dto';
 import { HubService } from './hub.service';
 import { projectKeys } from './project-keys';
-import { PUBLISHED } from './project-select';
+import { PUBLISHED, ReleaseProject } from './project-select';
 
 /** What one sitemap file may list, by the sitemaps.org protocol. */
 const SITEMAP_MAX_URLS = 50_000;
@@ -57,6 +57,41 @@ function gameIdOf(url: string): string | null {
   return id;
 }
 
+/** A count as a card shows it: 980, 1.2k, 12k, 3.4M. */
+function compact(count: number): string {
+  for (const [size, unit] of [
+    [1_000_000, 'M'],
+    [1_000, 'k'],
+  ] as const) {
+    if (count >= size) {
+      const value = count / size;
+      return `${value < 10 ? value.toFixed(1).replace(/\.0$/, '') : String(Math.floor(value))}${unit}`;
+    }
+  }
+  return String(count);
+}
+
+/** `count` and its noun, singular for one. */
+function counted(count: number, noun: string, plural = `${noun}s`): string {
+  return `${compact(count)} ${count === 1 ? noun : plural}`;
+}
+
+/**
+ * What a card says of a game before its description: its counts on one line, its tags on the
+ * next. A card cuts a long description, so these come first. An em space keeps the counts apart
+ * where a card collapses runs of ordinary spaces.
+ */
+function cardSummary(release: ReleaseProject): string {
+  const counts = [
+    `👀 ${counted(release.viewCount, 'view')}`,
+    `🎮 ${counted(release.uniquePlayers, 'player')}`,
+    `❤️ ${counted(release.likes, 'like')}`,
+    ...(release.forkCount > 0 ? [`🔀 ${counted(release.forkCount, 'remix', 'remixes')}`] : []),
+  ].join('\u2003');
+  const tags = release.tags.map((tag) => `#${tag}`).join(' ');
+  return tags ? `${counts}\n${tags}` : counts;
+}
+
 /** Text and addresses as they may stand in an attribute or between tags of HTML or XML. */
 const escape = (text: string): string => text.replace(/[&<>"']/g, (char) => ENTITIES[char]!);
 
@@ -99,7 +134,7 @@ export class ShareService {
       ['property', 'og:site_name', 'Naucto'],
       ['property', 'og:type', 'website'],
       ['property', 'og:title', release.name],
-      ['property', 'og:description', description],
+      ['property', 'og:description', `${cardSummary(release)}\n\n${description}`],
       ['property', 'og:url', address],
       ['name', 'twitter:card', release.coverUrl ? 'summary_large_image' : 'summary'],
     ];
