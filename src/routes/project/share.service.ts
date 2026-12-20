@@ -63,7 +63,7 @@ const escape = (text: string): string => text.replace(/[&<>"']/g, (char) => ENTI
 /**
  * What a published game looks like from outside the app: the card a chat or a social network
  * draws for a link to it, and the list of games given to search engines. Both are read from the
- * row and the stored cover and clip as they are; nothing is rendered or stored for them.
+ * row and the stored cover as they are; nothing is rendered or stored for them.
  */
 @Injectable()
 export class ShareService {
@@ -85,41 +85,25 @@ export class ShareService {
       release.longDesc ||
       release.shortDesc ||
       `A game by ${release.creator.username} on Naucto, the fantasy console in your browser.`;
-    // The clip's container decides whether a card can play it; its type is kept with the object.
-    // Its size is left out: clips were recorded at several, and a card measures the file itself.
-    const [clipType, coverSize] = await Promise.all([
-      release.clipUrl
-        ? this.s3Service
-            .getFileMetadataOrNull(projectKeys.clip(release.id))
-            .then((head) => head?.ContentType?.split(';')[0]?.trim())
-        : undefined,
-      release.coverUrl
-        ? this.s3Service
-            .readFileStart(projectKeys.cover(release.id), IMAGE_HEADER_BYTES)
-            .then((bytes) => (bytes ? readImageSize(bytes) : null))
-        : null,
-    ]);
-    const video = release.clipUrl && clipType ? release.clipUrl : null;
+    // The clip is not offered: Discord draws a recorded clip as a black player whatever picture
+    // the tags give it, so a card shows the cover, large, wherever there is one.
+    const coverSize = release.coverUrl
+      ? await this.s3Service
+          .readFileStart(projectKeys.cover(release.id), IMAGE_HEADER_BYTES)
+          .then((bytes) => (bytes ? readImageSize(bytes) : null))
+      : null;
 
     const tags: [string, string, string][] = [
       ['name', 'description', description],
       ['name', 'author', release.creator.username],
       ['property', 'og:site_name', 'Naucto'],
-      ['property', 'og:type', video ? 'video.other' : 'website'],
+      ['property', 'og:type', 'website'],
       ['property', 'og:title', release.name],
       ['property', 'og:description', description],
       ['property', 'og:url', address],
       ['name', 'twitter:card', release.coverUrl ? 'summary_large_image' : 'summary'],
     ];
-    if (video && clipType) {
-      tags.push(
-        ['property', 'og:video', video],
-        ['property', 'og:video:secure_url', video],
-        ['property', 'og:video:type', clipType],
-      );
-    }
-    // The cover is also the frame a card shows over its video before it plays. Discord takes it
-    // only once it knows its size, which the tags give rather than leave it to measure.
+    // Its size lets a card lay it out before fetching it.
     if (release.coverUrl) {
       tags.push(
         ['property', 'og:image', release.coverUrl],
