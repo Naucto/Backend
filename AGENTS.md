@@ -362,8 +362,10 @@ a function of a translator returning subject, HTML and text, all inside the shar
 code in `MAIL_LOCALES` (only `en` today — accounts do not store a language yet); a key it lacks
 falls back to English, and a key English lacks throws. Escape anything a user wrote: `renderLayout`
 does it for paragraphs. Mail is sent after the operation it reports, never inside its transaction,
-and its failure is logged, not raised. The logo is `<FRONTEND_URL>/img/email-logo.png`, so the
-deployed frontend has to serve it.
+and its failure is logged, not raised. A mail is drawn dark, its colours inline, and restyled in
+the light palette for clients that read `prefers-color-scheme`. Its pictures come from
+`<FRONTEND_URL>/img/` (`email-logo-on-{dark,light}.png`, `email-scrim-{dark,light}.png`), so the
+deployed frontend has to serve them.
 
 - **Confirmation:** a password signup is created with `emailVerifiedAt` null and mailed a link to
   `/verify-email?token=…`; `POST /auth/login` answers 403 `EMAIL_NOT_VERIFIED` until it is followed.

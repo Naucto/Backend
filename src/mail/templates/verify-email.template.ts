@@ -17,7 +17,6 @@ export function renderVerifyEmail(
     subject: t('verifyEmail.subject'),
     preheader: t('verifyEmail.preheader'),
     tag: t('verifyEmail.tag'),
-    eyebrow: t('verifyEmail.eyebrow'),
     heading: t('verifyEmail.heading'),
     paragraphs: [t('verifyEmail.intro', { name: params.name })],
     action: { label: t('verifyEmail.action'), url: params.url, backup: true },

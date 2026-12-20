@@ -22,7 +22,6 @@ export function renderNotification(
     subject: params.title,
     preheader: params.message,
     tag: t('notification.tag'),
-    eyebrow: t('notification.eyebrow'),
     heading: params.title,
     paragraphs: [t('greeting', { name: params.name }), params.message],
     action: { label: t('notification.action'), url: params.url, backup: false },

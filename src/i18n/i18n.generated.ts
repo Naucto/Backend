@@ -16,7 +16,6 @@ export type I18nTranslations = {
             "subject": string;
             "preheader": string;
             "tag": string;
-            "eyebrow": string;
             "heading": string;
             "intro": string;
             "action": string;
@@ -27,7 +26,6 @@ export type I18nTranslations = {
             "subject": string;
             "preheader": string;
             "tag": string;
-            "eyebrow": string;
             "heading": string;
             "intro": string;
             "action": string;
@@ -36,7 +34,6 @@ export type I18nTranslations = {
         };
         "notification": {
             "tag": string;
-            "eyebrow": string;
             "action": string;
             "settings": string;
         };

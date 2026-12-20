@@ -43,7 +43,7 @@ describe('MailRenderer', () => {
     });
 
     expect(mail.subject).toBe('Reset your password');
-    expect(mail.html).toContain('>Security</td>');
+    expect(mail.html).toContain('>Security</p>');
     expect(mail.text).toContain('expires in 60 minutes');
   });
 
@@ -87,7 +87,6 @@ describe('mail layout', () => {
     subject: 'Subject',
     preheader: 'Preview line',
     tag: 'Welcome',
-    eyebrow: 'Verification',
     heading: 'Heading',
     paragraphs: ['Body'],
     notes: ['Note'],
@@ -105,14 +104,42 @@ describe('mail layout', () => {
     const mail = render(base);
 
     expect(mail.html).toContain('<html lang="en"');
-    expect(mail.html).toContain('src="https://naucto.net/img/email-logo.png"');
-    expect(mail.html).toContain('>Welcome</td>');
+    expect(mail.html).toContain('src="https://naucto.net/img/email-logo-on-dark.png"');
+    expect(mail.html).toContain('>Welcome</p>');
     expect(mail.html).toContain('Preview line');
     expect(mail.html).toContain('href="https://naucto.net/privacy"');
     expect(mail.html).toContain('>naucto.net</a>');
   });
 
-  it('should write the link out under the button, for clients that do not follow it', () => {
+  it('should be dark inline, with the light palette for the clients that ask for it', () => {
+    withEnv({ FRONTEND_URL: 'https://naucto.net' });
+    const mail = render({
+      ...base,
+      action: { label: 'Go', url: 'https://naucto.net/x', backup: false },
+    });
+    const light = /@media \(prefers-color-scheme:light\)\{.*?\}\}/.exec(mail.html)?.[0] ?? '';
+    const inline = mail.html.replace(light, '');
+
+    expect(inline).toContain('background-color:#0b0a09;');
+    expect(inline).toContain('src="https://naucto.net/img/email-logo-on-light.png"');
+    expect(inline).toContain("url('https://naucto.net/img/email-scrim-dark.png')");
+    expect(light).toContain('.b-page{background-color:#e6e8ec!important}');
+    expect(light).toContain('.b-primary{background-color:#15181d!important}');
+    expect(light).toContain("url('https://naucto.net/img/email-scrim-light.png')");
+    // With pictures off, the logo shown on each ground leaves its name readable there.
+    expect(inline).toMatch(/<img class="only-dark"[^>]*alt="NAUCTO"[^>]*color:#ede6da;/);
+    expect(inline).toMatch(/<img class="only-light"[^>]*alt="NAUCTO"[^>]*color:#15181d;/);
+    // Every class the light palette restyles is one the mail uses, and the other way round.
+    const restyled = [...light.matchAll(/\.([bfu]-\w+)\{/g)].map((match) => match[1]);
+    const used = new Set(
+      [...inline.matchAll(/class="([^"]*)"/g)].flatMap((match) => match[1]?.split(' ')),
+    );
+    expect(new Set(restyled)).toEqual(
+      new Set([...used].filter((name) => name && /^[bfu]-/.test(name))),
+    );
+  });
+
+  it('should write the link out beside the button, for clients that do not follow it', () => {
     const mail = render({
       ...base,
       action: { label: 'Go', url: 'https://naucto.net/x?a=1&b=2', backup: true },
