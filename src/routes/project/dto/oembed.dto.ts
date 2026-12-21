@@ -65,7 +65,7 @@ export class OembedDto {
   @ApiProperty({ example: 640 })
   width!: number;
 
-  @ApiProperty({ example: 440 })
+  @ApiProperty({ example: 360 })
   height!: number;
 
   @ApiPropertyOptional({ description: "The game's cover" })

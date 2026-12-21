@@ -12,9 +12,9 @@ import { PUBLISHED, ReleaseProject } from './project-select';
 /** What one sitemap file may list, by the sitemaps.org protocol. */
 const SITEMAP_MAX_URLS = 50_000;
 
-/** The frame oEmbed offers: the console's screen at twice its size, with the game's name over it. */
+/** The frame oEmbed offers: the console's 16:9 screen at twice its size, which the picture fills. */
 const EMBED_WIDTH = 640;
-const EMBED_HEIGHT = 440;
+const EMBED_HEIGHT = 360;
 
 /** How long a consumer of oEmbed may keep an answer, in seconds. */
 const OEMBED_CACHE_SECONDS = 3600;
