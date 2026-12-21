@@ -161,7 +161,7 @@ describe('ShareService', () => {
         author_url: 'https://naucto.net/u/theo',
         provider_url: 'https://naucto.net',
         width: 400,
-        height: 440,
+        height: 360,
         thumbnail_url: 'https://cdn.example/projects/c/image?v=1',
       });
       expect(answer.html).toContain(`src="https://naucto.net/embed/${GAME}"`);
