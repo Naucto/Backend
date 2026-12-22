@@ -273,8 +273,8 @@ async function seedDraftsWithRobin(robin: string, alexis: string): Promise<void>
 }
 
 /**
- * Returns null while none of their games exists: games come from the Frontend's `npm run seed:content`, so a
- * first run has nothing to attach a session to.
+ * Returns null while none of the games of `SHARED_SESSIONS` exists: they come from the Frontend's
+ * `npm run seed:content`, so a first run has nothing to attach a session to.
  *
  * `GameSession` has no natural key, so (host, project, guest) identifies a seeded session and a
  * re-run refreshes its times instead of inserting a duplicate.
