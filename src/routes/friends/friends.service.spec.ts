@@ -36,7 +36,7 @@ describe('FriendsService', () => {
   const userService = { findIdByFriendCode: jest.fn() };
   const notificationsService = { notifyBestEffort: jest.fn() };
   const eventEmitter = { emit: jest.fn() };
-  const visibility = { visibleAmong: jest.fn(), canSee: jest.fn() };
+  const visibility = { visibleAmong: jest.fn(), canSee: jest.fn(), hiddenSince: jest.fn() };
 
   beforeEach(async () => {
     jest.resetAllMocks();
@@ -48,6 +48,7 @@ describe('FriendsService', () => {
       async (_viewer: string, ids: string[]) => new Set(ids),
     );
     visibility.canSee.mockResolvedValue(true);
+    visibility.hiddenSince.mockResolvedValue(new Map());
     notificationsService.notifyBestEffort.mockResolvedValue({});
 
     const module = await Test.createTestingModule({

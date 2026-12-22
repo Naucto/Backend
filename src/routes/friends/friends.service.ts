@@ -420,35 +420,44 @@ export class FriendsService {
 
     const participantsOf = (session: (typeof sessions)[number]): UserSummaryRow[] =>
       [session.host, ...session.otherUsers].filter((participant) => participant.id !== userId);
-    // At a table still open, a guest beside the viewer may have sat down after a block, and naming
-    // them says that they are playing now. With the host, the viewer sat down before it.
-    const isPlayingBeside = (
+    // With the host at the table, one of the two sat down before any block. Beside another guest,
+    // nothing says who sat down when: a table that was open during the block may be one they came
+    // to out of the viewer's sight, and stays unsaid once it closes.
+    const isGuestBeside = (
       session: (typeof sessions)[number],
       participant: UserSummaryRow,
-    ): boolean => session.endedAt === null && ![userId, participant.id].includes(session.hostId);
-    const [friendIds, visible, visibleNow] = await Promise.all([
+    ): boolean => ![userId, participant.id].includes(session.hostId);
+    const [friendIds, visible, hiddenSince] = await Promise.all([
       this.friendIdsOf(userId, 'person').then((ids) => new Set(ids)),
       this.visibility.visibleAmong(
         userId,
         [...new Set(sessions.flatMap(participantsOf).map((participant) => participant.id))],
         'person',
       ),
-      this.visibility.visibleAmong(
+      this.visibility.hiddenSince(
         userId,
         sessions.flatMap((session) =>
           participantsOf(session)
-            .filter((participant) => isPlayingBeside(session, participant))
+            .filter((participant) => isGuestBeside(session, participant))
             .map((participant) => participant.id),
         ),
-        'activity',
       ),
     ]);
     const seen = new Map<string, RecentPlayerDto>();
 
     for (const session of sessions) {
       for (const participant of participantsOf(session)) {
-        const shown = isPlayingBeside(session, participant) ? visibleNow : visible;
-        if (participant.deletedAt || !shown.has(participant.id) || seen.has(participant.id)) {
+        const since = isGuestBeside(session, participant)
+          ? hiddenSince.get(participant.id)
+          : undefined;
+        const isUnsaid =
+          since !== undefined && (session.endedAt === null || session.endedAt > since);
+        if (
+          participant.deletedAt ||
+          !visible.has(participant.id) ||
+          isUnsaid ||
+          seen.has(participant.id)
+        ) {
           continue;
         }
 

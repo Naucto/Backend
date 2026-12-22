@@ -462,6 +462,30 @@ describeWithDatabase('a block', () => {
     expect(idsIn((await ana.get('/friends/recent-players')).body)).toEqual([]);
   });
 
+  it('leaves unsaid a table both sat at when the block came, and does not bring it back when it closes', async () => {
+    const { sessionId } = await world.prisma.gameSession.create({
+      data: {
+        hostId: cleo.id,
+        projectId: await world.game(cleo, 'Asteroids'),
+        title: 'Race',
+        maxPlayers: 4,
+        otherUsers: { connect: [{ id: ana.id }, { id: bob.id }] },
+      },
+    });
+    const seen = async (): Promise<string[]> =>
+      idsIn((await bob.get('/friends/recent-players')).body);
+    expect((await seen()).sort()).toEqual([ana.id, cleo.id].sort());
+
+    await world.hide();
+
+    expect(await seen()).toEqual([cleo.id]);
+    await world.prisma.gameSession.update({
+      where: { sessionId },
+      data: { endedAt: new Date(Date.now() + 1) },
+    });
+    expect(await seen()).toEqual([cleo.id]);
+  });
+
   it('keeps the list of recent players as long as it can be', async () => {
     const game = await world.game(cleo, 'Asteroids');
     const crowd = await world.prisma.user.createManyAndReturn({

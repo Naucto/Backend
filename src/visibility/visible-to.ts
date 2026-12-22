@@ -36,3 +36,19 @@ export function visibleTo(viewerId: string | null, sight: Sight): Prisma.UserWhe
     ...(sight === 'activity' ? { blocksMade: { none: { blockedId: viewerId } } } : {}),
   };
 }
+
+/**
+ * The same rule for `'activity'`, read from the blocks: those that hide one of these people from
+ * the viewer, or the viewer from them. For a reader of the past, who needs to know since when.
+ */
+export function hidingActivityOf(
+  viewerId: string,
+  personIds: string[],
+): Prisma.UserBlockWhereInput {
+  return {
+    OR: [
+      { blockerId: viewerId, blockedId: { in: personIds } },
+      { blockerId: { in: personIds }, blockedId: viewerId },
+    ],
+  };
+}

@@ -168,6 +168,7 @@ describe('who sees whom', () => {
     expect(filesNamingBlocks()).toEqual([
       'routes/user/account-deletion.service.ts',
       'visibility/blocks.service.ts',
+      'visibility/visibility.service.ts',
       'visibility/visible-to.ts',
     ]);
   });
