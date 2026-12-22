@@ -404,6 +404,10 @@ deployed frontend has to serve them.
 - The resync re-derives whoever nobody refreshed for two minutes, in batches sized to the number
   of users online and capped so it never crowds out real queries. Friends are told only what
   actually changed.
+- **An account that loses its access to a project is evicted from the work session**
+  (`WorkSessionService.evict`), never only kicked: edits travel from peer to peer, so the session
+  moves to a room with a new id and the sockets of the old one are closed. The clients join again,
+  and the ones still allowed are told the new room. `kick` only records an absence.
 - A work session is swept once nobody has saved into it for ten minutes **and** its collaboration
   room is empty, so an editor left open is never dropped.
 

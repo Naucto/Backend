@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsArray, IsDate, IsString, IsUUID } from 'class-validator';
+import { IsArray, IsDate, IsUUID } from 'class-validator';
 
 export class FetchWorkSessionDto {
   @ApiProperty({
@@ -34,11 +34,4 @@ export class FetchWorkSessionDto {
   })
   @IsDate()
   startedAt!: Date;
-
-  @ApiProperty({
-    description: 'The ID of the room for this work session',
-    example: '550e8400-e29b-41d4-a716-446655440000',
-  })
-  @IsString()
-  roomId!: string;
 }

@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { WorkSession } from '@prisma/client';
+import { Prisma, WorkSession } from '@prisma/client';
+import { randomUUID } from 'crypto';
 
 import { UserDto } from '../../auth/dto/user.dto';
 import { ACTIVITY_CHANGED, ActivityChangedEvent } from '../../common/domain-events';
@@ -108,37 +109,74 @@ export class WorkSessionService {
     return response;
   }
 
-  async kick(projectId: string, userId: string): Promise<void> {
+  private async requireSession(projectId: string): Promise<WorkSession> {
     const workSession = await this.prismaService.workSession.findFirst({
-      where: { projectId: projectId },
+      where: { projectId },
     });
 
     if (!workSession) {
       throw new NotFoundException(`Work session for project ID ${projectId} not found`);
     }
 
+    return workSession;
+  }
+
+  private async takeOut(
+    sessionId: string,
+    userId: string,
+    changes: Pick<Prisma.WorkSessionUpdateInput, 'roomId'> = {},
+  ): Promise<void> {
     await this.prismaService.workSession.update({
-      where: { id: workSession.id },
+      where: { id: sessionId },
       data: {
         users: {
           disconnect: { id: userId },
         },
         lastActiveAt: new Date(),
+        ...changes,
       },
     });
-    await this.electHost(workSession.id);
+    await this.electHost(sessionId);
 
     this.eventEmitter.emit(ACTIVITY_CHANGED, new ActivityChangedEvent(userId));
   }
 
-  /** Takes an account out of every work session it sits in. */
-  async kickEverywhere(userId: string): Promise<void> {
+  /** Records that an account is no longer present. It keeps its access, and may join again. */
+  async kick(projectId: string, userId: string): Promise<void> {
+    const workSession = await this.requireSession(projectId);
+
+    await this.takeOut(workSession.id, userId);
+  }
+
+  /**
+   * Takes out an account that lost its access to the project, once the loss is written.
+   *
+   * Edits travel from peer to peer over channels this server cannot cut, and the account knows the
+   * id of the room. So the session moves to a room it does not know: every socket of the old one is
+   * closed, each client asks to join again as it reconnects, and the account is refused where the
+   * others are given the new room.
+   */
+  async evict(projectId: string, userId: string): Promise<void> {
+    const workSession = await this.requireSession(projectId);
+
+    try {
+      await this.takeOut(workSession.id, userId, { roomId: randomUUID() });
+    } finally {
+      this._collabServer.closeTopic(workSession.roomId);
+    }
+  }
+
+  /**
+   * Evicts an account that may no longer join any work session. Read from the projects it can open
+   * and not from who is present: a tab that closes marks the account absent while another stays.
+   */
+  async evictEverywhere(userId: string): Promise<void> {
     const sessions = await this.prismaService.workSession.findMany({
-      where: { users: { some: { id: userId } } },
+      where: { project: { collaborators: { some: { id: userId } } } },
       select: { projectId: true },
     });
     for (const { projectId } of sessions) {
-      await this.kick(projectId, userId);
+      await this.evict(projectId, userId);
     }
   }
 
@@ -170,6 +208,10 @@ export class WorkSessionService {
     await this.kick(projectId, user.id);
   }
 
+  /**
+   * Who is in the session, never the id of its room: `join` alone gives it, since it is what keeps
+   * out an account that may still read the project, a suspended one.
+   */
   async getInfo(projectId: string): Promise<FetchWorkSessionDto> {
     const workSession = await this.prismaService.workSession.findFirst({
       where: { projectId },
@@ -185,7 +227,6 @@ export class WorkSessionService {
       hostId: workSession.hostId,
       project: workSession.projectId,
       startedAt: workSession.startedAt,
-      roomId: workSession.roomId,
     };
   }
 }

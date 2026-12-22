@@ -311,7 +311,7 @@ export class AccountModerationService {
   private async endLiveSessions(accountId: string): Promise<void> {
     try {
       await this.multiplayer.removeAccount(accountId);
-      await this.workSessions.kickEverywhere(accountId);
+      await this.workSessions.evictEverywhere(accountId);
     } catch (error) {
       this.logger.warn(
         `Could not end the live sessions of account ${accountId}: ${

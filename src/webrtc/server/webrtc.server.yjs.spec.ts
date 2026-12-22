@@ -137,6 +137,22 @@ describe('YjsWebRTCServer', () => {
     expect([...topics.get('shared')!]).toEqual([staying]);
   });
 
+  it('closes every socket of a topic, and none of another', () => {
+    const first = connect();
+    const second = connect();
+    const elsewhere = connect();
+    deliver(first, { type: 'subscribe', topics: ['room'] });
+    deliver(second, { type: 'subscribe', topics: ['room'] });
+    deliver(elsewhere, { type: 'subscribe', topics: ['elsewhere'] });
+
+    server.closeTopic('room');
+    server.closeTopic('nobody');
+
+    expect(first.close).toHaveBeenCalledTimes(1);
+    expect(second.close).toHaveBeenCalledTimes(1);
+    expect(elsewhere.close).not.toHaveBeenCalled();
+  });
+
   it('drops a socket that missed a heartbeat, without waiting on a close handshake', () => {
     const socket = connect();
 

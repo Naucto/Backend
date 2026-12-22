@@ -51,7 +51,7 @@ describe('AccountModerationService', () => {
   const log = { record: jest.fn() };
   const notifications = { notifyBestEffort: jest.fn() };
   const multiplayer = { removeAccount: jest.fn() };
-  const workSessions = { kickEverywhere: jest.fn() };
+  const workSessions = { evictEverywhere: jest.fn() };
   const deletion = { deleteAccount: jest.fn() };
   const profileAssets = { remove: jest.fn() };
   let service: AccountModerationService;
@@ -229,7 +229,7 @@ describe('AccountModerationService', () => {
       await service.suspend(MOD, uuidOf(7), SUSPENSION);
 
       expect(multiplayer.removeAccount).toHaveBeenCalledWith(uuidOf(7));
-      expect(workSessions.kickEverywhere).toHaveBeenCalledWith(uuidOf(7));
+      expect(workSessions.evictEverywhere).toHaveBeenCalledWith(uuidOf(7));
       expect(tx.user.update.mock.invocationCallOrder[0]).toBeLessThan(
         multiplayer.removeAccount.mock.invocationCallOrder[0]!,
       );
