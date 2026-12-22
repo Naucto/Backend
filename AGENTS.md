@@ -437,8 +437,7 @@ another (`UserBlock`), and whoever is blocked must not be able to tell.
 - Never test a block yourself, and never answer that there is one: whoever is blocked gets what they
   would get if the other were offline, silent or gone.
 - **Comments** are left out for whoever blocked their author, and for nobody else. A thread the
-  person opened stays when someone else answered it, as a deleted comment that nobody is said to
-  have removed, so no block takes away the words of a third person. The number of comments a game
+  person opened goes whole, what others answered under it included. The number of comments a game
   shows (`WITH_PEOPLE_AND_COUNTS`) has no reader and counts them all.
 - `BlocksService` is the only writer. Blocking tells each of two friends, once, that the other is
   offline if they saw them online, and nothing otherwise; unblocking, that they are back
