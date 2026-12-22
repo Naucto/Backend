@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 
-import { Type } from '@nestjs/common';
+import { HttpStatus, Type } from '@nestjs/common';
 import { Client } from 'pg';
 import request from 'supertest';
 import { WebSocket } from 'ws';
@@ -8,7 +8,6 @@ import { WebSocket } from 'ws';
 import { compareIds } from '../../src/common/ids';
 import { PRESENCE_RESYNC_AFTER_MS, PresenceService } from '../../src/presence/presence.service';
 import { MultiplayerService } from '../../src/routes/multiplayer/multiplayer.service';
-import { BlocksService } from '../../src/visibility/blocks.service';
 import { TwinApp } from './twin-app';
 
 /**
@@ -231,10 +230,30 @@ export class TwinWorld {
     }
   }
 
+  /** Through the route, which has to grant it: a script proves nothing of a block refused. */
+  private async setBlock(
+    method: 'put' | 'delete',
+    blocker: Person,
+    blocked: Person,
+  ): Promise<void> {
+    const { request, status, body } = await blocker[method](`/blocks/${blocked.id}`);
+    if (status !== HttpStatus.NO_CONTENT) {
+      throw new Error(`${request} answered ${status}: ${JSON.stringify(body)}`);
+    }
+  }
+
+  block(blocker: Person, blocked: Person): Promise<void> {
+    return this.setBlock('put', blocker, blocked);
+  }
+
+  unblock(blocker: Person, blocked: Person): Promise<void> {
+    return this.setBlock('delete', blocker, blocked);
+  }
+
   /** Ana leaves Bob's sight, each world in its way. */
   async hide(): Promise<void> {
     if (this.mode === 'blocked') {
-      await this.service(BlocksService).block(this.ana.id, this.bob.id);
+      await this.block(this.ana, this.bob);
     } else if (this.mode === 'away') {
       await this.ana.disconnect();
       await this.endSessionsOf(this.ana);
@@ -245,7 +264,7 @@ export class TwinWorld {
   /** Ana comes back into Bob's sight. */
   async reveal(): Promise<void> {
     if (this.mode === 'blocked') {
-      await this.service(BlocksService).unblock(this.ana.id, this.bob.id);
+      await this.unblock(this.ana, this.bob);
     } else if (this.mode === 'away') {
       await this.ana.connect();
     }
@@ -255,6 +274,17 @@ export class TwinWorld {
   /** What Ana does while hidden, and Bob must not notice. Away, Ana does nothing. */
   async unseen(act: () => Promise<unknown>): Promise<void> {
     if (this.mode !== 'away') {
+      await act();
+      await this.settle();
+    }
+  }
+
+  /**
+   * What would have to happen by itself for Bob to receive what a block gives them, where a block
+   * does more than hide Ana. Only away: blocked, the block does it.
+   */
+  async ordinarily(act: () => Promise<unknown>): Promise<void> {
+    if (this.mode === 'away') {
       await act();
       await this.settle();
     }
