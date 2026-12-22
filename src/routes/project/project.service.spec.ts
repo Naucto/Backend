@@ -756,7 +756,7 @@ describe('ProjectService', () => {
           kind: 'COLLABORATOR_REMOVED',
         }),
       );
-      expect(workSessionsMock.kick).toHaveBeenCalledWith(uuidOf(1), uuidOf(2));
+      expect(workSessionsMock.evict).toHaveBeenCalledWith(uuidOf(1), uuidOf(2));
     });
 
     it('removes the collaborator even when no session is open to close', async () => {
@@ -766,7 +766,7 @@ describe('ProjectService', () => {
         collaborators: [{ id: uuidOf(2) }, { id: uuidOf(3) }],
       });
       prismaMock.project.update.mockResolvedValue(draft);
-      workSessionsMock.kick.mockRejectedValueOnce(new NotFoundException());
+      workSessionsMock.evict.mockRejectedValueOnce(new NotFoundException());
 
       await expect(service.removeCollaborator(uuidOf(1), removeDto)).resolves.toEqual(draft);
     });
@@ -780,11 +780,11 @@ describe('ProjectService', () => {
       });
       prismaMock.project.update.mockResolvedValue(draft);
 
-      workSessionsMock.kick.mockRejectedValueOnce(new NotFoundException());
+      workSessionsMock.evict.mockRejectedValueOnce(new NotFoundException());
       await service.removeCollaborator(uuidOf(1), removeDto);
       expect(logged).not.toHaveBeenCalled();
 
-      workSessionsMock.kick.mockRejectedValueOnce(new Error('host election failed'));
+      workSessionsMock.evict.mockRejectedValueOnce(new Error('host election failed'));
       await expect(service.removeCollaborator(uuidOf(1), removeDto)).resolves.toEqual(draft);
       expect(logged).toHaveBeenCalledTimes(1);
 

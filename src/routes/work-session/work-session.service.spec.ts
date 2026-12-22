@@ -30,6 +30,11 @@ describe('WorkSessionService', () => {
   const eventEmitter = { emit: jest.fn() };
   const me = { id: uuidOf(7) } as Parameters<WorkSessionService['join']>[1];
 
+  const collab = (): jest.Mocked<YjsWebRTCServer> => {
+    const { instances } = jest.mocked(YjsWebRTCServer).mock;
+    return instances[instances.length - 1] as jest.Mocked<YjsWebRTCServer>;
+  };
+
   beforeEach(async () => {
     jest.resetAllMocks();
     const module: TestingModule = await Test.createTestingModule({
@@ -63,7 +68,7 @@ describe('WorkSessionService', () => {
         { projectId: uuidOf(5) },
         { projectId: uuidOf(8) },
       ]);
-      const kick = jest.spyOn(service, 'kick').mockResolvedValue(undefined);
+      const evict = jest.spyOn(service, 'evict').mockResolvedValue(undefined);
 
       await service.kickEverywhere(uuidOf(7));
 
@@ -71,7 +76,7 @@ describe('WorkSessionService', () => {
         where: { users: { some: { id: uuidOf(7) } } },
         select: { projectId: true },
       });
-      expect(kick.mock.calls).toEqual([
+      expect(evict.mock.calls).toEqual([
         [uuidOf(5), uuidOf(7)],
         [uuidOf(8), uuidOf(7)],
       ]);
@@ -275,12 +280,82 @@ describe('WorkSessionService', () => {
     });
   });
 
+  describe('evict', () => {
+    const recorded = (hostId: number): void => {
+      prismaMock.workSession.findFirst.mockResolvedValue({
+        id: uuidOf(1),
+        projectId: uuidOf(5),
+        hostId: uuidOf(hostId),
+        roomId: 'known-room',
+      });
+      prismaMock.workSession.findUnique.mockResolvedValue({
+        id: uuidOf(1),
+        hostId: uuidOf(hostId),
+        users: [{ id: uuidOf(3) }],
+      });
+    };
+
+    it('moves the session to a room the account does not know, then closes the old one', async () => {
+      recorded(3);
+      prismaMock.workSession.update.mockImplementation(() => {
+        expect(collab().closeTopic).not.toHaveBeenCalled();
+        return Promise.resolve({});
+      });
+
+      await service.evict(uuidOf(5), uuidOf(7));
+
+      expect(prismaMock.workSession.update).toHaveBeenCalledWith({
+        where: { id: uuidOf(1) },
+        data: {
+          users: { disconnect: { id: uuidOf(7) } },
+          lastActiveAt: expect.any(Date),
+          roomId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+        },
+      });
+      expect(collab().closeTopic.mock.calls).toEqual([['known-room']]);
+    });
+
+    it('hands the session to somebody else when the account hosted it', async () => {
+      recorded(7);
+      prismaMock.workSession.update.mockResolvedValue({});
+
+      await service.evict(uuidOf(5), uuidOf(7));
+
+      expect(prismaMock.workSession.update).toHaveBeenLastCalledWith({
+        where: { id: uuidOf(1) },
+        data: { host: { connect: { id: uuidOf(3) } } },
+      });
+    });
+
+    it('closes the old room even when the election fails, and says it failed', async () => {
+      recorded(7);
+      const failure = new Error('database is gone');
+      prismaMock.workSession.update.mockResolvedValueOnce({}).mockRejectedValueOnce(failure);
+
+      await expect(service.evict(uuidOf(5), uuidOf(7))).rejects.toBe(failure);
+      expect(collab().closeTopic).toHaveBeenCalledWith('known-room');
+    });
+
+    it('leaves the room alone when an account is only no longer present', async () => {
+      recorded(3);
+      prismaMock.workSession.update.mockResolvedValue({});
+
+      await service.kick(uuidOf(5), uuidOf(7));
+
+      expect(prismaMock.workSession.update.mock.calls[0]![0].data).not.toHaveProperty('roomId');
+      expect(collab().closeTopic).not.toHaveBeenCalled();
+    });
+
+    it('has nothing to close on a project without a session', async () => {
+      prismaMock.workSession.findFirst.mockResolvedValue(null);
+
+      await expect(service.evict(uuidOf(5), uuidOf(7))).rejects.toBeInstanceOf(NotFoundException);
+      expect(collab().closeTopic).not.toHaveBeenCalled();
+    });
+  });
+
   describe('sweepAbandoned', () => {
     const olderThan = new Date('2026-10-22T12:00:00Z');
-    const collab = (): jest.Mocked<YjsWebRTCServer> => {
-      const { instances } = jest.mocked(YjsWebRTCServer).mock;
-      return instances[instances.length - 1] as jest.Mocked<YjsWebRTCServer>;
-    };
 
     it('deletes only the stale sessions whose room is empty, and refreshes their members', async () => {
       prismaMock.workSession.findMany.mockResolvedValueOnce([

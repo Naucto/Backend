@@ -86,6 +86,13 @@ export class YjsWebRTCServer extends EventBasedWebRTCServer<YjsWebRTCServerOptio
     return this.wss<YjsWebRTCServerSocket>().topics.get(topicId)?.size ?? 0;
   }
 
+  /** Closes every socket subscribed to a topic; its client reconnects, and has to ask its way in. */
+  closeTopic(topicId: YjsWebRTCTopicID): void {
+    this.wss<YjsWebRTCServerSocket>()
+      .topics.get(topicId)
+      ?.forEach((socket) => socket.close());
+  }
+
   @WebRTCServerEvent('connection')
   protected _internal_yjs_onConnection(
     _serverSocket: YjsWebRTCServerSocket,

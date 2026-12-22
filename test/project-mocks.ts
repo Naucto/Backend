@@ -191,7 +191,7 @@ export class ProjectMocks {
   };
 
   readonly workSessionsMock = {
-    kick: jest.fn().mockResolvedValue(undefined),
+    evict: jest.fn().mockResolvedValue(undefined),
   };
 
   readonly factsMock = {

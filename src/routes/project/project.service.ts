@@ -596,7 +596,7 @@ export class ProjectService {
 
     // The live session keeps its own member list, so the removal has to evict them from it too.
     const sessions = this.moduleRef.get(WorkSessionService, { strict: false });
-    await sessions.kick(id, user.id).catch((error: unknown) => {
+    await sessions.evict(id, user.id).catch((error: unknown) => {
       // No open session on the project is the common case, not a failure of the removal.
       if (!(error instanceof NotFoundException)) {
         this.logger.error(
