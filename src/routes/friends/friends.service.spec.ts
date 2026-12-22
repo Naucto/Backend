@@ -36,7 +36,12 @@ describe('FriendsService', () => {
   const userService = { findIdByFriendCode: jest.fn() };
   const notificationsService = { notifyBestEffort: jest.fn() };
   const eventEmitter = { emit: jest.fn() };
-  const visibility = { visibleAmong: jest.fn(), canSee: jest.fn(), hiddenSince: jest.fn() };
+  const visibility = {
+    visibleAmong: jest.fn(),
+    canSee: jest.fn(),
+    hiddenSince: jest.fn(),
+    hiddenAmong: jest.fn(),
+  };
 
   beforeEach(async () => {
     jest.resetAllMocks();
@@ -49,6 +54,7 @@ describe('FriendsService', () => {
     );
     visibility.canSee.mockResolvedValue(true);
     visibility.hiddenSince.mockResolvedValue(new Map());
+    visibility.hiddenAmong.mockResolvedValue([]);
     notificationsService.notifyBestEffort.mockResolvedValue({});
 
     const module = await Test.createTestingModule({
@@ -379,6 +385,15 @@ describe('FriendsService', () => {
 
       friendRequest.findFirst.mockResolvedValueOnce(null);
       await expect(service.friendshipStatus(uuidOf(1), uuidOf(2))).resolves.toBe('NONE');
+    });
+
+    it('reports BLOCKED over a friendship, to whoever blocked', async () => {
+      const pair = { viewerId: uuidOf(1), personId: uuidOf(2) };
+      friendship.findUnique.mockResolvedValue({ id: uuidOf(1) });
+      visibility.hiddenAmong.mockResolvedValue([pair]);
+
+      await expect(service.friendshipStatus(uuidOf(1), uuidOf(2))).resolves.toBe('BLOCKED');
+      expect(visibility.hiddenAmong).toHaveBeenCalledWith([pair]);
     });
   });
 
