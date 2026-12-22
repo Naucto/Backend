@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import { PrismaService } from '../prisma/prisma.service';
-import { Look, Sight, visibleTo } from './visible-to';
+import { hidingActivityOf, Look, Sight, visibleTo } from './visible-to';
 
 /**
  * The rule of `visibleTo`, for a reader that already holds the ids. One that is about to query
@@ -31,5 +31,26 @@ export class VisibilityService {
 
   async canSee({ viewerId, personId, sight }: Look): Promise<boolean> {
     return (await this.visibleAmong(viewerId, [personId], sight)).has(personId);
+  }
+
+  /** Those of `personIds` whose activity the viewer may not see, each with the time it began. */
+  async hiddenSince(viewerId: string, personIds: string[]): Promise<Map<string, Date>> {
+    if (personIds.length === 0) {
+      return new Map();
+    }
+
+    const blocks = await this.prisma.userBlock.findMany({
+      where: hidingActivityOf(viewerId, personIds),
+      select: { blockerId: true, blockedId: true, createdAt: true },
+      // The last to write a key is the first of the two blocks.
+      orderBy: { createdAt: 'desc' },
+    });
+
+    return new Map(
+      blocks.map(({ blockerId, blockedId, createdAt }) => [
+        blockerId === viewerId ? blockedId : blockerId,
+        createdAt,
+      ]),
+    );
   }
 }

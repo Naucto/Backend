@@ -549,6 +549,7 @@ export class ProjectService {
     // open the project.
     await this.notify({
       userId: user.id,
+      actorId: project.userId,
       title: updated.name,
       message: `${project.creator.username} added you to ${updated.name}`,
       type: 'INFO',
@@ -588,6 +589,7 @@ export class ProjectService {
     // No projectId: the removed collaborator has nothing left to open.
     await this.notify({
       userId: user.id,
+      actorId: project.userId,
       title: updated.name,
       message: `${project.creator.username} removed you from ${updated.name}`,
       type: 'INFO',

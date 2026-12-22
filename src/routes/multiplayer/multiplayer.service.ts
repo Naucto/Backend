@@ -393,6 +393,7 @@ export class MultiplayerService {
 
     await this._notifications.createNotification({
       userId: inviteeId,
+      actorId: hostId,
       title: session.title,
       message: `${session.host.nickname ?? session.host.username} invited you to play ${session.project.publishedName || session.project.name}`,
       type: 'INFO',

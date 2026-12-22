@@ -296,6 +296,7 @@ export class AccountModerationService {
   private notify(row: ActionRow, title: string, message: string): Promise<void> {
     return this.notifications.notifyBestEffort({
       userId: row.targetId,
+      actorId: null,
       title,
       message,
       type: 'WARNING',

@@ -9,6 +9,7 @@ import { MailRenderer } from '../mail/mail-renderer.service';
 import { PresenceServerMessage } from '../presence/dto/presence-message.dto';
 import { PresenceSocketHandler } from '../presence/presence.types';
 import { PrismaService } from '../prisma/prisma.service';
+import { VisibilityService } from '../visibility/visibility.service';
 import { WebRTCOfferDto } from '../webrtc/webrtc.dto';
 import { WebRTCService } from '../webrtc/webrtc.service';
 import {
@@ -40,6 +41,7 @@ export class NotificationsService {
     jwtService: JwtService,
     private readonly mail: MailService,
     private readonly mailRenderer: MailRenderer,
+    private readonly visibility: VisibilityService,
   ) {
     this.notificationServer = new NotificationWebRTCServer(
       this.webrtcService,
@@ -97,7 +99,17 @@ export class NotificationsService {
     }
   }
 
+  /**
+   * Stores a notification and delivers it, unless its recipient does not see who caused it. It is
+   * then written and taken back in one transaction, and answered as if it stood: whoever caused it
+   * waits for a write and its commit either way, and nothing is left to surface after an unblock.
+   */
   async createNotification(input: CreateNotificationInput): Promise<NotificationPayload> {
+    const { userId, actorId } = input;
+    const heard =
+      actorId === null ||
+      (await this.visibility.canSee({ viewerId: userId, personId: actorId, sight: 'person' }));
+
     const created = await this.prisma.$transaction(async (tx) => {
       const notification = await tx.notification.create({
         data: {
@@ -110,12 +122,14 @@ export class NotificationsService {
         },
       });
 
-      const extraNotifications = await tx.notification.findMany({
+      const overflow = await tx.notification.findMany({
         where: { userId: input.userId },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip: MAX_NOTIFICATIONS_PER_USER,
         select: { id: true },
       });
+      // An older one is never dropped to make room for one that does not stay.
+      const extraNotifications = heard ? overflow : [notification];
 
       if (extraNotifications.length > 0) {
         await tx.notification.deleteMany({
@@ -129,8 +143,10 @@ export class NotificationsService {
     });
 
     const payload = this.toPayload(created);
-    this.notificationServer.sendToUser(input.userId, payload);
-    this.mailInBackground(input);
+    if (heard) {
+      this.notificationServer.sendToUser(input.userId, payload);
+      this.mailInBackground(input);
+    }
     return payload;
   }
 

@@ -13,6 +13,19 @@ export class FriendshipChangedEvent {
   ) {}
 }
 
+export const PERSON_BLOCKED = 'person.blocked';
+
+/**
+ * Someone blocks another, whether or not the other already blocked them. `SIGHT_CHANGED` is silent
+ * then, so what hangs on it alone would tell whoever blocks back that they were blocked.
+ */
+export class PersonBlockedEvent {
+  constructor(
+    readonly blockerId: string,
+    readonly blockedId: string,
+  ) {}
+}
+
 export const SIGHT_CHANGED = 'sight.changed';
 
 /** Two people stop or start again seeing what the other does, by a block between them. */

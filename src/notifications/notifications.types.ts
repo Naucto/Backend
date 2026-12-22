@@ -31,6 +31,11 @@ export type NotificationPayload = {
 
 export type CreateNotificationInput = {
   userId: string;
+  /**
+   * The account that caused it, which decides whether `userId` hears of it at all. Null when it is
+   * the site or its staff speaking.
+   */
+  actorId: string | null;
   title: string;
   message: string;
   type: NotificationType;

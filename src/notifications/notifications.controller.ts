@@ -57,6 +57,7 @@ export class NotificationsController {
   ): Promise<NotificationResponseDto> {
     const payload = await this.notificationsService.createNotification({
       userId: req.user.id,
+      actorId: req.user.id,
       title: body.title,
       message: body.message,
       type: body.type,

@@ -2,7 +2,12 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
 
-import { SIGHT_CHANGED, SightChangedEvent } from '../common/domain-events';
+import {
+  PERSON_BLOCKED,
+  PersonBlockedEvent,
+  SIGHT_CHANGED,
+  SightChangedEvent,
+} from '../common/domain-events';
 import { compareIds } from '../common/ids';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -10,8 +15,8 @@ import { PrismaService } from '../prisma/prisma.service';
 const PAIR_LOCK_CLASS = 4;
 
 /**
- * The only writer of blocks. A block touches nothing else: the friendship stays, so the person
- * blocked keeps the other in their list and an unblock puts everything back.
+ * The only writer of blocks, and it writes nothing else: the friendship stays, so the person
+ * blocked keeps the other in their list and an unblock puts it back.
  */
 @Injectable()
 export class BlocksService {
@@ -53,15 +58,19 @@ export class BlocksService {
       throw new NotFoundException('User not found');
     }
 
-    const lost = await this.prisma.$transaction(async (tx) => {
+    const { isNew, lost } = await this.prisma.$transaction(async (tx) => {
       await this.lockPair(tx, blockerId, blockedId);
       const { count } = await tx.userBlock.createMany({
         data: [{ blockerId, blockedId }],
         skipDuplicates: true,
       });
-      return count > 0 && !(await this.isBlockedBack(tx, blockerId, blockedId));
+      const isNew = count > 0;
+      return { isNew, lost: isNew && !(await this.isBlockedBack(tx, blockerId, blockedId)) };
     });
 
+    if (isNew) {
+      this.eventEmitter.emit(PERSON_BLOCKED, new PersonBlockedEvent(blockerId, blockedId));
+    }
     if (lost) {
       this.eventEmitter.emit(SIGHT_CHANGED, new SightChangedEvent(blockerId, blockedId, false));
     }

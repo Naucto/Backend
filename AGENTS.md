@@ -444,10 +444,19 @@ another (`UserBlock`), and whoever is blocked must not be able to tell.
 - **Comments** are left out for whoever blocked their author, and for nobody else. A thread the
   person opened goes whole, what others answered under it included. The number of comments a game
   shows (`WITH_PEOPLE_AND_COUNTS`) has no reader and counts them all.
+- **Friend requests** (`FriendsService.requestsSeenBy`): whoever is blocked asks and is answered as
+  ever, and the request waits, unseen, for an unblock to show it. A request whoever blocks had sent
+  is taken back, as a cancelled one. Only whoever blocks is told, when they ask the person they
+  blocked.
+- **A notification says who caused it** (`actorId`, `null` for the site and its staff), and
+  `NotificationsService` leaves out of a bell whatever someone its owner does not see caused. A
+  sender never checks: it does the same work and gets the same answer.
 - `BlocksService` is the only writer. Blocking tells each of two friends, once, that the other is
   offline if they saw them online, and nothing otherwise; unblocking, that they are back
   (`SIGHT_CHANGED`). `FRIENDSHIP_CHANGED` is not for that.
-  No route calls it yet, so nobody can be blocked.
+  `SIGHT_CHANGED` is silent when the other side blocks too: what a block does to the data hangs on
+  `PERSON_BLOCKED`, sent for every new one, or blocking back would tell someone they were blocked.
+  No route calls `BlocksService` yet, so nobody can be blocked.
 - **The twin runs** (`test/twins/`) prove that nobody can tell, on a real Postgres. A script says
   what Bob does. It is played with Ana having blocked Bob, then with Ana merely away, and all that
   Bob received has to be equal; then with Ana in plain sight, where it has to differ, or the script

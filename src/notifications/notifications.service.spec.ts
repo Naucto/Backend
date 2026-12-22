@@ -8,6 +8,7 @@ import { MailService } from '../mail/mail.service';
 import { MAIL_I18N_OPTIONS } from '../mail/mail-i18n';
 import { MailRenderer } from '../mail/mail-renderer.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { VisibilityService } from '../visibility/visibility.service';
 import { WebRTCService } from '../webrtc/webrtc.service';
 import { NotificationsService } from './notifications.service';
 import { CreateNotificationInput, NOTIFICATION_KINDS } from './notifications.types';
@@ -37,6 +38,7 @@ describe('NotificationsService', () => {
   };
   let webrtcService: { buildOffer: jest.Mock };
   let mail: { enabled: boolean; send: jest.Mock };
+  const visibility = { canSee: jest.fn() };
 
   const notificationRecord = {
     id: uuidOf(7),
@@ -97,6 +99,10 @@ describe('NotificationsService', () => {
           provide: MailService,
           useValue: mail,
         },
+        {
+          provide: VisibilityService,
+          useValue: visibility,
+        },
       ],
     }).compile();
     await module.init();
@@ -155,7 +161,13 @@ describe('NotificationsService', () => {
     prisma.$transaction.mockRejectedValueOnce(new Error('database down'));
 
     await expect(
-      service.notifyBestEffort({ userId: uuidOf(42), title: 'Hi', message: 'Hello', type: 'INFO' }),
+      service.notifyBestEffort({
+        userId: uuidOf(42),
+        actorId: null,
+        title: 'Hi',
+        message: 'Hello',
+        type: 'INFO',
+      }),
     ).resolves.toBeUndefined();
 
     expect(warned).toHaveBeenCalledTimes(1);
@@ -170,6 +182,7 @@ describe('NotificationsService', () => {
     await expect(
       service.createNotification({
         userId: uuidOf(42),
+        actorId: null,
         title: 'Build complete',
         message: 'Your build is ready.',
         type: 'INFO',
@@ -207,6 +220,36 @@ describe('NotificationsService', () => {
     );
   });
 
+  it.each([
+    ['delivers what someone they see caused', true],
+    ['leaves nothing of what someone they do not see caused', false],
+  ])('%s', async (_case, seen) => {
+    visibility.canSee.mockResolvedValue(seen);
+    prisma.notification.create.mockResolvedValue(notificationRecord);
+    prisma.notification.findMany.mockResolvedValue([{ id: uuidOf(1) }]);
+
+    await expect(
+      service.createNotification({
+        userId: uuidOf(42),
+        actorId: uuidOf(9),
+        title: 'Build complete',
+        message: 'Your build is ready.',
+        type: 'INFO',
+      }),
+    ).resolves.toMatchObject({ id: uuidOf(7) });
+
+    expect(visibility.canSee).toHaveBeenCalledWith({
+      viewerId: uuidOf(42),
+      personId: uuidOf(9),
+      sight: 'person',
+    });
+    // A full bell takes the same three statements either way: only what is dropped changes.
+    expect(prisma.notification.deleteMany).toHaveBeenCalledWith({
+      where: { id: { in: [seen ? uuidOf(1) : uuidOf(7)] } },
+    });
+    expect(mockNotificationServer.sendToUser).toHaveBeenCalledTimes(seen ? 1 : 0);
+  });
+
   it('should persist the kind and data payload when provided', async () => {
     prisma.notification.create.mockResolvedValue({
       ...notificationRecord,
@@ -217,6 +260,7 @@ describe('NotificationsService', () => {
 
     const payload = await service.createNotification({
       userId: uuidOf(42),
+      actorId: null,
       title: 'New friend request',
       message: 'x wants to be your friend',
       type: 'INFO',
@@ -240,6 +284,7 @@ describe('NotificationsService', () => {
 
     await service.createNotification({
       userId: uuidOf(42),
+      actorId: null,
       title: 'Build complete',
       message: 'Your build is ready.',
       type: 'INFO',
@@ -318,6 +363,7 @@ describe('NotificationsService', () => {
       prisma.notification.findMany.mockResolvedValue([]);
       await service.createNotification({
         userId: uuidOf(42),
+        actorId: null,
         title: 'Build complete',
         message: 'Your build is ready.',
         type: 'INFO',
@@ -337,15 +383,15 @@ describe('NotificationsService', () => {
 
       await notify({
         title: 'Your game was hidden',
-        message: 'Your game doesnt respect the rules'
+        message: 'Your game doesnt respect the rules',
       });
 
       expect(mail.send).toHaveBeenCalledWith(
         expect.objectContaining({
           to: 'ada@example.com',
           subject: 'Your game was hidden',
-          text: expect.stringContaining('Your game doesnt respect the rules')
-        })
+          text: expect.stringContaining('Your game doesnt respect the rules'),
+        }),
       );
     });
 

@@ -527,6 +527,7 @@ describe('ContentModerationService', () => {
 
         expect(notifications.notifyBestEffort).toHaveBeenCalledWith({
           userId: uuidOf(7),
+          actorId: null,
           title: 'Your collection was hidden',
           message,
           type: 'WARNING',

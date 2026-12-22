@@ -86,6 +86,7 @@ describe('NotificationsController', () => {
 
     expect(notificationsService.createNotification).toHaveBeenCalledWith({
       userId: uuidOf(42),
+      actorId: uuidOf(42),
       title: 'Build complete',
       message: 'Your build is ready.',
       type: 'INFO',

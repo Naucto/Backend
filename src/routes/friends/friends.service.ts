@@ -4,10 +4,15 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { EventEmitter2 } from '@nestjs/event-emitter';
+import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
 
-import { FRIENDSHIP_CHANGED, FriendshipChangedEvent } from '../../common/domain-events';
+import {
+  FRIENDSHIP_CHANGED,
+  FriendshipChangedEvent,
+  PERSON_BLOCKED,
+  PersonBlockedEvent,
+} from '../../common/domain-events';
 import { compareIds } from '../../common/ids';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { isUniqueViolation, PrismaService } from '../../prisma/prisma.service';
@@ -67,6 +72,20 @@ export class FriendsService {
     };
   }
 
+  /**
+   * The pending requests the viewer sees. One they receive is something its sender does, so a block
+   * by either side hides it: whoever blocks hears nothing of it, and whoever is blocked finds it
+   * withdrawn. One they sent stays theirs whatever the other side blocked: it reads as ignored.
+   */
+  private requestsSeenBy(viewerId: string): Prisma.FriendRequestWhereInput {
+    return {
+      OR: [
+        { toId: viewerId, from: visibleTo(viewerId, 'activity') },
+        { fromId: viewerId, to: visibleTo(viewerId, 'person') },
+      ],
+    };
+  }
+
   /** Whether the person is a friend of the viewer, of whom the viewer may see what `sight` says. */
   async areFriends({ viewerId, personId, sight }: FriendLook): Promise<boolean> {
     if (viewerId === personId) {
@@ -104,15 +123,15 @@ export class FriendsService {
       return 'FRIENDS';
     }
 
-    const visible = visibleTo(userId, 'person');
     const pending = await this.prisma.friendRequest.findFirst({
       where: {
-        OR: [
-          { fromId: userId, toId: otherId },
-          { fromId: otherId, toId: userId },
-        ],
-        from: visible,
-        to: visible,
+        ...this.requestsSeenBy(userId),
+        AND: {
+          OR: [
+            { fromId: userId, toId: otherId },
+            { fromId: otherId, toId: userId },
+          ],
+        },
       },
       select: { id: true },
     });
@@ -212,7 +231,7 @@ export class FriendsService {
   // Incoming and outgoing pending requests for the caller.
   async requests(userId: string): Promise<FriendRequestDto[]> {
     const requests = await this.prisma.friendRequest.findMany({
-      where: { OR: [{ toId: userId }, { fromId: userId }] },
+      where: this.requestsSeenBy(userId),
       include: {
         from: { select: USER_SUMMARY_SELECT },
         to: { select: USER_SUMMARY_SELECT },
@@ -254,14 +273,20 @@ export class FriendsService {
     if (targetId === userId) {
       throw new BadRequestException('Cannot send a friend request to yourself');
     }
+    // Only whoever blocks is ever told, and before anything that would accept a crossed request.
+    if (
+      !(await this.visibility.canSee({ viewerId: userId, personId: targetId, sight: 'person' }))
+    ) {
+      throw new ConflictException('You blocked this person. Unblock them to send a request');
+    }
     if (await this.areFriends({ viewerId: userId, personId: targetId, sight: 'person' })) {
       throw new ConflictException('Already friends');
     }
 
     // A pending request in the other direction means both want it: accept it
     // instead of leaving two crossed requests.
-    const reverse = await this.prisma.friendRequest.findUnique({
-      where: { fromId_toId: { fromId: targetId, toId: userId } },
+    const reverse = await this.prisma.friendRequest.findFirst({
+      where: { fromId: targetId, toId: userId, ...this.requestsSeenBy(userId) },
       select: { id: true },
     });
     if (reverse) {
@@ -287,6 +312,7 @@ export class FriendsService {
       });
 
     await this.notify(targetId, {
+      actorId: userId,
       title: 'New friend request',
       message: `${this.displayName(request.from)} wants to be your friend`,
       kind: 'FRIEND_REQUEST',
@@ -302,8 +328,13 @@ export class FriendsService {
   }
 
   async accept(userId: string, requestId: string): Promise<void> {
+    const received = {
+      id: requestId,
+      toId: userId,
+      ...this.requestsSeenBy(userId),
+    } satisfies Prisma.FriendRequestWhereInput;
     const request = await this.prisma.friendRequest.findFirst({
-      where: { id: requestId, toId: userId },
+      where: received,
       include: { to: { select: USER_SUMMARY_SELECT } },
     });
 
@@ -312,10 +343,9 @@ export class FriendsService {
     }
 
     await this.prisma.$transaction(async (tx) => {
-      // The request may have been cancelled or accepted since it was read above.
-      const { count } = await tx.friendRequest.deleteMany({
-        where: { id: request.id, toId: userId },
-      });
+      // The request may have been cancelled or accepted since it was read above, or its sender
+      // may have blocked whoever accepts it.
+      const { count } = await tx.friendRequest.deleteMany({ where: received });
       if (count === 0) {
         throw new NotFoundException('Friend request not found');
       }
@@ -335,6 +365,7 @@ export class FriendsService {
     this.eventEmitter.emit(FRIENDSHIP_CHANGED, new FriendshipChangedEvent(userId, request.fromId));
 
     await this.notify(request.fromId, {
+      actorId: userId,
       title: 'Friend request accepted',
       message: `${this.displayName(request.to)} accepted your friend request`,
       kind: 'FRIEND_ACCEPTED',
@@ -345,12 +376,23 @@ export class FriendsService {
   // Declines an incoming request or cancels an outgoing one.
   async decline(userId: string, requestId: string): Promise<void> {
     const result = await this.prisma.friendRequest.deleteMany({
-      where: { id: requestId, OR: [{ toId: userId }, { fromId: userId }] },
+      where: { id: requestId, ...this.requestsSeenBy(userId) },
     });
 
     if (result.count === 0) {
       throw new NotFoundException('Friend request not found');
     }
+  }
+
+  /**
+   * Whoever blocks takes back what they had asked. Kept until an unblock, their request would come
+   * back to the other as old as it was, where one that was cancelled never does.
+   */
+  @OnEvent(PERSON_BLOCKED)
+  async onPersonBlocked({ blockerId, blockedId }: PersonBlockedEvent): Promise<void> {
+    await this.prisma.friendRequest.deleteMany({
+      where: { fromId: blockerId, toId: blockedId },
+    });
   }
 
   // People the caller shared a game session with in the last `days` days, most
@@ -378,19 +420,44 @@ export class FriendsService {
 
     const participantsOf = (session: (typeof sessions)[number]): UserSummaryRow[] =>
       [session.host, ...session.otherUsers].filter((participant) => participant.id !== userId);
-    const [friendIds, visible] = await Promise.all([
+    // With the host at the table, one of the two sat down before any block. Beside another guest,
+    // nothing says who sat down when: a table that was open during the block may be one they came
+    // to out of the viewer's sight, and stays unsaid once it closes.
+    const isGuestBeside = (
+      session: (typeof sessions)[number],
+      participant: UserSummaryRow,
+    ): boolean => ![userId, participant.id].includes(session.hostId);
+    const [friendIds, visible, hiddenSince] = await Promise.all([
       this.friendIdsOf(userId, 'person').then((ids) => new Set(ids)),
       this.visibility.visibleAmong(
         userId,
         [...new Set(sessions.flatMap(participantsOf).map((participant) => participant.id))],
         'person',
       ),
+      this.visibility.hiddenSince(
+        userId,
+        sessions.flatMap((session) =>
+          participantsOf(session)
+            .filter((participant) => isGuestBeside(session, participant))
+            .map((participant) => participant.id),
+        ),
+      ),
     ]);
     const seen = new Map<string, RecentPlayerDto>();
 
     for (const session of sessions) {
       for (const participant of participantsOf(session)) {
-        if (participant.deletedAt || !visible.has(participant.id) || seen.has(participant.id)) {
+        const since = isGuestBeside(session, participant)
+          ? hiddenSince.get(participant.id)
+          : undefined;
+        const isUnsaid =
+          since !== undefined && (session.endedAt === null || session.endedAt > since);
+        if (
+          participant.deletedAt ||
+          !visible.has(participant.id) ||
+          isUnsaid ||
+          seen.has(participant.id)
+        ) {
           continue;
         }
 
@@ -453,6 +520,7 @@ export class FriendsService {
   private async notify(
     userId: string,
     input: {
+      actorId: string;
       title: string;
       message: string;
       kind: 'FRIEND_REQUEST' | 'FRIEND_ACCEPTED';
