@@ -462,6 +462,13 @@ another (`UserBlock`), and whoever is blocked must not be able to tell.
   `SIGHT_CHANGED` is silent when the other side blocks too: what a block does to the data hangs on
   `PERSON_BLOCKED`, sent for every new one, or blocking back would tell someone they were blocked.
   No route calls `BlocksService` yet, so nobody can be blocked.
+- **Games and collections** are lists of the people who made them: `publishedFor(viewerId)`
+  (`publishedForSql` in a raw query, `src/routes/project/project-select.ts`) is "on the hub" for one
+  reader, without the games of a creator they do not see. A game stays when the person only works on
+  it. The snapshot of the hub is everyone's and is never changed: `HubFeedService.dayFor` copies it
+  for a reader something is hidden from. What is opened by its address stays open (a game, a
+  collection, a profile, where one unblocks), and what the reader did (a like, a place in a
+  collection of theirs) keeps its row and shows again after an unblock.
 - **The twin runs** (`test/twins/`) prove that nobody can tell, on a real Postgres. A script says
   what Bob does. It is played with Ana having blocked Bob, then with Ana merely away, and all that
   Bob received has to be equal; then with Ana in plain sight, where it has to differ, or the script
@@ -599,17 +606,17 @@ on the client side only: the routes answer whatever the flag says.
   a list is as long whatever the week was. Trending is not completed: it is the decayed activity
   of the week multiplied by how that week compares with the three before, and lists only the
   games that have one.
-- The hero is four games, the same for everyone at a given hour, one of an author while other
-  authors have one. A game scores what it scores over the week, plus the points of its release
-  (`releasePoints`: twice the best score of the day the instant it comes out, half of that left
-  after a day and half again each day more, none after a week). They are added, so a game out
-  for hours leads before anyone played it, and is back among the others within days. Games
-  neither says anything of complete the stack in the order `widened` gives the week. The day
-  keeps a page of candidates without those points and the best score they are counted in
-  (`heroBest`, over every game, not over the page), and the feed adds them at the hour it is
-  asked, with the games that came out since the day was drawn: **the hero is the one part of
-  the hub that is not fixed by the snapshot.** A slot says `NEW_AND_RISING` for thirty days
-  after a game came out, then `TRENDING`.
+- The hero is four games, the same for everyone at a given hour (less those of someone the reader
+  blocked), one of an author while other authors have one. A game scores what it scores over the
+  week, plus the points of its release (`releasePoints`: twice the best score of the day the instant
+  it comes out, half of that left after a day and half again each day more, none after a week). They
+  are added, so a game out for hours leads before anyone played it, and is back among the others
+  within days. Games neither says anything of complete the stack in the order `widened` gives the
+  week. The day keeps a page of candidates without those points and the best score they are counted
+  in (`heroBest`, over every game, not over the page), and the feed adds them at the hour it is
+  asked, with the games that came out since the day was drawn: **the hero is the one part of the hub
+  that is not fixed by the snapshot.** A slot says `NEW_AND_RISING` for thirty days after a game
+  came out, then `TRENDING`.
 - A day reads a year back. Views, likes, comments, saves and forks are kept that long. Plays are
   not (`RAW_RETENTION_DAYS`), so past them a score holds no time played. The daily `playtime_ms`
   rollups outlive the plays and are not read: they add up authors, plays of any length and
@@ -617,7 +624,8 @@ on the client side only: the routes answer whatever the flag says.
 - A row says the version it was written under (`SNAPSHOT_VERSION`). **Bump it when a day is drawn
   by other rules or kept in another shape**: the day in progress is then drawn again instead of
   being read as something it is not.
-- "On the hub" is one test, `PUBLISHED` in `project-select.ts` (`PUBLISHED_SQL` in a raw query).
+- "On the hub" is one test, `PUBLISHED` in `project-select.ts` (`PUBLISHED_SQL` in a raw query), and
+  `publishedFor(viewerId)` for whatever one reader is shown (see _Who sees whom_).
   **A hub query that spells the test itself misses the next condition added there.**
 - A comment that counts is one test as well, `LIVE_COMMENT` (`LIVE_COMMENT_SQL` in a raw query):
   neither deleted by its author nor hidden by moderation.
@@ -651,25 +659,25 @@ on the client side only: the routes answer whatever the flag says.
   unlisted collection from being guessed.
 - One moderation withholds (`Collection.hiddenAt`) is read by its owner alone, whatever its
   visibility: it answers anyone else 404, and leaves the public list, the hub's shelf and its
-  owner's profile (`STANDING`, which `LISTED` includes). Its owner reads it with `hiddenAt` set,
+  owner's profile (`STANDING`, which `listedFor` includes). Its owner reads it with `hiddenAt` set,
   deletes it and removes games from it. Every other change of theirs (title, description,
   visibility, a game added, the order) answers 403 with the code `COLLECTION_HIDDEN`, so a restore
   puts back what staff withheld.
 - A game is added only while it is on the hub (`PUBLISHED`), and shows only while it is. Its row
-  stays when it leaves, unpublished by its author or withheld by moderation, so the owner is told
-  it is unavailable (`unavailableGameIds`) and can remove it, and it comes back in place once it
-  is on the hub again. `gameCount` and the previews count the games on the hub; the 200 limit
-  counts every row. Adding a game moderation withholds answers `PROJECT_HIDDEN` to who works on
-  that game and 404 to anyone else.
+  stays when it leaves, unpublished by its author or withheld by moderation, so the owner is told it
+  is unavailable (`unavailableGameIds`) and can remove it, and it comes back in place once it is on
+  the hub again. `gameCount` and the previews count the games on the hub the reader is shown
+  (`publishedFor`, see _Who sees whom_); the 200 limit counts every row. Adding a game moderation
+  withholds answers `PROJECT_HIDDEN` to who works on that game and 404 to anyone else.
 - Deleting a project or a collection takes its rows by foreign key. An account is soft-deleted, so
   `AccountDeletionService` deletes its collections itself, whether the person or an admin erases
   the account.
 - A suspended account changes none of its collections, removals included: no route here carries
   `@AllowedWhileSuspended()`. What it listed stays readable.
 - The public list (`GET /collections`) holds the public collections with at least one game on the
-  hub. The hub's shelf of them is drawn with the day (`composeSnapshot`): three games on the hub
-  at least, weighted by the activity of those games, one per owner. Its "see all" is the public
-  list, not a shelf route.
+  hub, of an owner and with a game the reader is shown (`listedFor`). The hub's shelf of them is
+  drawn with the day (`composeSnapshot`): three games on the hub at least, weighted by the activity
+  of those games, one per owner. Its "see all" is the public list, not a shelf route.
 
 **AI assistance** (`src/routes/ai/`), what the Naucto MCP (`Naucto/Naucto-AI`) works through:
 

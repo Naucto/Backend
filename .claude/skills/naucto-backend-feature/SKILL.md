@@ -112,8 +112,9 @@ them? If so, one may have blocked the other, who must not be able to tell. Read 
 A game is on the hub when `PUBLISHED` says so (`src/routes/project/project-select.ts`;
 `PUBLISHED_SQL` in a raw query): released and not withheld by moderation. `RELEASED` is the
 owner's own view, and `LIVE_COMMENT` is the same idea for a comment that counts. Any query that
-lists, counts, ranks or links published games goes through these. A condition written out again
-in a feature misses the next reason a game leaves the hub.
+lists, counts, ranks or links published games goes through these. One that answers a reader takes
+`publishedFor(viewerId)` instead, which also leaves out the creators they do not see (step 5). A
+condition written out again in a feature misses the next reason a game leaves the hub.
 
 ## 7. What a person writes can be reported, hidden and erased
 
