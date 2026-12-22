@@ -304,7 +304,7 @@ describeWithDatabase('a block', () => {
     }
     expect(await found(bob, 'ana')).toEqual([ana.id]);
 
-    // Whatever is typed where a friend is added answers as if it named nobody. Dan is no friend, so
+    // The friend code of someone hidden answers as one that names nobody. Dan is no friend, so
     // nothing else could refuse them.
     await world.prisma.user.update({ where: { id: dan.id }, data: { friendCode: 'WXYZ6789' } });
     const [hidden, unknown] = [
