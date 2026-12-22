@@ -27,6 +27,7 @@ import { uuidOf } from '../../../test/uuid';
 import { ACCESS_KEY } from '../../auth/access/access.decorators';
 import { AccessGuard } from '../../auth/access/access.guard';
 import { ACCOUNT_SUSPENDED } from '../../auth/access/suspension';
+import { RequestWithOptionalUser } from '../../auth/auth.types';
 import { ProjectCollaboratorGuard, ProjectCreatorGuard } from '../../auth/guards/project.guard';
 import { JwtStrategy } from '../../auth/strategies/jwt.strategy';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -66,6 +67,7 @@ jest.mock('load-esm', () => ({
 }));
 
 const SIGNED_IN_USER = uuidOf(7);
+const ANYONE = { user: null } as RequestWithOptionalUser;
 const OWN_PROJECT = uuidOf(12);
 
 const WEBM = Buffer.concat([Buffer.from('1a45dfa3', 'hex'), Buffer.from('webm clip')]);
@@ -257,25 +259,39 @@ describe('project controllers', () => {
       const unknown = '1y' as ReleaseWindow;
 
       await hubController.getPaginatedReleases(
-        { user: null } as Parameters<HubController['getPaginatedReleases']>[0],
+        ANYONE,
         undefined,
         undefined,
         undefined,
         undefined,
         unknown,
       );
-      await hubController.countReleasedProjects(undefined, undefined, unknown);
+      await hubController.countReleasedProjects(ANYONE, undefined, undefined, unknown);
 
       expect(fetchPage.mock.calls[0]![3]).toEqual({});
-      expect(count).toHaveBeenCalledWith({});
+      expect(count).toHaveBeenCalledWith(null, {});
+    });
+
+    it('should list and count for the person whose token came with the request', async () => {
+      const fetchPage = jest
+        .spyOn(hubService, 'fetchPublishedGamesPaginated')
+        .mockResolvedValue({ projects: [], total: 0, page: 1, limit: 24 });
+      const count = jest.spyOn(hubService, 'countPublishedGames').mockResolvedValue(0);
+      const signedIn = { user: { id: SIGNED_IN_USER } } as RequestWithOptionalUser;
+
+      await hubController.getPaginatedReleases(signedIn);
+      await hubController.countReleasedProjects(signedIn);
+
+      expect(fetchPage.mock.calls[0]![0]).toBe(SIGNED_IN_USER);
+      expect(count).toHaveBeenCalledWith(SIGNED_IN_USER, {});
     });
 
     it('should keep a release window it knows', async () => {
       const count = jest.spyOn(hubService, 'countPublishedGames').mockResolvedValue(0);
 
-      await hubController.countReleasedProjects(undefined, undefined, '30d');
+      await hubController.countReleasedProjects(ANYONE, undefined, undefined, '30d');
 
-      expect(count).toHaveBeenCalledWith({ releaseWindow: '30d' });
+      expect(count).toHaveBeenCalledWith(null, { releaseWindow: '30d' });
     });
 
     it('should fall back to the default page and limit when they are not numbers', async () => {
@@ -297,17 +313,17 @@ describe('project controllers', () => {
     it('should keep a suggestion list to a handful however many are asked for', async () => {
       const fetchTags = jest.spyOn(hubService, 'fetchPublishedTags').mockResolvedValue([]);
 
-      await hubController.getReleaseTags('sn', '500');
+      await hubController.getReleaseTags(ANYONE, 'sn', '500');
 
-      expect(fetchTags).toHaveBeenCalledWith('sn', 12);
+      expect(fetchTags).toHaveBeenCalledWith(null, 'sn', 12);
     });
 
     it('should keep to a handful when the limit is not a number', async () => {
       const fetchTags = jest.spyOn(hubService, 'fetchPublishedTags').mockResolvedValue([]);
 
-      await hubController.getReleaseTags('sn', 'abc');
+      await hubController.getReleaseTags(ANYONE, 'sn', 'abc');
 
-      expect(fetchTags).toHaveBeenCalledWith('sn', 12);
+      expect(fetchTags).toHaveBeenCalledWith(null, 'sn', 12);
     });
 
     it('should ask for every tag when nothing was typed', async () => {
@@ -315,9 +331,9 @@ describe('project controllers', () => {
         .spyOn(hubService, 'fetchPublishedTags')
         .mockResolvedValue([{ tag: 'snake', count: 4 }]);
 
-      const result = await hubController.getReleaseTags();
+      const result = await hubController.getReleaseTags(ANYONE);
 
-      expect(fetchTags).toHaveBeenCalledWith('', 12);
+      expect(fetchTags).toHaveBeenCalledWith(null, '', 12);
       expect(result).toEqual({ tags: [{ tag: 'snake', count: 4 }] });
     });
   });

@@ -141,6 +141,7 @@ export class HubController {
     type: ReleaseTagsResponseDto,
   })
   async getReleaseTags(
+    @Req() req: RequestWithOptionalUser,
     @Query('q') query?: string,
     @Query('limit') limit?: string,
   ): Promise<ReleaseTagsResponseDto> {
@@ -150,7 +151,11 @@ export class HubController {
     );
 
     return {
-      tags: await this.hubService.fetchPublishedTags(query?.trim() ?? '', take),
+      tags: await this.hubService.fetchPublishedTags(
+        req.user?.id ?? null,
+        query?.trim() ?? '',
+        take,
+      ),
     };
   }
 
@@ -177,12 +182,14 @@ export class HubController {
     type: ProjectsCountResponseDto,
   })
   async countReleasedProjects(
+    @Req() req: RequestWithOptionalUser,
     @Query('search') search?: string,
     @Query('tags') tags?: string,
     @Query('releaseWindow')
     releaseWindow?: ReleaseWindow,
   ): Promise<ProjectsCountResponseDto> {
     const total = await this.hubService.countPublishedGames(
+      req.user?.id ?? null,
       this.buildPublishedProjectFilters(search, tags, releaseWindow),
     );
 

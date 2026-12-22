@@ -1,9 +1,11 @@
+import { Prisma } from '@prisma/client';
 import request from 'supertest';
 
 import { FriendsService } from '../../src/routes/friends/friends.service';
 import { HubService } from '../../src/routes/project/hub.service';
 import { AccountDeletionService } from '../../src/routes/user/account-deletion.service';
 import { BlocksService } from '../../src/visibility/blocks.service';
+import { visibleTo, visibleToSql } from '../../src/visibility/visible-to';
 import { describeWithDatabase, useTwinApp } from './twin-app';
 import { Person, TwinWorld } from './twin-world';
 
@@ -479,7 +481,11 @@ describeWithDatabase('a block', () => {
 
     it('names them to those who work on it, and to nobody else', async () => {
       for (const member of [bob, dan]) {
-        expect(namesOn((await member.get(`/projects/${game}`)).body)).toEqual(['ana', 'bob', 'dan']);
+        expect(namesOn((await member.get(`/projects/${game}`)).body)).toEqual([
+          'ana',
+          'bob',
+          'dan',
+        ]);
         expect(namesOn((await member.get(`/projects/releases/${game}`)).body)).toContain('ana');
         expect(await profileOfAna(member)).toEqual([[game], [game]]);
       }
@@ -1007,4 +1013,320 @@ describeWithDatabase('a block', () => {
       },
     );
   });
+
+  describe('and the games on the hub', () => {
+    interface Card {
+      id: string;
+    }
+    interface Page {
+      total: number;
+      games: Card[];
+    }
+    interface Collection {
+      id: string;
+      gameCount: number;
+      games: Card[];
+      unavailableGameIds: string[];
+    }
+
+    /** Bob's own game, one of Cleo's that Bob works on, one of Cleo's alone and one of Ana's. */
+    let byBob: string;
+    let withBob: string;
+    let others: string[];
+    let ofBob: string;
+    let ofCleo: string;
+
+    /** What `reader` is answered, nobody signed in when it is null. */
+    const read = async <T>(reader: Person | null, path: string): Promise<T> => {
+      const answer = reader
+        ? await reader.get(path)
+        : await request(app().nest.getHttpServer()).get(path).set('Connection', 'close');
+      expect([path, answer.status]).toEqual([path, 200]);
+      return answer.body as T;
+    };
+    const ids = (cards: Card[]): string[] => cards.map(({ id }) => id).sort();
+    const collection = async (owner: Person, projectIds: string[]): Promise<string> =>
+      (
+        await world.prisma.collection.create({
+          data: {
+            ownerId: owner.id,
+            title: `Of ${owner.username}`,
+            visibility: 'PUBLIC',
+            items: { create: projectIds.map((projectId, position) => ({ projectId, position })) },
+          },
+        })
+      ).id;
+
+    beforeEach(async () => {
+      byBob = await world.game(bob, 'Breakout');
+      withBob = await world.game(cleo, 'Columns');
+      others = [await world.game(cleo, 'Digger'), await world.game(ana, 'Asteroids')];
+      await world.prisma.project.update({
+        where: { id: withBob },
+        data: { collaborators: { connect: { id: bob.id } } },
+      });
+      await world.prisma.project.updateMany({ data: { publishedTags: ['arcade'] } });
+      ofBob = await collection(bob, others);
+      ofCleo = await collection(cleo, [byBob, withBob, ...others]);
+    });
+
+    /** Every list of games there is, as the ids it answers and the total it gives of them. */
+    const lists = async (reader: Person | null): Promise<Record<string, unknown>> => {
+      const hub = await read<{
+        hero: { game: Card }[];
+        shelves: (Page & { key: string; collections?: Collection[] })[];
+      }>(reader, '/hub');
+      const shelf = (key: string): Page | undefined => hub.shelves.find((one) => one.key === key);
+      const shelfPage = async (query: string): Promise<unknown> => {
+        const { total, games } = await read<Page>(reader, `/hub/shelves/${query}`);
+        return [total, ids(games)];
+      };
+      const catalogue = async (query: string): Promise<unknown> => {
+        const page = await read<{ total: number; projects: Card[] }>(
+          reader,
+          `/projects/releases/paginated?${query}`,
+        );
+        return [page.total, ids(page.projects)];
+      };
+      return {
+        hero: hub.hero.map(({ game }) => game.id).sort(),
+        popular: [shelf('popular')?.total, ids(shelf('popular')?.games ?? [])],
+        scrolled: (
+          await read<{ shelves: Page[] }>(reader, '/hub/shelves?keys=popular,tag:arcade')
+        ).shelves.map(({ total, games }) => [total, ids(games)]),
+        popularPage: await shelfPage('popular'),
+        popularSorted: await shelfPage('popular?sort=name'),
+        tagPage: await shelfPage('tag:arcade'),
+        fresh: await catalogue(''),
+        discussed: await catalogue('sort=discussed'),
+        byTag: await catalogue('tags=arcade'),
+        count: (await read<{ total: number }>(reader, '/projects/releases/count')).total,
+        tags: (await read<{ tags: unknown }>(reader, '/projects/releases/tags')).tags,
+      };
+    };
+    /** What `lists` answers when these are the games there are. */
+    const listing = (games: string[]): Record<string, unknown> => {
+      const page = [games.length, [...games].sort()];
+      return {
+        hero: [...games].sort(),
+        popular: page,
+        scrolled: [page, page],
+        popularPage: page,
+        popularSorted: page,
+        tagPage: page,
+        fresh: page,
+        discussed: page,
+        byTag: page,
+        count: games.length,
+        tags: [{ tag: 'arcade', count: games.length }],
+      };
+    };
+
+    it('leaves those of the person out of every list of whoever blocked them, and of no other', async () => {
+      const everything = listing([byBob, withBob, ...others]);
+      expect(await lists(ana)).toEqual(everything);
+
+      await world.hide();
+
+      expect(await lists(ana)).toEqual(listing([withBob, ...others]));
+      // Served after Ana, from the same day of the hub.
+      expect(await lists(null)).toEqual(everything);
+      expect(await lists(cleo)).toEqual(everything);
+      expect(await lists(bob)).toEqual(everything);
+
+      await world.reveal();
+      expect(await lists(ana)).toEqual(everything);
+    });
+
+    it('does not find them by their name nor by that of their creator', async () => {
+      const found = async (reader: Person | null, term: string): Promise<string[]> =>
+        ids(
+          (await read<{ projects: Card[] }>(reader, `/projects/releases/paginated?search=${term}`))
+            .projects,
+        );
+      await world.hide();
+
+      for (const term of ['breakout', 'bob']) {
+        expect(await found(ana, term)).toEqual([]);
+        expect(await found(null, term)).toEqual([byBob]);
+      }
+      expect(await found(bob, 'ana')).toEqual([others[1]]);
+    });
+
+    it('keeps the pages of a shelf full', async () => {
+      await world.hide();
+
+      const first = await read<Page>(ana, '/hub/shelves/popular?limit=2&page=1');
+      const second = await read<Page>(ana, '/hub/shelves/popular?limit=2&page=2');
+
+      expect([first.games.length, second.games.length]).toEqual([2, 1]);
+      expect(ids([...first.games, ...second.games])).toEqual([withBob, ...others].sort());
+    });
+
+    it('takes them out of "your friends play" too, whoever plays them', async () => {
+      await world.prisma.analyticsUserDaily.createMany({
+        data: [byBob, withBob].map((releaseId) => ({
+          userId: cleo.id,
+          releaseId,
+          visitorId: cleo.id,
+          day: new Date(),
+          plays: 1,
+          activeMs: 60_000n,
+        })) as never,
+      });
+      expect((await read<Page>(ana, '/hub/shelves/friends')).total).toBe(2);
+
+      await world.hide();
+
+      expect(await read<Page>(ana, '/hub/shelves/friends')).toMatchObject({
+        total: 1,
+        games: [{ id: withBob }],
+      });
+    });
+
+    it('leaves them out of the collections of others, and leaves out their own', async () => {
+      const own = await collection(ana, [byBob, withBob]);
+      const listed = async (reader: Person | null, sort: string): Promise<unknown> => {
+        const page = await read<{ total: number; collections: Collection[] }>(
+          reader,
+          `/collections?sort=${sort}`,
+        );
+        return [page.total, page.collections.map(({ id, gameCount }) => [id, gameCount])];
+      };
+      const everything = await listed(null, 'games');
+      expect(everything).toEqual([3, [[ofCleo, 4], ...[ofBob, own].sort().map((id) => [id, 2])]]);
+
+      await world.hide();
+
+      expect(await listed(ana, 'games')).toEqual([
+        2,
+        [
+          [ofCleo, 3],
+          [own, 1],
+        ],
+      ]);
+      expect(await listed(ana, 'popular')).toEqual([2, expect.anything()]);
+      // Cut one at a time, no page is left short by one that was taken out after the cut.
+      expect(await listed(ana, 'games&limit=1&page=1')).toEqual([2, [[ofCleo, 3]]]);
+      expect(await listed(ana, 'games&limit=1&page=2')).toEqual([2, [[own, 1]]]);
+      expect(await listed(null, 'games')).toEqual(everything);
+      expect(await listed(bob, 'games')).toEqual(everything);
+
+      expect(await read<Collection>(ana, `/collections/${ofCleo}`)).toMatchObject({
+        gameCount: 3,
+        unavailableGameIds: [],
+      });
+      expect((await read<Collection>(cleo, `/collections/${ofCleo}`)).gameCount).toBe(4);
+      expect((await read<Collection[]>(ana, `/users/public/${bob.id}/collections`)).length).toBe(0);
+      expect((await read<Collection[]>(cleo, `/users/public/${bob.id}/collections`)).length).toBe(
+        1,
+      );
+
+      // In Ana's own the place is kept, as that of a game that left the hub is, and comes back.
+      expect(await read<Collection>(ana, `/collections/${own}`)).toMatchObject({
+        gameCount: 1,
+        unavailableGameIds: [byBob],
+      });
+      await world.reveal();
+      expect(await read<Collection>(ana, `/collections/${own}`)).toMatchObject({
+        gameCount: 2,
+        unavailableGameIds: [],
+      });
+    });
+
+    it('leaves them out of the shelves of a profile that hold what others made', async () => {
+      await world.prisma.project.update({
+        where: { id: byBob },
+        data: { forkedFromId: others[0]!, collaborators: { connect: { id: cleo.id } } },
+      });
+      const shelves = async (reader: Person | null): Promise<string[][]> =>
+        Promise.all(
+          ['collaborations', 'remixes', 'published-games'].map(async (shelf) =>
+            ids(await read<Card[]>(reader, `/users/public/${cleo.id}/${shelf}`)),
+          ),
+        );
+      const everything = [[byBob], [byBob], [byBob, withBob, others[0]!].sort()];
+      expect(await shelves(ana)).toEqual(everything);
+
+      await world.hide();
+
+      expect(await shelves(ana)).toEqual([[], [], [withBob, others[0]!].sort()]);
+      expect(await shelves(null)).toEqual(everything);
+      expect(await shelves(bob)).toEqual(everything);
+    });
+
+    it('puts forward on the hub the collections of others alone', async () => {
+      await world.prisma.collection.update({
+        where: { id: ofBob },
+        data: { items: { create: { projectId: withBob, position: 9 } } },
+      });
+      const shelf = async (reader: Person | null): Promise<unknown> => {
+        const { shelves } = await read<{
+          shelves: { key: string; total: number; collections?: Collection[] }[];
+        }>(reader, '/hub');
+        const { total, collections } = shelves.find(({ key }) => key === 'collections')!;
+        return [total, collections?.map(({ id }) => id).sort()];
+      };
+      const both = [2, [ofBob, ofCleo].sort()];
+      expect(await shelf(ana)).toEqual(both);
+
+      await world.hide();
+
+      expect(await shelf(ana)).toEqual([1, [ofCleo]]);
+      expect(await shelf(null)).toEqual(both);
+    });
+
+    it('leaves them open by their address, and what Ana did with them in place', async () => {
+      await ana.post(`/projects/releases/${byBob}/like`);
+      const likes = async (): Promise<string[]> =>
+        ids(await read<Card[]>(ana, `/users/public/${ana.id}/likes`));
+      const byAddress = async (): Promise<unknown[]> => [
+        await read(ana, `/projects/releases/${byBob}`),
+        await read(ana, `/projects/releases/${byBob}/like-status`),
+        await read(ana, `/users/public/username/bob/profile`),
+      ];
+      const before = await byAddress();
+      expect(await likes()).toEqual([byBob]);
+
+      await world.hide();
+
+      expect(await byAddress()).toEqual(before);
+      expect(before[1]).toMatchObject({ likes: 1 });
+      for (const act of ['like', 'view']) {
+        expect((await ana.post(`/projects/releases/${byBob}/${act}`, {})).status).toBe(200);
+      }
+      expect(await likes()).toEqual([]);
+      expect(await read<Card[]>(ana, `/users/public/${bob.id}/published-games`)).toMatchObject([
+        { id: withBob },
+      ]);
+      expect(ids(await read<Card[]>(cleo, `/users/public/${ana.id}/likes`))).toEqual([byBob]);
+
+      await world.reveal();
+      expect(await likes()).toEqual([byBob]);
+    });
+  });
+
+  it.each(['person', 'activity'] as const)(
+    'says the same of %s in a raw query as in any other',
+    async (sight) => {
+      const dan = await world.person('dan');
+      await blocks().block(ana.id, bob.id);
+      await blocks().block(cleo.id, ana.id);
+
+      for (const viewer of [null, ana.id, bob.id, cleo.id, dan.id]) {
+        const [built, raw] = [
+          await world.prisma.user.findMany({
+            where: visibleTo(viewer, sight),
+            select: { id: true },
+          }),
+          await world.prisma.$queryRaw<{ id: string }[]>`
+            SELECT id FROM "User" WHERE ${visibleToSql(viewer, sight, Prisma.sql`"User"."id"`)}`,
+        ];
+        expect(raw.map(({ id }) => id).sort()).toEqual(built.map(({ id }) => id).sort());
+      }
+      expect(await world.prisma.user.count({ where: visibleTo(ana.id, sight) })).toBe(
+        sight === 'person' ? 3 : 2,
+      );
+    },
+  );
 });

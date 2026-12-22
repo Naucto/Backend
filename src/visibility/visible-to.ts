@@ -65,3 +65,21 @@ export function hidingAnyOf(pairs: Pair[]): Prisma.UserBlockWhereInput {
     OR: pairs.map(({ viewerId, personId }) => ({ blockerId: viewerId, blockedId: personId })),
   };
 }
+
+/** The same rule for a raw query, on the column that holds the id of the person. */
+export function visibleToSql(
+  viewerId: string | null,
+  sight: Sight,
+  personId: Prisma.Sql,
+): Prisma.Sql {
+  if (viewerId === null) {
+    return Prisma.sql`TRUE`;
+  }
+
+  const blocked = Prisma.sql`("blockerId" = ${viewerId}::uuid AND "blockedId" = ${personId})`;
+  const blockedBack = Prisma.sql`("blockerId" = ${personId} AND "blockedId" = ${viewerId}::uuid)`;
+
+  return Prisma.sql`NOT EXISTS (SELECT 1 FROM "UserBlock" WHERE ${
+    sight === 'activity' ? Prisma.sql`${blocked} OR ${blockedBack}` : blocked
+  })`;
+}

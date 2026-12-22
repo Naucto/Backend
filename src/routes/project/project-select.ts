@@ -1,5 +1,6 @@
 import { Prisma, Project } from '@prisma/client';
 
+import { visibleTo, visibleToSql } from '../../visibility/visible-to';
 import { DiskStyleDto } from './dto/disk-style.dto';
 
 // What a project says about its people, on public routes as well as private ones: the id
@@ -42,6 +43,22 @@ export const PUBLISHED: Prisma.ProjectWhereInput = { ...RELEASED, hiddenAt: null
 
 /** The same test for a raw query, as a condition on "Project". */
 export const PUBLISHED_SQL = Prisma.sql`"Project"."publishedAt" IS NOT NULL AND "Project"."hiddenAt" IS NULL`;
+
+/**
+ * The games on the hub as one reader is shown them, `null` for a reader without an account:
+ * without those of a creator they do not see. Every list, count and search of games asks this one.
+ * `PUBLISHED` alone is for a game opened by its address, and for what is worked out for everyone.
+ */
+export function publishedFor(viewerId: string | null): Prisma.ProjectWhereInput {
+  return viewerId === null ? PUBLISHED : { ...PUBLISHED, creator: visibleTo(viewerId, 'person') };
+}
+
+/** The same test for a raw query, as a condition on "Project". */
+export function publishedForSql(viewerId: string | null): Prisma.Sql {
+  return viewerId === null
+    ? PUBLISHED_SQL
+    : Prisma.sql`${PUBLISHED_SQL} AND ${visibleToSql(viewerId, 'person', Prisma.sql`"Project"."userId"`)}`;
+}
 
 /**
  * A project row is answered as it stands, so the number it had while ids were integers is left in

@@ -4,9 +4,10 @@ import { Prisma } from '@prisma/client';
 import { pageWindow } from '../../common/page-window';
 import { isUniqueViolation, PrismaService } from '../../prisma/prisma.service';
 import { VisibilityService } from '../../visibility/visibility.service';
+import { visibleTo } from '../../visibility/visible-to';
 import { creditedTo, worksOn } from '../../visibility/works-on';
 import { PROJECT_NAME_MAX_LENGTH } from './dto/project-field-limits';
-import { hubFields } from './hub-fields';
+import { hubFields, hubTags } from './hub-fields';
 import { keepEditTime } from './keep-edit-time';
 import { KeylessViewLimiter } from './keyless-view-limiter';
 import { ProjectHiddenException } from './project.error';
@@ -19,7 +20,8 @@ import {
   ProjectEx,
   ProjectWithCounts,
   PUBLISHED,
-  PUBLISHED_SQL,
+  publishedFor,
+  publishedForSql,
   RELEASED,
   ReleaseProject,
   WITH_PEOPLE,
@@ -166,9 +168,10 @@ export class HubService {
   }
 
   private buildPublishedGamesWhere(
+    viewerId: string | null,
     filters: PublishedProjectFilters = {},
   ): Prisma.ProjectWhereInput {
-    const where: Prisma.ProjectWhereInput = { ...PUBLISHED };
+    const where: Prisma.ProjectWhereInput = { ...publishedFor(viewerId) };
     const andClauses: Prisma.ProjectWhereInput[] = [];
     const normalizedSearch = filters.search?.trim();
     const normalizedTags = normalizeTags(filters.tags);
@@ -229,10 +232,10 @@ export class HubService {
     return this.projectService.coverUrl(projectId);
   }
 
-  /** The games on the hub among `ids`, in the order given. */
+  /** The games on the hub among `ids` that the reader is shown, in the order given. */
   async fetchReleasesByIds(viewerId: string | null, ids: string[]): Promise<ReleaseProject[]> {
     const projects = await this.prisma.project.findMany({
-      where: { id: { in: ids }, ...PUBLISHED },
+      where: { id: { in: ids }, ...publishedFor(viewerId) },
       include: WITH_PEOPLE_AND_COUNTS,
       omit: WITHOUT_LEGACY_ID,
     });
@@ -245,10 +248,16 @@ export class HubService {
 
   /**
    * A game on the hub; a 404 for a draft as for a gap, so nothing says a draft exists, and a 403
-   * for a withheld game.
+   * for a withheld game. Opened by its address, it opens whoever made it: only a list leaves out
+   * those of a creator the reader does not see.
    */
   async fetchRelease(viewerId: string | null, projectId: string): Promise<ReleaseProject> {
-    const [release] = await this.fetchReleasesByIds(viewerId, [projectId]);
+    const rows = await this.prisma.project.findMany({
+      where: { id: projectId, ...PUBLISHED },
+      include: WITH_PEOPLE_AND_COUNTS,
+      omit: WITHOUT_LEGACY_ID,
+    });
+    const [release] = await this.toReleases(viewerId, rows);
 
     if (!release) {
       throw await this.notOnHub(projectId);
@@ -312,7 +321,7 @@ export class HubService {
     sort: ReleaseSort = 'fresh',
   ): Promise<PaginatedProjectsResult<ReleaseProject>> {
     const window = pageWindow(page, limit, DEFAULT_LIMIT);
-    const where = this.buildPublishedGamesWhere(filters);
+    const where = this.buildPublishedGamesWhere(viewerId, filters);
 
     if (sort === 'discussed') {
       const [total, ids] = await Promise.all([
@@ -350,12 +359,34 @@ export class HubService {
     };
   }
 
-  async countPublishedGames(filters: PublishedProjectFilters = {}): Promise<number> {
+  async countPublishedGames(
+    viewerId: string | null,
+    filters: PublishedProjectFilters = {},
+  ): Promise<number> {
     return this.prisma.project.count({
-      where: this.buildPublishedGamesWhere(filters),
+      where: this.buildPublishedGamesWhere(viewerId, filters),
     });
   }
 
+  /**
+   * The games on the hub the reader is not shown, each with its tags: what to take out of a list
+   * that was drawn for everyone. The opposite of `publishedFor`, written out because negating that
+   * one whole takes the database two to three times as long, on every read of the hub.
+   */
+  async gamesHiddenFrom(viewerId: string | null): Promise<Map<string, string[]>> {
+    if (viewerId === null) {
+      return new Map();
+    }
+
+    const hidden = await this.prisma.project.findMany({
+      where: { ...PUBLISHED, creator: { NOT: visibleTo(viewerId, 'person') } },
+      select: { id: true, tags: true, publishedTags: true },
+    });
+
+    return new Map(hidden.map((project) => [project.id, hubTags(project)]));
+  }
+
+  /** A page of the games on the hub that `where` narrows, as the reader is shown them. */
   private async fetchReleasePage(
     viewerId: string | null,
     where: Prisma.ProjectWhereInput,
@@ -365,7 +396,8 @@ export class HubService {
     const { skip, take } = pageWindow(page, limit, DEFAULT_LIMIT);
 
     const projects = await this.prisma.project.findMany({
-      where,
+      // Side by side, as `where` may set a condition on the creator too.
+      where: { AND: [publishedFor(viewerId), where] },
       orderBy: [{ publishedAt: 'desc' }, { updatedAt: 'desc' }, { id: 'desc' }],
       skip,
       take,
@@ -386,9 +418,8 @@ export class HubService {
     return this.fetchReleasePage(
       viewerId,
       ownedOnly
-        ? { ...PUBLISHED, userId }
+        ? { userId }
         : {
-            ...PUBLISHED,
             OR: [{ userId }, creditedTo(userId, viewerId)],
           },
       page,
@@ -406,7 +437,6 @@ export class HubService {
     return this.fetchReleasePage(
       viewerId,
       {
-        ...PUBLISHED,
         userId: { not: userId },
         ...creditedTo(userId, viewerId),
       },
@@ -425,7 +455,6 @@ export class HubService {
     return this.fetchReleasePage(
       viewerId,
       {
-        ...PUBLISHED,
         userId: { not: userId },
         forkedFrom: { userId },
       },
@@ -443,6 +472,7 @@ export class HubService {
    * its draft ones, the same way the shelf filter does.
    */
   async fetchPublishedTags(
+    viewerId: string | null,
     fragment: string,
     limit: number,
   ): Promise<{ tag: string; count: number }[]> {
@@ -456,7 +486,7 @@ export class HubService {
           END
         ) AS tag
         FROM "Project"
-        WHERE ${PUBLISHED_SQL}
+        WHERE ${publishedForSql(viewerId)}
       ) tags
       WHERE tag ILIKE ${`%${fragment}%`}
       GROUP BY tag
@@ -491,7 +521,6 @@ export class HubService {
     return this.fetchReleasePage(
       viewerId,
       {
-        ...PUBLISHED,
         userLikes: {
           some: { userId },
         },

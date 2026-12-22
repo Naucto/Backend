@@ -13,6 +13,7 @@ export type PersonRead =
   | 'presence'
   | 'sessions'
   | 'comments'
+  | 'games'
   | 'notifications';
 
 export interface PersonReader {
@@ -20,13 +21,27 @@ export interface PersonReader {
   name: string;
   file: string;
   reads: PersonRead[];
-  /** Whether it asks the rule of `src/visibility`, itself or through one of `WAYS_TO_ASK`. */
+  /** Whether it asks the rule of `src/visibility`, itself or through one of the ways to ask. */
   asks: boolean;
 }
 
+/**
+ * What a list of games has to call: only these leave out the games of a creator the reader does not
+ * see. Asking who works on one, or whom it credits, does not.
+ */
+const WAYS_TO_ASK_FOR_GAMES = new Set([
+  'visibleTo',
+  'visibleToSql',
+  'publishedFor',
+  'publishedForSql',
+  'buildPublishedGamesWhere',
+  'listedFor',
+]);
+
 /** The rule, and the methods that hand its answer on because their caller has to say what it shows. */
 const WAYS_TO_ASK = new Set([
-  'visibleTo',
+  ...WAYS_TO_ASK_FOR_GAMES,
+  'ownedInSightOf',
   'visibleAmong',
   'canSee',
   'areFriends',
@@ -64,6 +79,9 @@ const PERSON_RELATIONS = new Set(
     .filter((field) => field.type === Prisma.ModelName.User)
     .map((field) => field.name),
 );
+
+/** The tests of "on the hub": a list of games is one of their creators. */
+const ON_THE_HUB = new Set(['PUBLISHED', 'PUBLISHED_SQL']);
 
 const NOTIFIES = new Set(['createNotification', 'notifyBestEffort']);
 const PRESENCE_READS = new Set(['get', 'countsByKind']);
@@ -165,6 +183,9 @@ function readsOf(unit: Unit, selects: Set<string>, notifiers: Set<string>): Set<
     if (takesPerson(node) || (ts.isIdentifier(node) && selects.has(node.text))) {
       reads.add('people');
     }
+    if (ts.isIdentifier(node) && ON_THE_HUB.has(node.text)) {
+      reads.add('games');
+    }
     if (ts.isTaggedTemplateExpression(node) && TABLES_IN_SQL.test(node.template.getText())) {
       reads.add('people');
     }
@@ -199,21 +220,22 @@ function readsOf(unit: Unit, selects: Set<string>, notifiers: Set<string>): Set<
   return reads;
 }
 
-function asksTheRule(unit: Unit): boolean {
+function asksTheRule(unit: Unit, reads: PersonRead[]): boolean {
+  const ways = reads.includes('games') ? WAYS_TO_ASK_FOR_GAMES : WAYS_TO_ASK;
   let asks = false;
   walk(unit.body, (node) => {
     if (ts.isCallExpression(node)) {
       const callee = ts.isPropertyAccessExpression(node.expression)
         ? node.expression.name
         : node.expression;
-      asks ||= WAYS_TO_ASK.has(callee.getText());
+      asks ||= ways.has(callee.getText());
     }
   });
   return asks;
 }
 
 /**
- * Every method and function of `src/` that reads people, what they do or what they wrote, or that
+ * Every method and function of `src/` that reads people, what they do, wrote or published, or that
  * puts something in someone's bell. It reads the source and follows no call: a method that hands
  * on what another one read is not listed, the one that read it is.
  */
@@ -239,7 +261,7 @@ export function personReaders(): PersonReader[] {
   return units.flatMap((unit) => {
     const reads = [...readsOf(unit, selects, notifiers)].sort();
     return reads.length > 0
-      ? [{ name: unit.name, file: unit.file, reads, asks: asksTheRule(unit) }]
+      ? [{ name: unit.name, file: unit.file, reads, asks: asksTheRule(unit, reads) }]
       : [];
   });
 }

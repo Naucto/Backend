@@ -201,7 +201,8 @@ export class CollectionDto extends CollectionHeaderDto {
     type: [String],
     format: 'uuid',
     description:
-      'Games it lists that left the hub, for its owner to remove. Always empty for anyone else',
+      'Games it lists that its owner is not shown for now: they left the hub, or are by someone the ' +
+      'owner blocked. Each keeps its place, and may be removed. Always empty for anyone else',
     example: ['c1a5f0de-3b7a-4f2e-9d6c-8e4b2a1f0c3d'],
   })
   unavailableGameIds!: string[];

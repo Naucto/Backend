@@ -8,11 +8,18 @@ import { CollectionVisibility, Prisma } from '@prisma/client';
 
 import { pageWindow } from '../../common/page-window';
 import { PrismaService } from '../../prisma/prisma.service';
+import { visibleTo, visibleToSql } from '../../visibility/visible-to';
 import { worksOn } from '../../visibility/works-on';
 import { HubService } from '../project/hub.service';
 import { toHubGame } from '../project/hub-fields';
 import { ProjectHiddenException } from '../project/project.error';
-import { CREATOR_SELECT, PUBLISHED, PUBLISHED_SQL, RELEASED } from '../project/project-select';
+import {
+  CREATOR_SELECT,
+  PUBLISHED,
+  publishedFor,
+  publishedForSql,
+  RELEASED,
+} from '../project/project-select';
 import { CollectionHiddenException, CollectionLimitException } from './collection.error';
 import {
   COLLECTION_GAMES_MAX,
@@ -53,15 +60,20 @@ const NEWEST_FIRST: Prisma.CollectionOrderByWithRelationInput[] = [
 /** Not withheld by moderation. A collection that is withheld is read by its owner alone. */
 const STANDING: Prisma.CollectionWhereInput = { hiddenAt: null };
 
+/** The collections of an owner the viewer sees. */
+const ownedInSightOf = (viewer: Viewer): Prisma.CollectionWhereInput =>
+  viewer === null ? {} : { owner: visibleTo(viewer, 'person') };
+
 /**
- * What the public list holds: a collection anyone may read, with a game to show. One whose games
- * all left the hub would be an empty box.
+ * What the public list holds for one reader: a collection anyone may read, of an owner they see,
+ * with a game to show them. One whose games all left the hub would be an empty box.
  */
-const LISTED: Prisma.CollectionWhereInput = {
+const listedFor = (viewer: Viewer): Prisma.CollectionWhereInput => ({
   ...STANDING,
+  ...ownedInSightOf(viewer),
   visibility: CollectionVisibility.PUBLIC,
-  items: { some: { project: PUBLISHED } },
-};
+  items: { some: { project: publishedFor(viewer) } },
+});
 
 /** Orders of the public list, over the games of a collection that are on the hub. */
 const LISTED_ORDER: Record<CollectionSort, Prisma.Sql> = {
@@ -98,8 +110,8 @@ const toHeader = (row: CollectionRow, gameCount: number): CollectionHeaderDto =>
 /**
  * Collections: a person's lists of games. Who reads one is decided here and nowhere else: PUBLIC
  * by anyone, UNLISTED by whoever holds its id, PRIVATE by its owner, and one moderation withholds
- * by its owner alone. A game shows in one only while it is on the hub; its row stays, so its owner
- * can see it left and remove it.
+ * by its owner alone. A game shows in one only while it is on the hub, and to those who see its
+ * creator; its row stays, so the owner of the collection can see it is missing and remove it.
  */
 @Injectable()
 export class CollectionsService {
@@ -160,14 +172,14 @@ export class CollectionsService {
     };
   }
 
-  /** Each collection with the first games of it on the hub, and how many of them there are. */
+  /** Each collection with the first games of it the viewer is shown, and how many there are. */
   private async toPreviews(viewer: Viewer, rows: CollectionRow[]): Promise<CollectionPreviewDto[]> {
     if (rows.length === 0) {
       return [];
     }
 
     const items = await this.prisma.collectionItem.findMany({
-      where: { collectionId: { in: rows.map((row) => row.id) }, project: PUBLISHED },
+      where: { collectionId: { in: rows.map((row) => row.id) }, project: publishedFor(viewer) },
       select: { collectionId: true, projectId: true },
       orderBy: ITEM_ORDER,
     });
@@ -347,17 +359,22 @@ export class CollectionsService {
     return this.toPreviews(
       viewer,
       await this.prisma.collection.findMany({
-        where: { ...STANDING, ownerId, visibility: CollectionVisibility.PUBLIC },
+        where: {
+          ...STANDING,
+          ...ownedInSightOf(viewer),
+          ownerId,
+          visibility: CollectionVisibility.PUBLIC,
+        },
         include: WITH_OWNER,
         orderBy: NEWEST_FIRST,
       }),
     );
   }
 
-  /** The collections of the public list among `ids`, in the order given. */
+  /** The collections of the viewer's public list among `ids`, in the order given. */
   async listedByIds(viewer: Viewer, ids: string[]): Promise<CollectionPreviewDto[]> {
     const rows = await this.prisma.collection.findMany({
-      where: { id: { in: ids }, ...LISTED },
+      where: { id: { in: ids }, ...listedFor(viewer) },
       include: WITH_OWNER,
     });
     const byId = new Map(rows.map((row) => [row.id, row]));
@@ -368,17 +385,26 @@ export class CollectionsService {
     );
   }
 
+  /** How many collections of everyone's public list are not in the viewer's. */
+  async countHiddenFrom(viewer: Viewer): Promise<number> {
+    return viewer === null
+      ? 0
+      : this.prisma.collection.count({ where: { ...listedFor(null), NOT: listedFor(viewer) } });
+  }
+
   async listPublic(viewer: Viewer, query: CollectionsQueryDto): Promise<CollectionsPageDto> {
     const window = pageWindow(query.page, query.limit, COLLECTIONS_PAGE_SIZE);
     const term = query.search?.trim();
+    const listed = listedFor(viewer);
     const [total, page] = await Promise.all([
-      this.prisma.collection.count({ where: term ? { ...LISTED, ...matchingTerm(term) } : LISTED }),
+      this.prisma.collection.count({ where: term ? { ...listed, ...matchingTerm(term) } : listed }),
       this.prisma.$queryRaw<{ id: string }[]>`
         SELECT "Collection"."id"
         FROM "Collection"
         JOIN "CollectionItem" ON "CollectionItem"."collectionId" = "Collection"."id"
-        JOIN "Project" ON "Project"."id" = "CollectionItem"."projectId" AND ${PUBLISHED_SQL}
+        JOIN "Project" ON "Project"."id" = "CollectionItem"."projectId" AND ${publishedForSql(viewer)}
         WHERE "Collection"."visibility" = 'PUBLIC' AND "Collection"."hiddenAt" IS NULL
+          AND ${visibleToSql(viewer, 'person', Prisma.sql`"Collection"."ownerId"`)}
         ${term ? matchingTermSql(term) : Prisma.empty}
         GROUP BY "Collection"."id"
         ORDER BY ${LISTED_ORDER[query.sort ?? 'popular']}, "Collection"."id"
@@ -399,7 +425,7 @@ export class CollectionsService {
   /** Every collection of the public list, with the games of it that are on the hub. */
   async listedWithGames(): Promise<{ id: string; ownerId: string; games: string[] }[]> {
     const rows = await this.prisma.collection.findMany({
-      where: LISTED,
+      where: listedFor(null),
       select: {
         id: true,
         ownerId: true,

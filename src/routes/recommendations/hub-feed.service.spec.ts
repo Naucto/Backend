@@ -9,7 +9,7 @@ import { CollectionsService } from '../collections/collections.service';
 import { CollectionPreviewDto } from '../collections/dto/collection.dto';
 import { FriendsService } from '../friends/friends.service';
 import { HubService } from '../project/hub.service';
-import { ReleaseProject } from '../project/project-select';
+import { publishedFor, ReleaseProject } from '../project/project-select';
 import { HubFeedService } from './hub-feed.service';
 import { HeroCandidate, HubSnapshotPayload } from './hub-snapshot';
 import { HubSnapshotService } from './hub-snapshot.service';
@@ -76,12 +76,13 @@ describe('HubFeedService', () => {
   const hubService = {
     fetchReleasesByIds: jest.fn(),
     fetchPublishedGamesPaginated: jest.fn(),
+    gamesHiddenFrom: jest.fn(),
   };
   const friendsService = { friendIdsOf: jest.fn() };
   const presence = { get: jest.fn() };
   /** The collections of the public list; an id missing from it reads as one that left. */
   let listed: CollectionPreviewDto[];
-  const collections = { listedByIds: jest.fn() };
+  const collections = { listedByIds: jest.fn(), countHiddenFrom: jest.fn() };
   let service: HubFeedService;
 
   /** What friends played lately, as the grouping by game and friend answers it. */
@@ -120,12 +121,14 @@ describe('HubFeedService', () => {
       collections: { total: 0, ids: [] },
     };
     listed = [];
+    collections.countHiddenFrom.mockResolvedValue(0);
+    hubService.gamesHiddenFrom.mockResolvedValue(new Map());
     collections.listedByIds.mockImplementation(async (_viewer: string | null, asked: string[]) =>
       asked.flatMap((id) => listed.find((one) => one.id === id) ?? []),
     );
     snapshots.today.mockImplementation(async () => ({ day: '2026-11-20', payload }));
-    hubService.fetchReleasesByIds.mockImplementation(async (_viewer: string | null, asked: string[]) =>
-      asked.flatMap((id) => onHub.get(id) ?? []),
+    hubService.fetchReleasesByIds.mockImplementation(
+      async (_viewer: string | null, asked: string[]) => asked.flatMap((id) => onHub.get(id) ?? []),
     );
     friendsService.friendIdsOf.mockResolvedValue([]);
     presence.get.mockReturnValue(null);
@@ -456,6 +459,14 @@ describe('HubFeedService', () => {
 
       expect(feed.shelves.map((shelf) => shelf.key)).toEqual(['popular', 'trending']);
     });
+
+    it('asks for the games that came out since as the reader is shown them', async () => {
+      await service.feed(uuidOf(9), NOW);
+
+      expect(prisma.project.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining(publishedFor(uuidOf(9))) }),
+      );
+    });
   });
 
   describe('shelves', () => {
@@ -538,7 +549,13 @@ describe('HubFeedService', () => {
         NOW,
       );
 
-      expect(hubService.fetchPublishedGamesPaginated).toHaveBeenCalledWith(null, 2, 2, {}, 'popular');
+      expect(hubService.fetchPublishedGamesPaginated).toHaveBeenCalledWith(
+        null,
+        2,
+        2,
+        {},
+        'popular',
+      );
       expect(result).toMatchObject({
         key: 'popular',
         kind: 'POPULAR',
@@ -559,6 +576,17 @@ describe('HubFeedService', () => {
       await expect(
         service.shelfPage('popular', null, { period: '7d', sort: 'fresh' }, NOW),
       ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('takes what a reader is not shown out before it cuts a page', async () => {
+      const everyone = structuredClone(payload);
+      hubService.gamesHiddenFrom.mockResolvedValue(new Map([[uuidOf(32), ['arcade']]]));
+
+      const result = await service.shelfPage('trending', uuidOf(9), { page: 1, limit: 5 }, NOW);
+
+      expect(result.total).toBe(11);
+      expect(result.games.map((game) => game.id)).toEqual(ids(31, 33, 34, 35, 36));
+      expect(payload).toEqual(everyone);
     });
 
     it('pages every game carrying the tag for a tag, in the order asked', async () => {
