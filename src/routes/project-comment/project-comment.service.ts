@@ -74,6 +74,7 @@ export class ProjectCommentService {
     private readonly visibility: VisibilityService,
   ) {}
 
+  /** Whoever loads the replies leaves out those whose author the reader does not see. */
   private mapComment(comment: CommentRecord, seesAuthor = true): CommentResponseDto {
     return {
       id: comment.id,
@@ -93,7 +94,8 @@ export class ProjectCommentService {
 
   /**
    * A page of threads as `viewerId` reads them, `null` for a reader without an account. What was
-   * written by someone they do not see is left out before the page is cut and the total counted.
+   * written by someone they do not see is left out before the page is cut and the total counted,
+   * except a thread that someone they do see answered: it stays, and counts, as a deleted comment.
    */
   async getComments(
     projectId: string,
