@@ -128,7 +128,6 @@ const STILL_TO_ASK: Record<string, string[]> = {
     'MultiplayerService.list',
     'MultiplayerService.roster',
   ],
-  'people search': ['UserService.findIdByFriendCode', 'UserService.searchPublic'],
 };
 
 const listed = (lists: Record<string, string[]>): string[] => Object.values(lists).flat();

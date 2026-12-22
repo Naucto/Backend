@@ -166,7 +166,7 @@ describe('FriendsService', () => {
 
       await service.sendRequest(uuidOf(1), { friendCode: '7k3q-w9zb' });
 
-      expect(userService.findIdByFriendCode).toHaveBeenCalledWith('7k3q-w9zb');
+      expect(userService.findIdByFriendCode).toHaveBeenCalledWith(uuidOf(1), '7k3q-w9zb');
       expect(friendRequest.create).toHaveBeenCalledWith(
         expect.objectContaining({ data: { fromId: uuidOf(1), toId: uuidOf(2) } }),
       );
