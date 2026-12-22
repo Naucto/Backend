@@ -16,6 +16,9 @@ export const SESSION_AUDIENCE: Record<GameSessionVisibility, SessionAudience> = 
  * The sessions that are there for someone at all: a session is something its host does, so one whose
  * host they may not see has ended as far as they can tell. Whoever holds a seat keeps it, since a
  * session two people are in outlives a block between them.
+ *
+ * For a session reached by its id or its code. A list asks `visibleTo` of the host instead: showing
+ * someone a session they still have a seat in would say that its host is there.
  */
 export function sessionsReachableBy(userId: string): Prisma.GameSessionWhereInput {
   return {

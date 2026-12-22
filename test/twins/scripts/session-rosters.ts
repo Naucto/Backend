@@ -4,7 +4,8 @@ import { TwinScript } from '../twin-world';
 /**
  * Bob looks at who is in a session of Cleo's while Ana takes a seat in it. A seat Ana takes has to
  * read as one more player who is not named, so when Ana is away somebody else takes it, whom the
- * preview has no room to name.
+ * preview has no room to name. `GET /game-sessions/:id/players` names everyone it may and counts
+ * nobody, so the two would differ there by that last name: `blocks.spec.ts` says what it answers.
  */
 export const script: TwinScript = {
   async play(world) {

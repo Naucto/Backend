@@ -291,14 +291,14 @@ export class MultiplayerService {
         }),
       });
 
+    const [seen] = visible ? await this._asSeenBy(userId, [session]) : [];
+
     // Not-found rather than forbidden, so a known UUID does not confirm that a hidden session exists.
-    if (!visible) {
+    if (!seen) {
       throw new MultiplayerGameSessionNotFoundError(`No game session found for UUID ${sessionId}`);
     }
 
-    const [seen] = await this._asSeenBy(userId, [session]);
-
-    return seen!;
+    return seen;
   }
 
   /** The live session the user hosts, the latest when there are several. */
@@ -651,9 +651,12 @@ export class MultiplayerService {
   }
 
   /**
-   * Re-checks the capacity, and that the session is still there for the joiner, and takes the seat
-   * in one Serializable transaction: a read then a write would let two joiners both see the last
-   * seat free, and let in someone blocked in between. Taking a seat already held is a no-op.
+   * Re-checks the capacity and takes the seat in one Serializable transaction: a read then a write
+   * would let two joiners both see the last seat free. Taking a seat already held is a no-op.
+   *
+   * It also asks again whether the session is there for the joiner, whom the host may have blocked
+   * since it was found. A block that lands during the transaction itself does not stop it: the
+   * joiner then sat down just before, in a session that runs to its end.
    */
   private async _claimSeat(sessionId: string, userId: string): Promise<void> {
     await this._retry(
