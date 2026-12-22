@@ -199,6 +199,24 @@ describeWithDatabase('a block', () => {
     expect(await online(bob)).toEqual([ana.id]);
   });
 
+  it('tells both when they unblock each other at the same moment', async () => {
+    await ana.connect();
+    await bob.connect();
+    await Promise.all([blocks().block(ana.id, bob.id), blocks().block(bob.id, ana.id)]);
+    await world.settle();
+    const back = (person: Person): object => ({
+      type: 'presence:changed',
+      payload: expect.objectContaining({ userId: person.id }),
+    });
+    const [toAna, toBob] = [ana.transcript.messages.length, bob.transcript.messages.length];
+
+    await Promise.all([blocks().unblock(ana.id, bob.id), blocks().unblock(bob.id, ana.id)]);
+    await world.settle();
+
+    expect(ana.transcript.messages.slice(toAna)).toEqual([back(bob)]);
+    expect(bob.transcript.messages.slice(toBob)).toEqual([back(ana)]);
+  });
+
   it('leaves the friendship as it was, for the unblock to find it', async () => {
     const rows = (): Promise<unknown> =>
       world.prisma.friendship.findMany({ orderBy: { id: 'asc' } });

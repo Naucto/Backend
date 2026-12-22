@@ -3,7 +3,11 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
 
 import { SIGHT_CHANGED, SightChangedEvent } from '../common/domain-events';
+import { compareIds } from '../common/ids';
 import { PrismaService } from '../prisma/prisma.service';
+
+/** Its own class of advisory lock: 1 to 3 are those of analytics (`identity-locks.ts`). */
+const PAIR_LOCK_CLASS = 4;
 
 /**
  * The only writer of blocks. A block touches nothing else: the friendship stays, so the person
@@ -15,6 +19,15 @@ export class BlocksService {
     private readonly prisma: PrismaService,
     private readonly eventEmitter: EventEmitter2,
   ) {}
+
+  /**
+   * One change at a time between two people. Without it, two who unblock each other at once would
+   * each still find the other's block, and neither would be told that they are visible again.
+   */
+  private async lockPair(tx: Prisma.TransactionClient, one: string, other: string): Promise<void> {
+    const pair = [one, other].sort(compareIds).join();
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${PAIR_LOCK_CLASS}::int, hashtext(${pair}))`;
+  }
 
   /** Whether the other side blocks too, in which case neither saw the other's activity already. */
   private async isBlockedBack(
@@ -41,6 +54,7 @@ export class BlocksService {
     }
 
     const lost = await this.prisma.$transaction(async (tx) => {
+      await this.lockPair(tx, blockerId, blockedId);
       const { count } = await tx.userBlock.createMany({
         data: [{ blockerId, blockedId }],
         skipDuplicates: true,
@@ -55,6 +69,7 @@ export class BlocksService {
 
   async unblock(blockerId: string, blockedId: string): Promise<void> {
     const regained = await this.prisma.$transaction(async (tx) => {
+      await this.lockPair(tx, blockerId, blockedId);
       const { count } = await tx.userBlock.deleteMany({ where: { blockerId, blockedId } });
       return count > 0 && !(await this.isBlockedBack(tx, blockerId, blockedId));
     });
