@@ -7,11 +7,15 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import { Test } from '@nestjs/testing';
 import { setupGracefulShutdown } from '@tygra/nestjs-graceful-shutdown';
+import cookieParser from 'cookie-parser';
 
 import { createScratchDatabase, emptyTables } from '../../prisma/local-database';
 import { ViolationValidationPipe } from '../../src/common/pipes/violation-validation.pipe';
 import { databaseUrl } from '../../src/prisma/database-url';
 import { PrismaService } from '../../src/prisma/prisma.service';
+import { AnalyticsFinalizeService } from '../../src/routes/analytics/analytics-finalize.service';
+import { useTextJsonParser } from '../../src/routes/analytics/analytics-ingest-paths';
+import { HubSnapshotService } from '../../src/routes/recommendations/hub-snapshot.service';
 import { S3Service } from '../../src/routes/s3/s3.service';
 import { WEBRTC_SERVER_NAMES } from '../../src/webrtc/server/webrtc.server';
 import { WebRTCService } from '../../src/webrtc/webrtc.service';
@@ -32,13 +36,18 @@ const EMPTY_STORE = {
   setObjectPublicRead: async (): Promise<void> => undefined,
 };
 
+export interface Account {
+  id: string;
+  email: string;
+}
+
 export interface TwinApp {
   nest: NestExpressApplication;
   prisma: PrismaService;
   /** The scratch database, for what looks at it from outside the application. */
   databaseUrl: string;
   notificationsUrl: string;
-  tokenOf: (account: { id: string; email: string }) => string;
+  tokenOf: (account: Account) => string;
   /** Back to an empty database, between two runs. */
   reset: () => Promise<void>;
   close: () => Promise<void>;
@@ -63,10 +72,46 @@ async function freePortBase(): Promise<number> {
   }
 }
 
+/** The application as `main.ts` serves it. Only the object store is replaced. */
+async function bootApplication(): Promise<NestExpressApplication> {
+  // Loaded once the environment is set: some modules read it as they are evaluated.
+  const { AppModule } = await import('../../src/app.module');
+  const module = await Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(S3Service)
+    .useValue(EMPTY_STORE)
+    .compile();
+  const nest = module.createNestApplication<NestExpressApplication>({ logger: ['error'] });
+  nest.use(cookieParser());
+  useTextJsonParser(nest);
+  nest.useGlobalPipes(
+    new ViolationValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
+  );
+  // Closes the socket servers with the rest.
+  setupGracefulShutdown({ app: nest });
+  try {
+    await nest.listen(0);
+  } catch (error) {
+    // What failed is the start; closing what half started may fail too, and would hide it.
+    await nest.close().catch(() => undefined);
+    throw error;
+  }
+
+  return nest;
+}
+
 /**
- * The whole application, as `main.ts` serves it, on a scratch database of its own. Only the
- * object store is replaced.
+ * Time passes when a script says so: a job that ran by itself would speak in the middle of a step,
+ * or keep a hub drawn before the script made its games.
  */
+function stopTheClock(nest: NestExpressApplication): void {
+  const scheduler = nest.get(SchedulerRegistry);
+  scheduler.getCronJobs().forEach((job) => void job.stop());
+  scheduler.getIntervals().forEach((name) => scheduler.deleteInterval(name));
+  // What each of these catches up on a few seconds after the start is a timer of its own.
+  nest.get(HubSnapshotService, { strict: false }).onApplicationShutdown();
+  nest.get(AnalyticsFinalizeService, { strict: false }).onApplicationShutdown();
+}
+
 async function startTwinApp(): Promise<TwinApp> {
   const scratch = await createScratchDatabase(
     databaseUrl(),
@@ -83,25 +128,16 @@ async function startTwinApp(): Promise<TwinApp> {
     EDGE_ENDPOINT: 'http://localhost:9000/twins',
     S3_BUCKET_NAME: 'twins',
   });
-
-  // Loaded once the environment is set: some modules read it as they are evaluated.
-  const { AppModule } = await import('../../src/app.module');
-  const module = await Test.createTestingModule({ imports: [AppModule] })
-    .overrideProvider(S3Service)
-    .useValue(EMPTY_STORE)
-    .compile();
-  const nest = module.createNestApplication<NestExpressApplication>({ logger: ['error'] });
-  nest.useGlobalPipes(
-    new ViolationValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
-  );
-  // Closes the socket servers with the rest.
-  setupGracefulShutdown({ app: nest });
-  await nest.init();
-  await nest.listen(0);
-  // Time passes when a script says so: a job that ran by itself would speak in the middle of a step.
-  const scheduler = nest.get(SchedulerRegistry);
-  scheduler.getCronJobs().forEach((job) => void job.stop());
-  scheduler.getIntervals().forEach((name) => scheduler.deleteInterval(name));
+  // A connection left open would keep Jest from ever exiting, so a start that fails gives it back.
+  const release = async (): Promise<void> => {
+    await scratch.drop();
+    restoreEnv();
+  };
+  const nest = await bootApplication().catch(async (error: unknown) => {
+    await release();
+    throw error;
+  });
+  stopTheClock(nest);
   // `config/webrtc.json` is not in the repository, and a session is not joined without relays.
   nest.get(WebRTCService).applyConfig(JSON.parse(readFileSync(RELAYS, 'utf-8')), RELAYS);
 
@@ -117,8 +153,7 @@ async function startTwinApp(): Promise<TwinApp> {
     reset: () => emptyTables(prisma),
     close: async () => {
       await nest.close();
-      await scratch.drop();
-      restoreEnv();
+      await release();
     },
   };
 }

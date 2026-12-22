@@ -144,6 +144,7 @@ export class TwinWorld {
   ana!: Person;
   bob!: Person;
   cleo!: Person;
+  private elapsedMs = 0;
 
   private constructor(
     private readonly app: TwinApp,
@@ -233,7 +234,9 @@ export class TwinWorld {
 
   /** Two minutes pass: everyone's presence is derived again from the database. */
   async resync(): Promise<void> {
-    const later = Date.now() + PRESENCE_RESYNC_AFTER_MS + 1;
+    // Later than the last time too, or whoever that one refreshed would still be fresh.
+    this.elapsedMs += PRESENCE_RESYNC_AFTER_MS + 1;
+    const later = Date.now() + this.elapsedMs;
     const clock = jest.spyOn(Date, 'now').mockReturnValue(later);
     try {
       await this.service(PresenceService).resyncStale();

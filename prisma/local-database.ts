@@ -36,25 +36,30 @@ export async function createScratchDatabase(
 
   const admin = new Client({ connectionString: base });
   await admin.connect();
+  const drop = async (): Promise<void> => {
+    await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    await admin.end();
+  };
   await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
   await admin.query(`CREATE DATABASE ${name}`);
 
-  const scratch = new Client({ connectionString: url });
-  await scratch.connect();
-  for (const migration of readdirSync(MIGRATIONS)
-    .filter((entry) => /^\d/.test(entry))
-    .sort()) {
-    await scratch.query(readFileSync(join(MIGRATIONS, migration, 'migration.sql'), 'utf-8'));
+  try {
+    const scratch = new Client({ connectionString: url });
+    // Dropping the database under it is how a migration that failed lets go of this connection.
+    scratch.on('error', () => undefined);
+    await scratch.connect();
+    for (const migration of readdirSync(MIGRATIONS)
+      .filter((entry) => /^\d/.test(entry))
+      .sort()) {
+      await scratch.query(readFileSync(join(MIGRATIONS, migration, 'migration.sql'), 'utf-8'));
+    }
+    await scratch.end();
+  } catch (error) {
+    await drop();
+    throw error;
   }
-  await scratch.end();
 
-  return {
-    url,
-    drop: async () => {
-      await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-      await admin.end();
-    },
-  };
+  return { url, drop };
 }
 
 /** Empties every table of a scratch database and starts its sequences again. */
