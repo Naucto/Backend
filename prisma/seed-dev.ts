@@ -246,30 +246,34 @@ async function seedSocialGraph(ids: Map<string, string>, alexis: string): Promis
   }
 }
 
-/** Matched on their name among the projects of `robin`, so a re-run leaves them as they are. */
+/**
+ * Matched on their name among the projects of `robin`. The one added since is put under the block on
+ * every run: unblocking `robin` to try it takes it out, and the next run blocks them again.
+ */
 async function seedDraftsWithRobin(robin: string, alexis: string): Promise<void> {
   for (const { name, addedWhileBlocked } of DRAFTS_WITH_ROBIN) {
-    if ((await prisma.project.count({ where: { userId: robin, name } })) > 0) {
-      continue;
+    const draft =
+      (await prisma.project.findFirst({ where: { userId: robin, name }, select: { id: true } })) ??
+      (await prisma.project.create({
+        data: {
+          name,
+          shortDesc: 'Everybody out',
+          userId: robin,
+          collaborators: { connect: [{ id: robin }, { id: alexis }] },
+        },
+        select: { id: true },
+      }));
+    if (addedWhileBlocked) {
+      await prisma.userBlock.update({
+        where: { blockerId_blockedId: { blockerId: alexis, blockedId: robin } },
+        data: { addedTo: { connect: { id: draft.id } } },
+      });
     }
-    await prisma.project.create({
-      data: {
-        name,
-        shortDesc: 'Everybody out',
-        userId: robin,
-        collaborators: { connect: [{ id: robin }, { id: alexis }] },
-        ...(addedWhileBlocked && {
-          addedWhileBlocked: {
-            connect: { blockerId_blockedId: { blockerId: alexis, blockedId: robin } },
-          },
-        }),
-      },
-    });
   }
 }
 
 /**
- * Returns null while no game exists: games come from the Frontend's `npm run seed:content`, so a
+ * Returns null while none of their games exists: games come from the Frontend's `npm run seed:content`, so a
  * first run has nothing to attach a session to.
  *
  * `GameSession` has no natural key, so (host, project, guest) identifies a seeded session and a
@@ -280,6 +284,7 @@ async function seedGameSessions(
   alexis: string,
 ): Promise<{ total: number; made: number } | null> {
   const projects = await prisma.project.findMany({
+    where: { name: { in: SHARED_SESSIONS.map((session) => session.game) } },
     select: { id: true, name: true },
   });
   if (projects.length === 0) {
