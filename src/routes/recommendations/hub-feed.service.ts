@@ -88,7 +88,7 @@ export class HubFeedService {
    * on a game, the earlier it comes.
    */
   private async friendsPool(userId: string, now: Date): Promise<Listing> {
-    const friendIds = await this.friendsService.friendIdsOf(userId);
+    const friendIds = await this.friendsService.friendIdsOf(userId, 'activity');
     if (friendIds.length === 0) {
       return listing([]);
     }

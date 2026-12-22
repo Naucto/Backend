@@ -6,11 +6,19 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaModule } from '../prisma/prisma.module';
 import { FriendsModule } from '../routes/friends/friends.module';
 import { MultiplayerModule } from '../routes/multiplayer/multiplayer.module';
+import { VisibilityModule } from '../visibility/visibility.module';
 import { PresenceController, UserPresenceController } from './presence.controller';
 import { PresenceService } from './presence.service';
 
 @Module({
-  imports: [AuthModule, PrismaModule, FriendsModule, NotificationsModule, MultiplayerModule],
+  imports: [
+    AuthModule,
+    PrismaModule,
+    FriendsModule,
+    NotificationsModule,
+    MultiplayerModule,
+    VisibilityModule,
+  ],
   controllers: [PresenceController, UserPresenceController],
   providers: [PresenceService],
   exports: [PresenceService],

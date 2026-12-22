@@ -230,7 +230,7 @@ export class MultiplayerService {
       },
     });
 
-    const friendIds = new Set(await this._friendsService.friendIdsOf(userId));
+    const friendIds = new Set(await this._friendsService.friendIdsOf(userId, 'activity'));
 
     const listed = sessions.filter((session) =>
       isListedTo(session.visibility, {
@@ -271,7 +271,11 @@ export class MultiplayerService {
       (joinCode !== undefined && joinCode === session.joinCode) ||
       isListedTo(session.visibility, {
         isMember: false,
-        isHostFriend: await this._friendsService.areFriends(userId, session.hostId),
+        isHostFriend: await this._friendsService.areFriends({
+          viewerId: userId,
+          personId: session.hostId,
+          sight: 'activity',
+        }),
       });
 
     // Not-found rather than forbidden, so a known UUID does not confirm that a hidden session exists.
@@ -352,7 +356,11 @@ export class MultiplayerService {
 
     // An invitation carries text the host wrote, so it only reaches someone the host has a tie with.
     const tied =
-      (await this._friendsService.areFriends(hostId, inviteeId)) ||
+      (await this._friendsService.areFriends({
+        viewerId: hostId,
+        personId: inviteeId,
+        sight: 'person',
+      })) ||
       (await this._prismaService.project.count({
         where: {
           id: session.projectId,
@@ -542,7 +550,11 @@ export class MultiplayerService {
     }
 
     const joiner = {
-      isHostFriend: await this._friendsService.areFriends(userId, session.hostId),
+      isHostFriend: await this._friendsService.areFriends({
+        viewerId: userId,
+        personId: session.hostId,
+        sight: 'activity',
+      }),
       holdsCode: joinCode !== undefined && joinCode === session.joinCode,
     };
 

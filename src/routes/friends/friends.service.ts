@@ -11,6 +11,8 @@ import { FRIENDSHIP_CHANGED, FriendshipChangedEvent } from '../../common/domain-
 import { compareIds } from '../../common/ids';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { isUniqueViolation, PrismaService } from '../../prisma/prisma.service';
+import { VisibilityService } from '../../visibility/visibility.service';
+import { Look, Sight, visibleTo } from '../../visibility/visible-to';
 import { UserService } from '../user/user.service';
 import {
   FriendDto,
@@ -29,6 +31,9 @@ const USER_SUMMARY_SELECT = {
   deletedAt: true,
 } as const;
 
+/** A look between two accounts: a reader without one has no friends. */
+type FriendLook = Look & { viewerId: string };
+
 type UserSummaryRow = Prisma.UserGetPayload<{ select: typeof USER_SUMMARY_SELECT }>;
 
 export const DEFAULT_RECENT_PLAYERS_DAYS = 30;
@@ -43,41 +48,71 @@ export class FriendsService {
     private readonly userService: UserService,
     private readonly notificationsService: NotificationsService,
     private readonly eventEmitter: EventEmitter2,
+    private readonly visibility: VisibilityService,
   ) {}
 
-  async areFriends(userId: string, otherId: string): Promise<boolean> {
-    if (userId === otherId) {
+  /**
+   * The friendships of the viewer with those of whom they may see what `sight` says. A friendship
+   * outlives a block, so every reader says which of the two views it takes: there is no way to
+   * ask for the rows alone.
+   */
+  private friendshipsSeenBy(viewerId: string, sight: Sight): Prisma.FriendshipWhereInput {
+    const visible = visibleTo(viewerId, sight);
+
+    return {
+      OR: [{ userAId: viewerId }, { userBId: viewerId }],
+      // One of the two is the viewer, whom the rule never hides from themselves.
+      userA: visible,
+      userB: visible,
+    };
+  }
+
+  /** Whether the person is a friend of the viewer, of whom the viewer may see what `sight` says. */
+  async areFriends({ viewerId, personId, sight }: FriendLook): Promise<boolean> {
+    if (viewerId === personId) {
       return false;
     }
 
+    const visible = visibleTo(viewerId, sight);
     const friendship = await this.prisma.friendship.findUnique({
-      where: { userAId_userBId: this.canonicalPair(userId, otherId) },
+      where: {
+        userAId_userBId: this.canonicalPair(viewerId, personId),
+        userA: visible,
+        userB: visible,
+      },
       select: { id: true },
     });
 
     return friendship !== null;
   }
 
-  async friendIdsOf(userId: string): Promise<string[]> {
+  /**
+   * The friends of whom the viewer may see what `sight` says. For `activity` they are also those
+   * who may see the viewer's, since that sight goes both ways.
+   */
+  async friendIdsOf(viewerId: string, sight: Sight): Promise<string[]> {
     const friendships = await this.prisma.friendship.findMany({
-      where: { OR: [{ userAId: userId }, { userBId: userId }] },
+      where: this.friendshipsSeenBy(viewerId, sight),
       select: { userAId: true, userBId: true },
     });
 
-    return friendships.map((friendship) => friendIdOf(friendship, userId));
+    return friendships.map((friendship) => friendIdOf(friendship, viewerId));
   }
 
   async friendshipStatus(userId: string, otherId: string): Promise<FriendshipStatus> {
-    if (await this.areFriends(userId, otherId)) {
+    if (await this.areFriends({ viewerId: userId, personId: otherId, sight: 'person' })) {
       return 'FRIENDS';
     }
 
+    const visible = visibleTo(userId, 'person');
     const pending = await this.prisma.friendRequest.findFirst({
       where: {
         OR: [
           { fromId: userId, toId: otherId },
           { fromId: otherId, toId: userId },
         ],
+        from: visible,
+        to: visible,
       },
       select: { id: true },
     });
@@ -87,7 +122,7 @@ export class FriendsService {
 
   async list(userId: string): Promise<FriendDto[]> {
     const friendships = await this.prisma.friendship.findMany({
-      where: { OR: [{ userAId: userId }, { userBId: userId }] },
+      where: this.friendshipsSeenBy(userId, 'person'),
       include: {
         userA: { select: USER_SUMMARY_SELECT },
         userB: { select: USER_SUMMARY_SELECT },
@@ -134,7 +169,7 @@ export class FriendsService {
     otherIds: string[],
   ): Promise<Map<string, number>> {
     const [myFriendIds, theirFriendships] = await Promise.all([
-      this.friendIdsOf(userId),
+      this.friendIdsOf(userId, 'person'),
       this.prisma.friendship.findMany({
         where: {
           OR: [{ userAId: { in: otherIds } }, { userBId: { in: otherIds } }],
@@ -219,7 +254,7 @@ export class FriendsService {
     if (targetId === userId) {
       throw new BadRequestException('Cannot send a friend request to yourself');
     }
-    if (await this.areFriends(userId, targetId)) {
+    if (await this.areFriends({ viewerId: userId, personId: targetId, sight: 'person' })) {
       throw new ConflictException('Already friends');
     }
 
@@ -341,14 +376,21 @@ export class FriendsService {
       take: MAX_RECENT_SESSIONS_SCANNED,
     });
 
-    const friendIds = new Set(await this.friendIdsOf(userId));
+    const participantsOf = (session: (typeof sessions)[number]): UserSummaryRow[] =>
+      [session.host, ...session.otherUsers].filter((participant) => participant.id !== userId);
+    const [friendIds, visible] = await Promise.all([
+      this.friendIdsOf(userId, 'person').then((ids) => new Set(ids)),
+      this.visibility.visibleAmong(
+        userId,
+        [...new Set(sessions.flatMap(participantsOf).map((participant) => participant.id))],
+        'person',
+      ),
+    ]);
     const seen = new Map<string, RecentPlayerDto>();
 
     for (const session of sessions) {
-      const participants = [session.host, ...session.otherUsers];
-
-      for (const participant of participants) {
-        if (participant.id === userId || participant.deletedAt || seen.has(participant.id)) {
+      for (const participant of participantsOf(session)) {
+        if (participant.deletedAt || !visible.has(participant.id) || seen.has(participant.id)) {
           continue;
         }
 

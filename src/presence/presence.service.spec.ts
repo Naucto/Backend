@@ -11,10 +11,13 @@ import {
   FriendshipChangedEvent,
   PROJECT_CHANGED,
   ProjectChangedEvent,
+  SIGHT_CHANGED,
+  SightChangedEvent,
 } from '../common/domain-events';
 import { PrismaService } from '../prisma/prisma.service';
 import { FriendsService } from '../routes/friends/friends.service';
 import { HostedSession, MultiplayerService } from '../routes/multiplayer/multiplayer.service';
+import { VisibilityService } from '../visibility/visibility.service';
 import {
   PRESENCE_RESYNC_AFTER_MS,
   PRESENCE_RESYNC_CONCURRENCY,
@@ -44,6 +47,7 @@ describe('PresenceService', () => {
   const user = { findUnique: jest.fn() };
   const project = { findFirst: jest.fn() };
   const friendsService = { friendIdsOf: jest.fn(), areFriends: jest.fn() };
+  const visibility = { canSee: jest.fn() };
   const fanOut = jest.fn();
 
   beforeEach(async () => {
@@ -54,6 +58,7 @@ describe('PresenceService', () => {
     project.findFirst.mockResolvedValue(null);
     friendsService.friendIdsOf.mockResolvedValue([]);
     friendsService.areFriends.mockResolvedValue(false);
+    visibility.canSee.mockResolvedValue(true);
 
     const module = await Test.createTestingModule({
       providers: [
@@ -61,6 +66,7 @@ describe('PresenceService', () => {
         { provide: PrismaService, useValue: { workSession, user, project } },
         { provide: FriendsService, useValue: friendsService },
         { provide: MultiplayerService, useValue: multiplayerService },
+        { provide: VisibilityService, useValue: visibility },
       ],
     }).compile();
 
@@ -553,6 +559,7 @@ describe('PresenceService wiring', () => {
         { provide: PrismaService, useValue: {} },
         { provide: FriendsService, useValue: {} },
         { provide: MultiplayerService, useValue: {} },
+        { provide: VisibilityService, useValue: {} },
       ],
     }).compile();
     await module.init();
@@ -570,21 +577,25 @@ describe('PresenceService wiring', () => {
         { provide: PrismaService, useValue: {} },
         { provide: FriendsService, useValue: {} },
         { provide: MultiplayerService, useValue: {} },
+        { provide: VisibilityService, useValue: {} },
       ],
     }).compile();
     await module.init();
     const service = module.get(PresenceService);
     const activity = jest.spyOn(service, 'onActivityChanged').mockResolvedValue();
     const friendship = jest.spyOn(service, 'onFriendshipChanged').mockResolvedValue();
+    const sight = jest.spyOn(service, 'onSightChanged').mockResolvedValue();
     const project = jest.spyOn(service, 'onProjectChanged').mockResolvedValue();
     const events = module.get(EventEmitter2);
 
     await events.emitAsync(ACTIVITY_CHANGED, new ActivityChangedEvent(uuidOf(1)));
     await events.emitAsync(FRIENDSHIP_CHANGED, new FriendshipChangedEvent(uuidOf(1), uuidOf(2)));
+    await events.emitAsync(SIGHT_CHANGED, new SightChangedEvent(uuidOf(1), uuidOf(2), false));
     await events.emitAsync(PROJECT_CHANGED, new ProjectChangedEvent(uuidOf(7)));
 
     expect(activity).toHaveBeenCalledWith(new ActivityChangedEvent(uuidOf(1)));
     expect(friendship).toHaveBeenCalledWith(new FriendshipChangedEvent(uuidOf(1), uuidOf(2)));
+    expect(sight).toHaveBeenCalledWith(new SightChangedEvent(uuidOf(1), uuidOf(2), false));
     expect(project).toHaveBeenCalledWith(new ProjectChangedEvent(uuidOf(7)));
 
     await module.close();
