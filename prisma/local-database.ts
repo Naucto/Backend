@@ -37,13 +37,16 @@ export async function createScratchDatabase(
   const admin = new Client({ connectionString: base });
   await admin.connect();
   const drop = async (): Promise<void> => {
-    await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-    await admin.end();
+    try {
+      await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    } finally {
+      await admin.end();
+    }
   };
-  await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-  await admin.query(`CREATE DATABASE ${name}`);
 
   try {
+    await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    await admin.query(`CREATE DATABASE ${name}`);
     const scratch = new Client({ connectionString: url });
     // Dropping the database under it is how a migration that failed lets go of this connection.
     scratch.on('error', () => undefined);

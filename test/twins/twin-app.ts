@@ -72,6 +72,19 @@ async function freePortBase(): Promise<number> {
   }
 }
 
+/**
+ * Time passes when a script says so: a job that ran by itself would speak in the middle of a step,
+ * or keep a hub drawn before the script made its games.
+ */
+function stopTheClock(nest: NestExpressApplication): void {
+  const scheduler = nest.get(SchedulerRegistry);
+  scheduler.getCronJobs().forEach((job) => void job.stop());
+  scheduler.getIntervals().forEach((name) => scheduler.deleteInterval(name));
+  // What each of these catches up on a few seconds after the start is a timer of its own.
+  nest.get(HubSnapshotService, { strict: false }).onApplicationShutdown();
+  nest.get(AnalyticsFinalizeService, { strict: false }).onApplicationShutdown();
+}
+
 /** The application as `main.ts` serves it. Only the object store is replaced. */
 async function bootApplication(): Promise<NestExpressApplication> {
   // Loaded once the environment is set: some modules read it as they are evaluated.
@@ -90,6 +103,9 @@ async function bootApplication(): Promise<NestExpressApplication> {
   setupGracefulShutdown({ app: nest });
   try {
     await nest.listen(0);
+    stopTheClock(nest);
+    // `config/webrtc.json` is not in the repository, and a session is not joined without relays.
+    nest.get(WebRTCService).applyConfig(JSON.parse(readFileSync(RELAYS, 'utf-8')), RELAYS);
   } catch (error) {
     // What failed is the start; closing what half started may fail too, and would hide it.
     await nest.close().catch(() => undefined);
@@ -97,19 +113,6 @@ async function bootApplication(): Promise<NestExpressApplication> {
   }
 
   return nest;
-}
-
-/**
- * Time passes when a script says so: a job that ran by itself would speak in the middle of a step,
- * or keep a hub drawn before the script made its games.
- */
-function stopTheClock(nest: NestExpressApplication): void {
-  const scheduler = nest.get(SchedulerRegistry);
-  scheduler.getCronJobs().forEach((job) => void job.stop());
-  scheduler.getIntervals().forEach((name) => scheduler.deleteInterval(name));
-  // What each of these catches up on a few seconds after the start is a timer of its own.
-  nest.get(HubSnapshotService, { strict: false }).onApplicationShutdown();
-  nest.get(AnalyticsFinalizeService, { strict: false }).onApplicationShutdown();
 }
 
 async function startTwinApp(): Promise<TwinApp> {
@@ -137,9 +140,6 @@ async function startTwinApp(): Promise<TwinApp> {
     await release();
     throw error;
   });
-  stopTheClock(nest);
-  // `config/webrtc.json` is not in the repository, and a session is not joined without relays.
-  nest.get(WebRTCService).applyConfig(JSON.parse(readFileSync(RELAYS, 'utf-8')), RELAYS);
 
   const prisma = nest.get(PrismaService);
   const jwt = nest.get(JwtService, { strict: false });
