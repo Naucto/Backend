@@ -30,9 +30,16 @@ export interface BlockedPeoplePage {
   limit: number;
 }
 
+/** The owner of a project adding somebody to it. */
+export interface Addition {
+  projectId: string;
+  ownerId: string;
+  memberId: string;
+}
+
 /**
- * The only writer of blocks, and it writes nothing else: the friendship stays, so the person
- * blocked keeps the other in their list and an unblock puts it back.
+ * The only writer of blocks, and it writes nothing else: the friendship and the projects of the two
+ * stay, so the person blocked sees no difference and an unblock has nothing to put back.
  */
 @Injectable()
 export class BlocksService {
@@ -93,9 +100,8 @@ export class BlocksService {
   }
 
   /**
-   * Blocking someone already blocked tells nobody a second time. It resolves once what hangs on the
-   * block is done, so whoever blocks reads it everywhere from then on. When a project could not be
-   * left it rejects, the block standing: asking again takes the other off those of whoever blocks.
+   * Blocking someone already blocked changes nothing and tells nobody a second time. It resolves
+   * once what hangs on the block is done, so whoever blocks reads it everywhere from then on.
    */
   async block(blockerId: string, blockedId: string): Promise<void> {
     if (blockerId === blockedId) {
@@ -119,17 +125,18 @@ export class BlocksService {
       return { isNew, lost: isNew && !(await this.isBlockedBack(tx, blockerId, blockedId)) };
     });
 
-    // First, and to its end: the other one sees somebody go offline before anything else changes.
     if (lost) {
       await this.eventEmitter.emitAsync(
         SIGHT_CHANGED,
         new SightChangedEvent(blockerId, blockedId, false),
       );
     }
-    await this.eventEmitter.emitAsync(
-      PERSON_BLOCKED,
-      new PersonBlockedEvent(blockerId, blockedId, isNew),
-    );
+    if (isNew) {
+      await this.eventEmitter.emitAsync(
+        PERSON_BLOCKED,
+        new PersonBlockedEvent(blockerId, blockedId),
+      );
+    }
   }
 
   /** Unblocking someone who is not blocked changes nothing either. */
@@ -142,6 +149,30 @@ export class BlocksService {
 
     if (regained) {
       this.eventEmitter.emit(SIGHT_CHANGED, new SightChangedEvent(blockerId, blockedId, true));
+    }
+  }
+
+  /**
+   * Keeps with the block, when the member blocked the owner, that they were added while it stood:
+   * `worksOn` leaves the project out for them. It goes with the block, so nothing has to undo it.
+   *
+   * Called in the transaction that adds them. The lock puts the whole addition before or after a
+   * block or an unblock made at the same moment.
+   */
+  async noteAddition(
+    tx: Prisma.TransactionClient,
+    { projectId, ownerId, memberId }: Addition,
+  ): Promise<void> {
+    await this.lockPair(tx, ownerId, memberId);
+    const block = await tx.userBlock.findUnique({
+      where: { blockerId_blockedId: { blockerId: memberId, blockedId: ownerId } },
+      select: { id: true },
+    });
+    if (block) {
+      await tx.userBlock.update({
+        where: { id: block.id },
+        data: { addedTo: { connect: { id: projectId } } },
+      });
     }
   }
 }

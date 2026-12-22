@@ -9,8 +9,13 @@ const mockPrisma = {
   user: { upsert: jest.fn() },
   friendship: { upsert: jest.fn() },
   friendRequest: { upsert: jest.fn() },
-  userBlock: { upsert: jest.fn() },
-  project: { findMany: jest.fn(), update: jest.fn() },
+  userBlock: { upsert: jest.fn(), update: jest.fn() },
+  gameSession: {
+    count: jest.fn(),
+    create: jest.fn(),
+    findFirst: jest.fn().mockResolvedValue(null),
+  },
+  project: { create: jest.fn(), findFirst: jest.fn(), findMany: jest.fn(), update: jest.fn() },
   $disconnect: jest.fn(),
 };
 
@@ -60,9 +65,12 @@ describe('seed:dev', () => {
     let nextId = 1;
     mockPrisma.user.upsert.mockImplementation(async () => ({ id: uuidOf(nextId++) }));
     mockPrisma.project.findMany.mockResolvedValue([]);
+    mockPrisma.project.findFirst.mockResolvedValue(null);
+    mockPrisma.project.create.mockImplementation(async ({ data }) => ({ id: `new ${data.name}` }));
 
     logged = jest.spyOn(console, 'log').mockImplementation(() => undefined);
     failed = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
@@ -100,11 +108,40 @@ describe('seed:dev', () => {
     ).toHaveLength(1);
   });
 
+  it('shares a draft with who alexis blocked from before that, and one from since, once', async () => {
+    const underTheBlock = (): unknown[] =>
+      mockPrisma.userBlock.update.mock.calls.map(([{ data }]) => data.addedTo.connect.id);
+
+    await runSeed();
+    const [[{ create: block }]] = mockPrisma.userBlock.upsert.mock.calls as [
+      [{ create: { blockerId: string; blockedId: string } }],
+    ];
+    expect(mockPrisma.project.create.mock.calls.map(([{ data }]) => data)).toMatchObject([
+      { name: 'Night Bus', userId: block.blockedId },
+      { name: 'Last Stop', userId: block.blockedId },
+    ]);
+    expect(underTheBlock()).toEqual(['new Last Stop']);
+    expect(mockPrisma.userBlock.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { blockerId_blockedId: block } }),
+    );
+
+    // Unblocked in between, or not: the draft is there, and goes under the block again.
+    jest.clearAllMocks();
+    mockPrisma.project.findFirst.mockImplementation(async ({ where }) => ({ id: where.name }));
+    await runSeed();
+    expect(mockPrisma.project.create).not.toHaveBeenCalled();
+    expect(underTheBlock()).toEqual(['Last Stop']);
+  });
+
+  it('says that there are no games yet when there are only those drafts', async () => {
+    await runSeed();
+
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining('no games yet'));
+  });
+
   it('gives a few games the disk their author chose, without dating them as edited', async () => {
     const updatedAt = new Date('2026-11-02T08:00:00Z');
-    mockPrisma.project.findMany.mockImplementation(async ({ where }: { where?: object }) =>
-      where ? [{ id: uuidOf(4), name: 'Duel', updatedAt }] : [],
-    );
+    mockPrisma.project.findMany.mockResolvedValue([{ id: uuidOf(4), name: 'Duel', updatedAt }]);
 
     await runSeed();
 

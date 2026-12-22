@@ -12,6 +12,7 @@ import { pngOf } from '../../../test/image-headers';
 import { draft, ProjectMocks, released } from '../../../test/project-mocks';
 import { uuidOf } from '../../../test/uuid';
 import { PROJECT_CHANGED, ProjectChangedEvent } from '../../common/domain-events';
+import { visibleTo } from '../../visibility/visible-to';
 import { worksOn } from '../../visibility/works-on';
 import { COVER_SHAPE_CODE, CoverShapeException, ProjectHiddenException } from './project.error';
 import { ProjectService } from './project.service';
@@ -29,6 +30,7 @@ describe('ProjectService', () => {
     notificationsMock,
     workSessionsMock,
     eventEmitterMock,
+    blocksMock,
   } = mocks;
 
   beforeEach(async () => {
@@ -170,10 +172,10 @@ describe('ProjectService', () => {
         (): Promise<unknown> => {
           prismaMock.user.findUnique.mockResolvedValueOnce({ id: uuidOf(2) });
           prismaMock.project.findUnique.mockResolvedValueOnce(draft);
-          prismaMock.project.update.mockResolvedValueOnce(draft);
+          txMock.project.update.mockResolvedValueOnce(draft);
           return service.addCollaborator(uuidOf(1), { userId: uuidOf(2) });
         },
-        (): jest.Mock => prismaMock.project.update,
+        (): jest.Mock => txMock.project.update,
       ],
       [
         'a project that lost a collaborator',
@@ -650,6 +652,31 @@ describe('ProjectService', () => {
     });
   });
 
+  describe('open', () => {
+    it('says whom of its creator and members the reader does not see', async () => {
+      const blocked = [{ id: uuidOf(2), username: 'user2', nickname: 'Two' }];
+      prismaMock.project.findUnique.mockResolvedValue({
+        ...draft,
+        userId: uuidOf(1),
+        collaborators: [{ id: uuidOf(2), username: 'user2' }],
+      });
+      prismaMock.user.findMany.mockResolvedValue(blocked);
+
+      await expect(service.open(draft.id, uuidOf(3))).resolves.toMatchObject({
+        id: draft.id,
+        blockedMembers: blocked,
+      });
+      expect(prismaMock.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            id: { in: [uuidOf(1), uuidOf(2)] },
+            NOT: visibleTo(uuidOf(3), 'person'),
+          },
+        }),
+      );
+    });
+  });
+
   describe('addCollaborator', () => {
     const addDto = { userId: uuidOf(2) };
 
@@ -659,7 +686,7 @@ describe('ProjectService', () => {
         ...draft,
         collaborators: [{ id: uuidOf(1) }, { id: uuidOf(3) }],
       });
-      prismaMock.project.update.mockResolvedValue(draft);
+      txMock.project.update.mockResolvedValue(draft);
 
       const result = await service.addCollaborator(uuidOf(1), addDto);
 
@@ -676,13 +703,18 @@ describe('ProjectService', () => {
         where: { id: addDto.userId },
         select: { id: true },
       });
-      expect(prismaMock.project.update).toHaveBeenCalledWith(
+      expect(txMock.project.update).toHaveBeenCalledWith(
         expect.objectContaining({
           data: {
             collaborators: { connect: { id: addDto.userId } },
           },
         }),
       );
+      expect(blocksMock.noteAddition).toHaveBeenCalledWith(txMock, {
+        projectId: draft.id,
+        ownerId: draft.userId,
+        memberId: addDto.userId,
+      });
       expect(result).toEqual(draft);
     });
 
@@ -828,76 +860,6 @@ describe('ProjectService', () => {
       await expect(service.removeCollaborator(uuidOf(1), removeDto)).rejects.toThrow(
         BadRequestException,
       );
-    });
-  });
-
-  describe('onPersonBlocked', () => {
-    const [blockerId, blockedId] = [uuidOf(1), uuidOf(2)];
-
-    beforeEach(() => {
-      prismaMock.user.findUnique.mockImplementation(({ where }: { where: { id: string } }) =>
-        Promise.resolve({ id: where.id }),
-      );
-      prismaMock.project.findMany.mockResolvedValue([
-        { id: uuidOf(11), userId: blockerId },
-        { id: uuidOf(12), userId: blockedId },
-      ]);
-      prismaMock.project.findUnique.mockImplementation(({ where }: { where: { id: string } }) =>
-        Promise.resolve({
-          ...draft,
-          id: where.id,
-          userId: where.id === uuidOf(11) ? blockerId : blockedId,
-          collaborators: [{ id: blockerId }, { id: blockedId }],
-        }),
-      );
-      prismaMock.project.update.mockResolvedValue(draft);
-    });
-
-    it('takes off each project whoever does not own it, and out of its live session', async () => {
-      await service.onPersonBlocked({ blockerId, blockedId, isNew: true });
-
-      expect(workSessionsMock.evict.mock.calls).toEqual([
-        [uuidOf(11), blockedId],
-        [uuidOf(12), blockerId],
-      ]);
-      expect(
-        prismaMock.project.update.mock.calls.map(([{ where, data }]) => [
-          where.id,
-          data.collaborators.disconnect.id,
-        ]),
-      ).toEqual([
-        [uuidOf(11), blockedId],
-        [uuidOf(12), blockerId],
-      ]);
-    });
-
-    it('goes on to the next project when one could not be left, then fails', async () => {
-      const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-      prismaMock.project.update.mockRejectedValueOnce(new Error('connection lost'));
-
-      await expect(
-        service.onPersonBlocked({ blockerId, blockedId, isNew: true }),
-      ).rejects.toMatchObject({ status: 500, cause: { message: 'connection lost' } });
-
-      expect(workSessionsMock.evict).toHaveBeenCalledWith(uuidOf(12), blockerId);
-      expect(logged).toHaveBeenCalledWith(
-        expect.stringContaining(uuidOf(11)),
-        expect.stringContaining('connection lost'),
-      );
-      logged.mockRestore();
-    });
-
-    it('takes for done a project left in the meantime', async () => {
-      prismaMock.project.findUnique.mockResolvedValueOnce({
-        ...draft,
-        userId: blockerId,
-        collaborators: [{ id: blockerId }],
-      });
-      prismaMock.project.findUnique.mockResolvedValueOnce(null);
-
-      await expect(
-        service.onPersonBlocked({ blockerId, blockedId, isNew: true }),
-      ).resolves.toBeUndefined();
     });
   });
 });

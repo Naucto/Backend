@@ -49,6 +49,7 @@ import {
 } from './dto/project-field-limits';
 import { ProjectHiddenDto } from './dto/project-hidden.dto';
 import {
+  OpenedProjectResponseDto,
   PaginatedProjectsResponseDto,
   ProjectExResponseDto,
   ProjectResponseDto,
@@ -202,13 +203,16 @@ export class ProjectController {
   @ApiResponse({
     status: 200,
     description: 'Project object',
-    type: ProjectExResponseDto,
+    type: OpenedProjectResponseDto,
   })
   @ApiResponse({ status: 404, description: 'Project not found' })
   @ApiResponse({ status: 500, description: 'Internal server error' })
   @ApiResponse({ status: 403, description: 'Invalid user or project ID' })
-  async findOne(@ProjectId() id: string): Promise<ProjectExResponseDto> {
-    return this.projectService.findOne(id);
+  async findOne(
+    @ProjectId() id: string,
+    @Req() req: RequestWithUser,
+  ): Promise<OpenedProjectResponseDto> {
+    return this.projectService.open(id, req.user.id);
   }
 
   @Put(':id')

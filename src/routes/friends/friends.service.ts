@@ -120,8 +120,7 @@ export class FriendsService {
 
   /** `BLOCKED` is what the user did themselves. One who was blocked reads what they would without. */
   async friendshipStatus(userId: string, otherId: string): Promise<FriendshipStatus> {
-    const blocked = await this.visibility.hiddenAmong([{ viewerId: userId, personId: otherId }]);
-    if (blocked.length > 0) {
+    if (await this.visibility.hasBlocked(userId, otherId)) {
       return 'BLOCKED';
     }
     if (await this.areFriends({ viewerId: userId, personId: otherId, sight: 'person' })) {

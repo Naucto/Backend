@@ -279,17 +279,6 @@ export class TwinWorld {
     }
   }
 
-  /**
-   * What would have to happen by itself for Bob to receive what a block gives them, where a block
-   * does more than hide Ana. Only away: blocked, the block does it.
-   */
-  async ordinarily(act: () => Promise<unknown>): Promise<void> {
-    if (this.mode === 'away') {
-      await act();
-      await this.settle();
-    }
-  }
-
   /** Two minutes pass: everyone's presence is derived again from the database. */
   async resync(): Promise<void> {
     // Later than the last time too, or whoever that one refreshed would still be fresh.

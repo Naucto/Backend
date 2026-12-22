@@ -31,6 +31,7 @@ import { RequestWithOptionalUser } from '../../auth/auth.types';
 import { ProjectCollaboratorGuard, ProjectCreatorGuard } from '../../auth/guards/project.guard';
 import { JwtStrategy } from '../../auth/strategies/jwt.strategy';
 import { PrismaService } from '../../prisma/prisma.service';
+import { BlocksService } from '../../visibility/blocks.service';
 import { VisibilityService } from '../../visibility/visibility.service';
 import { AnalyticsFactService } from '../analytics/analytics-fact.service';
 import { EdgeService } from '../s3/edge.service';
@@ -148,6 +149,7 @@ describe('project controllers', () => {
         HubService,
         ShareService,
         VisibilityService,
+        BlocksService,
         { provide: PrismaService, useValue: prisma },
         { provide: S3Service, useValue: s3 },
         { provide: EdgeService, useValue: edge },
@@ -415,7 +417,7 @@ describe('project controllers', () => {
 
     // A segment that starts as the id of the user's own project names no project at all.
     it.each([
-      ['get', `/projects/${OWN_PROJECT}.34e2`, 'findOne'],
+      ['get', `/projects/${OWN_PROJECT}.34e2`, 'open'],
       ['put', `/projects/${OWN_PROJECT}.34e2`, 'update'],
       ['delete', `/projects/${OWN_PROJECT}.34e2`, 'remove'],
       ['patch', `/projects/${OWN_PROJECT}.34e2/add-collaborator`, 'addCollaborator'],

@@ -274,7 +274,9 @@ const filesMatching = (pattern: RegExp): string[] =>
 
 /** Files of `src/` that reach the table of blocks. */
 export const filesNamingBlocks = (): string[] =>
-  filesMatching(/\buserBlock\b|\bblocksMade\b|\bblocksReceived\b|"UserBlock"/);
+  filesMatching(
+    /\buserBlock\b|\bblocksMade\b|\bblocksReceived\b|\baddedWhileBlocked\b|"UserBlock"/,
+  );
 
 const MEMBER_TEST = /\bcollaborators(:\s*\{\s*some\b|\??\.(some|find|includes)\()/;
 

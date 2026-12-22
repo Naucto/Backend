@@ -1,6 +1,7 @@
 import { Prisma, Project } from '@prisma/client';
 
 import { visibleTo, visibleToSql } from '../../visibility/visible-to';
+import { worksOn } from '../../visibility/works-on';
 import { DiskStyleDto } from './dto/disk-style.dto';
 
 // What a project says about its people, on public routes as well as private ones: the id
@@ -14,6 +15,13 @@ export const COLLABORATOR_SELECT = {
   id: true,
   username: true,
 };
+
+/** Told to whoever blocked them alone, by the name the web app calls them everywhere. */
+export const BLOCKED_MEMBER_SELECT = {
+  id: true,
+  username: true,
+  nickname: true,
+} satisfies Prisma.UserSelect;
 
 export const WITH_PEOPLE = {
   collaborators: { select: COLLABORATOR_SELECT },
@@ -53,6 +61,19 @@ export function publishedFor(viewerId: string | null): Prisma.ProjectWhereInput 
   return viewerId === null ? PUBLISHED : { ...PUBLISHED, creator: visibleTo(viewerId, 'person') };
 }
 
+/**
+ * `publishedFor`, for the lists of a profile. On their own, a reader also keeps the games they work
+ * on whoever made them, as everybody else is shown them there.
+ */
+export function publishedOnProfile(
+  viewerId: string | null,
+  profileId: string,
+): Prisma.ProjectWhereInput {
+  return viewerId === profileId
+    ? { ...PUBLISHED, OR: [{ creator: visibleTo(viewerId, 'person') }, worksOn(viewerId)] }
+    : publishedFor(viewerId);
+}
+
 /** The same test for a raw query, as a condition on "Project". */
 export function publishedForSql(viewerId: string | null): Prisma.Sql {
   return viewerId === null
@@ -88,6 +109,11 @@ export type ProjectLook = {
   clipUrl: string | null;
   disk: DiskStyleDto | null;
 };
+
+export type OpenedProject = ProjectEx &
+  ProjectLook & {
+    blockedMembers: Prisma.UserGetPayload<{ select: typeof BLOCKED_MEMBER_SELECT }>[];
+  };
 
 export type ReleaseProject = ProjectEx &
   ProjectLook & {

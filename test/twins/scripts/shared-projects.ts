@@ -1,9 +1,9 @@
-import { ProjectService } from '../../../src/routes/project/project.service';
 import { TwinScript } from '../twin-world';
 
 /**
- * Bob and Ana work on a game of each and on one of Cleo's, all of them open. What Bob is told is
- * what Ana taking them off theirs gives, and they stay where a third person put them.
+ * Bob and Ana work on a game of each and on one of Cleo's, all of them open in both their editors.
+ * The block takes nobody off and moves no room: Ana goes on working there with every tab of the
+ * friends page closed, as somebody shown offline may.
  */
 export const script: TwinScript = {
   async play(world) {
@@ -21,8 +21,25 @@ export const script: TwinScript = {
         await bob.get(`/projects/releases/${game}`);
         await bob.get(`/work-sessions/info/${game}`);
       }
-      await bob.get(`/users/public/${ana.id}/collaborations`);
+      for (const { id } of [ana, bob, cleo]) {
+        await bob.get(`/users/public/${id}/collaborations`);
+        await bob.get(`/users/public/${id}/published-games`);
+      }
       await bob.get('/presence/friends');
+    };
+    /** Each in turn, for the answers to say who is there and in which room. */
+    const work = async (): Promise<void> => {
+      for (const game of games) {
+        await ana.post(`/work-sessions/leave/${game}`);
+        await bob.get(`/work-sessions/info/${game}`);
+        await ana.get(`/projects/${game}`);
+        await ana.post(`/work-sessions/join/${game}`);
+        await ana.patch(`/projects/${game}/disk`, { disk: { color: '#10d275', finish: 'gold' } });
+        await bob.post(`/work-sessions/join/${game}`);
+        await bob.put(`/projects/${game}`, { name: 'Renamed', shortDesc: 'By Bob' });
+        await bob.post(`/work-sessions/leave/${game}`);
+        await bob.post(`/work-sessions/join/${game}`);
+      }
     };
 
     await bob.connect();
@@ -38,21 +55,21 @@ export const script: TwinScript = {
     await look();
 
     await world.hide();
-    await world.ordinarily(async () => {
-      await ana.delete(`/projects/${anas}/remove-collaborator`, { userId: bob.id });
-      // No route lets a member leave.
-      await world.service(ProjectService).removeCollaborator(bobs, { userId: ana.id });
-    });
     await look();
-    for (const game of games) {
-      await bob.post(`/work-sessions/join/${game}`);
-      await bob.post(`/work-sessions/leave/${game}`);
-    }
+    await work();
+    await world.resync();
     await look();
 
-    // Nobody is put back. What Ana is building is looked up again first: it was left as it stood.
-    await world.resync();
     await world.reveal();
+    await look();
+    await world.hide();
+    await look();
+
+    // Off and on again, by either owner.
+    await ana.delete(`/projects/${anas}/remove-collaborator`, { userId: bob.id });
+    await ana.patch(`/projects/${anas}/add-collaborator`, { userId: bob.id });
+    await bob.delete(`/projects/${bobs}/remove-collaborator`, { userId: ana.id });
+    await bob.patch(`/projects/${bobs}/add-collaborator`, { userId: ana.id });
     await look();
     // A tab opens on the bell.
     await bob.connect();
