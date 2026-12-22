@@ -7,6 +7,7 @@ import { uuidOf } from '../../../test/uuid';
 import { FRIENDSHIP_CHANGED, FriendshipChangedEvent } from '../../common/domain-events';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { VisibilityService } from '../../visibility/visibility.service';
 import { UserService } from '../user/user.service';
 import { FriendsService } from './friends.service';
 
@@ -36,6 +37,7 @@ describe('FriendsService', () => {
   const userService = { findIdByFriendCode: jest.fn() };
   const notificationsService = { notifyBestEffort: jest.fn() };
   const eventEmitter = { emit: jest.fn() };
+  const visibility = { visibleAmong: jest.fn() };
 
   beforeEach(async () => {
     jest.resetAllMocks();
@@ -43,6 +45,9 @@ describe('FriendsService', () => {
       cb({ friendship, friendRequest }),
     );
     friendship.findMany.mockResolvedValue([]);
+    visibility.visibleAmong.mockImplementation(
+      async (_viewer: string, ids: string[]) => new Set(ids),
+    );
     notificationsService.notifyBestEffort.mockResolvedValue({});
 
     const module = await Test.createTestingModule({
@@ -55,6 +60,7 @@ describe('FriendsService', () => {
         { provide: UserService, useValue: userService },
         { provide: NotificationsService, useValue: notificationsService },
         { provide: EventEmitter2, useValue: eventEmitter },
+        { provide: VisibilityService, useValue: visibility },
       ],
     }).compile();
 
@@ -65,10 +71,14 @@ describe('FriendsService', () => {
     it('looks the pair up in canonical order', async () => {
       friendship.findUnique.mockResolvedValue({ id: uuidOf(9) });
 
-      await expect(service.areFriends(uuidOf(5), uuidOf(2))).resolves.toBe(true);
+      await expect(
+        service.areFriends({ viewerId: uuidOf(5), personId: uuidOf(2), sight: 'person' }),
+      ).resolves.toBe(true);
       expect(friendship.findUnique).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { userAId_userBId: { userAId: uuidOf(2), userBId: uuidOf(5) } },
+          where: expect.objectContaining({
+            userAId_userBId: { userAId: uuidOf(2), userBId: uuidOf(5) },
+          }),
         }),
       );
     });
@@ -78,17 +88,21 @@ describe('FriendsService', () => {
       const higher = '00000000-0000-4000-8000-0000000000a0';
       friendship.findUnique.mockResolvedValue(null);
 
-      await service.areFriends(higher, lower);
+      await service.areFriends({ viewerId: higher, personId: lower, sight: 'person' });
 
       expect(friendship.findUnique).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { userAId_userBId: { userAId: lower, userBId: higher } },
+          where: expect.objectContaining({
+            userAId_userBId: { userAId: lower, userBId: higher },
+          }),
         }),
       );
     });
 
     it('is false for the same user without querying', async () => {
-      await expect(service.areFriends(uuidOf(1), uuidOf(1))).resolves.toBe(false);
+      await expect(
+        service.areFriends({ viewerId: uuidOf(1), personId: uuidOf(1), sight: 'person' }),
+      ).resolves.toBe(false);
       expect(friendship.findUnique).not.toHaveBeenCalled();
     });
   });

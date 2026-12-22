@@ -38,6 +38,8 @@ export const USER_RELATION_FATES: Record<UserRelation, 'deleted' | 'unlinked' | 
     friendsReceived: 'deleted',
     sentRequests: 'deleted',
     receivedRequests: 'deleted',
+    blocksMade: 'deleted',
+    blocksReceived: 'deleted',
     refreshTokens: 'deleted',
     emailTokens: 'deleted',
     notifications: 'deleted',
@@ -177,6 +179,9 @@ export class AccountDeletionService {
       });
       await tx.friendRequest.deleteMany({
         where: { OR: [{ fromId: userId }, { toId: userId }] },
+      });
+      await tx.userBlock.deleteMany({
+        where: { OR: [{ blockerId: userId }, { blockedId: userId }] },
       });
       await tx.notification.deleteMany({ where: { userId } });
       await tx.feedbackPrompt.deleteMany({ where: { userId } });

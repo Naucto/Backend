@@ -436,7 +436,7 @@ describe('HubFeedService', () => {
 
       await service.feed(ME, NOW);
 
-      expect(friendsService.friendIdsOf).toHaveBeenCalledWith(ME);
+      expect(friendsService.friendIdsOf).toHaveBeenCalledWith(ME, 'activity');
       expect(prisma.analyticsUserDaily.groupBy).toHaveBeenCalledWith(
         expect.objectContaining({
           by: ['releaseId', 'userId'],

@@ -36,6 +36,7 @@ describe('AccountDeletionService', () => {
     emailToken: { deleteMany: jest.fn() },
     friendship: { deleteMany: jest.fn(), findMany: jest.fn() },
     friendRequest: { deleteMany: jest.fn() },
+    userBlock: { deleteMany: jest.fn() },
     notification: { deleteMany: jest.fn() },
     feedbackPrompt: { deleteMany: jest.fn() },
     collection: { deleteMany: jest.fn() },

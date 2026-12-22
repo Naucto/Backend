@@ -11,12 +11,8 @@
  */
 import 'dotenv/config';
 
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-
 import { PrismaPg } from '@prisma/adapter-pg';
 import { AnalyticsLiveState, Prisma, PrismaClient } from '@prisma/client';
-import { Client } from 'pg';
 
 import { PresenceService } from '../src/presence/presence.service';
 import { databaseUrl } from '../src/prisma/database-url';
@@ -41,10 +37,9 @@ import { lockPurgeGate, lockVisitors } from '../src/routes/analytics/identity-lo
 import { PublishedReleasesService } from '../src/routes/analytics/published-releases.service';
 import { FeaturesService } from '../src/routes/features/features.service';
 import { MultiplayerAccountingService } from '../src/routes/multiplayer/multiplayer-accounting.service';
-import { assertLocalDatabase } from './local-database';
+import { createScratchDatabase, emptyTables } from './local-database';
 
 const SCRATCH = 'naucto_analytics_acceptance';
-const MIGRATIONS = join(__dirname, 'migrations');
 
 interface Services {
   tally: AnalyticsTallyService;
@@ -127,24 +122,10 @@ async function main(): Promise<void> {
   if (!base) {
     throw new ReferenceError('Set DATABASE_URL, or POSTGRES_* in .env');
   }
-  assertLocalDatabase(base, 'analytics:acceptance');
-  const scratchUrl = Object.assign(new URL(base), { pathname: `/${SCRATCH}` }).toString();
+  const scratch = await createScratchDatabase(base, SCRATCH, 'analytics:acceptance');
 
-  const admin = new Client({ connectionString: base });
-  await admin.connect();
-  await admin.query(`DROP DATABASE IF EXISTS ${SCRATCH} WITH (FORCE)`);
-  await admin.query(`CREATE DATABASE ${SCRATCH}`);
-  const scratch = new Client({ connectionString: scratchUrl });
-  await scratch.connect();
-  for (const migration of readdirSync(MIGRATIONS)
-    .filter((name) => /^\d/.test(name))
-    .sort()) {
-    await scratch.query(readFileSync(join(MIGRATIONS, migration, 'migration.sql'), 'utf-8'));
-  }
-  await scratch.end();
-
-  const one = new PrismaClient({ adapter: new PrismaPg({ connectionString: scratchUrl }) });
-  const two = new PrismaClient({ adapter: new PrismaPg({ connectionString: scratchUrl }) });
+  const one = new PrismaClient({ adapter: new PrismaPg({ connectionString: scratch.url }) });
+  const two = new PrismaClient({ adapter: new PrismaPg({ connectionString: scratch.url }) });
   const asService = (client: PrismaClient): PrismaService => client as unknown as PrismaService;
   const features = { features: { monetization: false, analytics: true } } as FeaturesService;
   const geo = { countryOf: () => 'FR' } as unknown as GeoIpService;
@@ -177,14 +158,6 @@ async function main(): Promise<void> {
   const a = services(one);
   const b = services(two);
 
-  const reset = async (): Promise<void> => {
-    const tables = await one.$queryRaw<{ name: string }[]>`
-      SELECT tablename AS name FROM pg_tables
-      WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;
-    await one.$executeRawUnsafe(
-      `TRUNCATE ${tables.map((table) => `"${table.name}"`).join(', ')} RESTART IDENTITY CASCADE`,
-    );
-  };
   const user = async (name: string): Promise<string> =>
     (await one.user.create({ data: { email: `${name}@test.invalid`, username: name } })).id;
   const release = async (owner: string): Promise<string> =>
@@ -885,7 +858,7 @@ async function main(): Promise<void> {
 
   for (const [name, scenario] of scenarios) {
     currentScenario = name;
-    await reset();
+    await emptyTables(one);
     try {
       await scenario();
     } catch (error) {
@@ -895,8 +868,7 @@ async function main(): Promise<void> {
 
   await one.$disconnect();
   await two.$disconnect();
-  await admin.query(`DROP DATABASE IF EXISTS ${SCRATCH} WITH (FORCE)`);
-  await admin.end();
+  await scratch.drop();
 
   const failed = checks.filter((check) => !check.ok);
   for (const [name] of scenarios) {

@@ -9,11 +9,14 @@ import {
   FriendshipChangedEvent,
   PROJECT_CHANGED,
   ProjectChangedEvent,
+  SIGHT_CHANGED,
+  SightChangedEvent,
 } from '../common/domain-events';
 import { PrismaService } from '../prisma/prisma.service';
 import { FriendsService } from '../routes/friends/friends.service';
 import { MultiplayerService } from '../routes/multiplayer/multiplayer.service';
 import { PUBLISHED } from '../routes/project/project-select';
+import { VisibilityService } from '../visibility/visibility.service';
 import { PresenceServerMessage } from './dto/presence-message.dto';
 import {
   CLIENT_PRESENCE_KINDS,
@@ -62,6 +65,7 @@ export class PresenceService implements PresenceSocketHandler {
     private readonly prisma: PrismaService,
     private readonly friendsService: FriendsService,
     private readonly multiplayerService: MultiplayerService,
+    private readonly visibility: VisibilityService,
   ) {}
 
   // Where a message for one user is delivered; nothing is sent until this is set.
@@ -129,12 +133,20 @@ export class PresenceService implements PresenceSocketHandler {
 
   @OnEvent(FRIENDSHIP_CHANGED)
   async onFriendshipChanged({ userId, otherId }: FriendshipChangedEvent): Promise<void> {
-    const friends = await this.friendsService.areFriends(userId, otherId);
+    const friends = await this.friendsService.areFriends({
+      viewerId: userId,
+      personId: otherId,
+      sight: 'activity',
+    });
 
     for (const [viewerId, subjectId] of [
       [userId, otherId],
       [otherId, userId],
     ] as const) {
+      // Someone who blocked the other hears nothing of them, not even that they are offline.
+      if (!(await this.visibility.canSee({ viewerId, personId: subjectId, sight: 'person' }))) {
+        continue;
+      }
       const state = this.get(subjectId);
       this.fanOut(
         viewerId,
@@ -142,6 +154,37 @@ export class PresenceService implements PresenceSocketHandler {
           ? { type: 'presence:changed', payload: state }
           : { type: 'presence:offline', payload: { userId: subjectId } },
       );
+    }
+  }
+
+  /**
+   * A block between two friends reads as the other one closing their last tab, and its end as them
+   * coming back. Whoever was not seen online is not said to have left: that message would tell.
+   */
+  @OnEvent(SIGHT_CHANGED)
+  async onSightChanged({ blockerId, blockedId, visible }: SightChangedEvent): Promise<void> {
+    const pairs = [
+      { viewerId: blockedId, subjectId: blockerId },
+      { viewerId: blockerId, subjectId: blockedId },
+    ].map((pair) => ({ ...pair, wasOnline: this.get(pair.subjectId) !== null }));
+
+    // Asked for the one blocked, whose friends a block leaves as they were.
+    const friends = await this.friendsService.areFriends({
+      viewerId: blockedId,
+      personId: blockerId,
+      sight: 'person',
+    });
+    if (!friends) {
+      return;
+    }
+
+    for (const { viewerId, subjectId, wasOnline } of pairs) {
+      const state = this.get(subjectId);
+      if (visible && state) {
+        this.fanOut(viewerId, { type: 'presence:changed', payload: state });
+      } else if (!visible && wasOnline) {
+        this.fanOut(viewerId, { type: 'presence:offline', payload: { userId: subjectId } });
+      }
     }
   }
 
@@ -192,7 +235,7 @@ export class PresenceService implements PresenceSocketHandler {
   }
 
   async friendsPresence(userId: string): Promise<PresenceState[]> {
-    const friendIds = await this.friendsService.friendIdsOf(userId);
+    const friendIds = await this.friendsService.friendIdsOf(userId, 'activity');
 
     return friendIds.map((friendId) => this.get(friendId)).filter((state) => state !== null);
   }
@@ -203,7 +246,8 @@ export class PresenceService implements PresenceSocketHandler {
     // A stranger gets the answer an offline user gives, so the route does not tell who is online.
     if (
       state === null ||
-      (viewerId !== userId && !(await this.friendsService.areFriends(viewerId, userId)))
+      (viewerId !== userId &&
+        !(await this.friendsService.areFriends({ viewerId, personId: userId, sight: 'activity' })))
     ) {
       throw new NotFoundException('User is offline');
     }
@@ -363,7 +407,7 @@ export class PresenceService implements PresenceSocketHandler {
 
   private async onlineFriendIds(userId: string): Promise<string[]> {
     try {
-      const friendIds = await this.friendsService.friendIdsOf(userId);
+      const friendIds = await this.friendsService.friendIdsOf(userId, 'activity');
       return friendIds.filter((id) => this.entries.has(id));
     } catch (error) {
       this.logger.warn(`Failed to resolve friends of user ${userId}: ${error}`);

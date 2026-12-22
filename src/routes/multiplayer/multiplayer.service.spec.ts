@@ -621,7 +621,7 @@ describe('MultiplayerService', () => {
 
       friendsService.friendIdsOf.mockResolvedValueOnce([uuidOf(1)]);
       await expect(service.list(uuidOf(1), uuidOf(2))).resolves.toHaveLength(1);
-      expect(friendsService.friendIdsOf).toHaveBeenCalledWith(uuidOf(2));
+      expect(friendsService.friendIdsOf).toHaveBeenCalledWith(uuidOf(2), 'activity');
     });
 
     it("lists a FRIENDS_ONLY session to a member who is not the host's friend", async () => {
@@ -1058,7 +1058,11 @@ describe('MultiplayerService', () => {
 
       await service.invite('session-uuid', uuidOf(1), uuidOf(42));
 
-      expect(friendsService.areFriends).toHaveBeenCalledWith(uuidOf(1), uuidOf(42));
+      expect(friendsService.areFriends).toHaveBeenCalledWith({
+        viewerId: uuidOf(1),
+        personId: uuidOf(42),
+        sight: 'person',
+      });
       expect(notificationsService.createNotification).toHaveBeenCalledWith(
         expect.objectContaining({
           userId: uuidOf(42),
