@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  InternalServerErrorException,
   Logger,
   NotFoundException,
   UnprocessableEntityException,
@@ -622,28 +623,40 @@ export class ProjectService {
   /**
    * A block takes each of the two off the projects of the other, and an unblock puts nobody back.
    * The project of a third person is theirs to run: both stay on it.
+   *
+   * Asked again, it goes through the projects of whoever blocks alone: the other may have added them
+   * to one since, and would see them vanish from it. A failure reaches whoever blocks, who would
+   * otherwise believe the other is off their projects.
    */
-  @OnEvent(PERSON_BLOCKED)
-  async onPersonBlocked({ blockerId, blockedId }: PersonBlockedEvent): Promise<void> {
+  @OnEvent(PERSON_BLOCKED, { suppressErrors: false })
+  async onPersonBlocked({ blockerId, blockedId, isNew }: PersonBlockedEvent): Promise<void> {
+    const theirs = { userId: blockerId, collaborators: { some: { id: blockedId } } };
+    const others = { userId: blockedId, collaborators: { some: { id: blockerId } } };
     const shared = await this.prisma.project.findMany({
-      where: {
-        OR: [
-          { userId: blockerId, collaborators: { some: { id: blockedId } } },
-          { userId: blockedId, collaborators: { some: { id: blockerId } } },
-        ],
-      },
+      where: isNew ? { OR: [theirs, others] } : theirs,
       select: { id: true, userId: true },
     });
 
+    const failures: unknown[] = [];
     for (const { id, userId: ownerId } of shared) {
       const leaverId = ownerId === blockerId ? blockedId : blockerId;
       await this.removeCollaborator(id, { userId: leaverId }).catch((error: unknown) => {
-        // The block stands, and the projects after this one still have to be left.
-        this.logger.error(
-          `Could not take user ${leaverId} off project ${id} after a block`,
-          error instanceof Error ? error.stack : undefined,
-        );
+        // Taken off, or the project deleted, since it was read: there is nothing left to do.
+        if (!(error instanceof BadRequestException || error instanceof NotFoundException)) {
+          this.logger.error(
+            `Could not take user ${leaverId} off project ${id} after a block`,
+            error instanceof Error ? error.stack : undefined,
+          );
+          failures.push(error);
+        }
       });
+    }
+
+    if (failures.length > 0) {
+      throw new InternalServerErrorException(
+        'They are blocked, but not every project you share could be left. Try again',
+        { cause: failures[0] },
+      );
     }
   }
 }

@@ -854,7 +854,7 @@ describe('ProjectService', () => {
     });
 
     it('takes off each project whoever does not own it, and out of its live session', async () => {
-      await service.onPersonBlocked({ blockerId, blockedId });
+      await service.onPersonBlocked({ blockerId, blockedId, isNew: true });
 
       expect(workSessionsMock.evict.mock.calls).toEqual([
         [uuidOf(11), blockedId],
@@ -871,18 +871,33 @@ describe('ProjectService', () => {
       ]);
     });
 
-    it('goes on to the next project when one could not be left, and says so', async () => {
+    it('goes on to the next project when one could not be left, then fails', async () => {
       const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       prismaMock.project.update.mockRejectedValueOnce(new Error('connection lost'));
 
-      await service.onPersonBlocked({ blockerId, blockedId });
+      await expect(
+        service.onPersonBlocked({ blockerId, blockedId, isNew: true }),
+      ).rejects.toMatchObject({ status: 500, cause: { message: 'connection lost' } });
 
+      expect(workSessionsMock.evict).toHaveBeenCalledWith(uuidOf(12), blockerId);
       expect(logged).toHaveBeenCalledWith(
         expect.stringContaining(uuidOf(11)),
         expect.stringContaining('connection lost'),
       );
-      expect(workSessionsMock.evict).toHaveBeenCalledWith(uuidOf(12), blockerId);
       logged.mockRestore();
+    });
+
+    it('takes for done a project left in the meantime', async () => {
+      prismaMock.project.findUnique.mockResolvedValueOnce({
+        ...draft,
+        userId: blockerId,
+        collaborators: [{ id: blockerId }],
+      });
+      prismaMock.project.findUnique.mockResolvedValueOnce(null);
+
+      await expect(
+        service.onPersonBlocked({ blockerId, blockedId, isNew: true }),
+      ).resolves.toBeUndefined();
     });
   });
 });

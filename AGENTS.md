@@ -460,7 +460,7 @@ another (`UserBlock`), and whoever is blocked must not be able to tell.
   offline if they saw them online, and nothing otherwise; unblocking, that they are back
   (`SIGHT_CHANGED`). `FRIENDSHIP_CHANGED` is not for that.
   `SIGHT_CHANGED` is silent when the other side blocks too: what a block does to the data hangs on
-  `PERSON_BLOCKED`, sent for every new one, or blocking back would tell someone they were blocked.
+  `PERSON_BLOCKED`, sent for every one, or blocking back would tell someone they were blocked.
 - **Games and collections** are lists of the people who made them: `publishedFor(viewerId)`
   (`publishedForSql` in a raw query, `src/routes/project/project-select.ts`) is "on the hub" for one
   reader, without the games of a creator they do not see. A game stays when the person only works on
@@ -470,14 +470,17 @@ another (`UserBlock`), and whoever is blocked must not be able to tell.
   collection of theirs) keeps its row and shows again after an unblock.
 - **The routes** (`src/routes/blocks/`) act on the caller's own blocks and read no other: `GET /blocks`
   lists them by page, `PUT` and `DELETE /blocks/:userId` block and unblock, and answer 204 when
-  there was nothing to change. `PUT` answers once all that hangs on the block is done, and is
-  throttled: each block and its end reach the other as someone going offline and coming back.
-  `GET /users/:id/friendship` says `BLOCKED` to whoever blocked, over any friendship or request, and
-  what it always said to the other. No other answer says that there is a block.
+  there was nothing to change. `PUT` answers once the projects below are left, or fails with the
+  block standing, and asking again takes the other off those of whoever blocks. It is throttled: each block and its end reach
+  the other as someone going offline and coming back. `GET /users/:id/friendship` says `BLOCKED` to
+  whoever blocked, over any friendship or request, and what it always said to the other. That, the
+  list and the 409 of a friend request to someone they blocked are the only answers that say there
+  is a block, and none of them goes to the person blocked.
 - **A block ends the projects the two share** (`ProjectService.onPersonBlocked`): each leaves those
   the other owns, through `removeCollaborator`, so the live session evicts them and the one taken
   off hears of it as of any removal. The project of a third person keeps both. An unblock puts
-  nobody back.
+  nobody back. A block asked again goes through the projects of whoever blocks alone, since the
+  other may have added them to one since (`isNew` of the event).
 - **The twin runs** (`test/twins/`) prove that nobody can tell, on a real Postgres. A script says
   what Bob does. It is played with Ana having blocked Bob, then with Ana merely away, and all that
   Bob received has to be equal; then with Ana in plain sight, where it has to differ, or the script

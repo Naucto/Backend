@@ -93,8 +93,10 @@ export class BlocksService {
   }
 
   /**
-   * Blocking someone already blocked changes nothing, and tells nobody a second time. It resolves
-   * once what hangs on the block is done, so whoever blocks reads it everywhere from then on.
+   * Blocking someone already blocked tells nobody a second time. It resolves once what hangs on the
+   * block is done, so whoever blocks reads it everywhere from then on. When a project
+   * could not be left it rejects, the block standing: asking again takes the other off those of
+   * whoever blocks.
    */
   async block(blockerId: string, blockedId: string): Promise<void> {
     if (blockerId === blockedId) {
@@ -125,12 +127,10 @@ export class BlocksService {
         new SightChangedEvent(blockerId, blockedId, false),
       );
     }
-    if (isNew) {
-      await this.eventEmitter.emitAsync(
-        PERSON_BLOCKED,
-        new PersonBlockedEvent(blockerId, blockedId),
-      );
-    }
+    await this.eventEmitter.emitAsync(
+      PERSON_BLOCKED,
+      new PersonBlockedEvent(blockerId, blockedId, isNew),
+    );
   }
 
   /** Unblocking someone who is not blocked changes nothing either. */

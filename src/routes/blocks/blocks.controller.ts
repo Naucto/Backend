@@ -59,6 +59,11 @@ export class BlocksController {
   @ApiResponse({ status: HttpStatus.BAD_REQUEST, description: 'The caller themselves' })
   @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'No such account, or a deleted one' })
   @ApiResponse({ status: HttpStatus.TOO_MANY_REQUESTS, description: 'Too many blocks in a minute' })
+  @ApiResponse({
+    status: HttpStatus.INTERNAL_SERVER_ERROR,
+    description:
+      'Blocked, but a project was not left: asking again takes them off those of the caller',
+  })
   async block(
     @Req() req: RequestWithUser,
     @Param('userId', ParseIdPipe) userId: string,

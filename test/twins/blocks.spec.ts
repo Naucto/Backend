@@ -3,6 +3,7 @@ import request from 'supertest';
 
 import { FriendsService } from '../../src/routes/friends/friends.service';
 import { HubService } from '../../src/routes/project/hub.service';
+import { ProjectService } from '../../src/routes/project/project.service';
 import { AccountDeletionService } from '../../src/routes/user/account-deletion.service';
 import { visibleTo, visibleToSql } from '../../src/visibility/visible-to';
 import { describeWithDatabase, useTwinApp } from './twin-app';
@@ -615,6 +616,28 @@ describeWithDatabase('a block', () => {
       expect(await membersOf(bobs)).toEqual(['bob', 'cleo']);
     });
 
+    it('says when someone could not be taken off, and does it when asked again', async () => {
+      jest
+        .spyOn(world.service(ProjectService), 'removeCollaborator')
+        .mockRejectedValueOnce(new Error('connection lost'));
+
+      expect((await ana.put(`/blocks/${bob.id}`)).status).toBe(500);
+      expect((await ana.get('/blocks')).body).toMatchObject({ total: 1 });
+
+      await world.block(ana, bob);
+      expect(await membersOf(anas)).toEqual(['ana', 'cleo']);
+      expect(await bellOf(bob)).toEqual(['COLLABORATOR_REMOVED']);
+    });
+
+    it('leaves whoever blocked where the other added them since, however often they ask', async () => {
+      await world.hide();
+      await bob.patch(`/projects/${bobs}/add-collaborator`, { userId: ana.id });
+
+      await world.block(ana, bob);
+
+      expect(await membersOf(bobs)).toEqual(['ana', 'bob', 'cleo']);
+    });
+
     it('goes for who was added since, once the other blocks back', async () => {
       await world.hide();
       await bob.patch(`/projects/${bobs}/add-collaborator`, { userId: ana.id });
@@ -1039,7 +1062,6 @@ describeWithDatabase('a block', () => {
         .deleteAccount(world[who].id, true, { by: 'admin' });
 
       expect(await world.prisma.userBlock.count()).toBe(0);
-      expect((await cleo.get('/blocks')).body).toMatchObject({ total: 0 });
     },
   );
 
