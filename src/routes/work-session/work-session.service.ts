@@ -166,10 +166,13 @@ export class WorkSessionService {
     }
   }
 
-  /** Takes an account that may no longer join any out of every work session it sits in. */
-  async kickEverywhere(userId: string): Promise<void> {
+  /**
+   * Evicts an account that may no longer join any work session. Read from the projects it can open
+   * and not from who is present: a tab that closes marks the account absent while another stays.
+   */
+  async evictEverywhere(userId: string): Promise<void> {
     const sessions = await this.prismaService.workSession.findMany({
-      where: { users: { some: { id: userId } } },
+      where: { project: { collaborators: { some: { id: userId } } } },
       select: { projectId: true },
     });
     for (const { projectId } of sessions) {
@@ -205,6 +208,10 @@ export class WorkSessionService {
     await this.kick(projectId, user.id);
   }
 
+  /**
+   * Who is in the session, never the id of its room: `join` alone gives it, since it is what keeps
+   * out an account that may still read the project, a suspended one.
+   */
   async getInfo(projectId: string): Promise<FetchWorkSessionDto> {
     const workSession = await this.prismaService.workSession.findFirst({
       where: { projectId },
@@ -220,7 +227,6 @@ export class WorkSessionService {
       hostId: workSession.hostId,
       project: workSession.projectId,
       startedAt: workSession.startedAt,
-      roomId: workSession.roomId,
     };
   }
 }

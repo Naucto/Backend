@@ -62,18 +62,18 @@ describe('WorkSessionService', () => {
     service = module.get<WorkSessionService>(WorkSessionService);
   });
 
-  describe('kickEverywhere', () => {
-    it('takes the account out of each work session it sits in', async () => {
+  describe('evictEverywhere', () => {
+    it('evicts the account from the session of each project it can open, present in it or not', async () => {
       prismaMock.workSession.findMany.mockResolvedValue([
         { projectId: uuidOf(5) },
         { projectId: uuidOf(8) },
       ]);
       const evict = jest.spyOn(service, 'evict').mockResolvedValue(undefined);
 
-      await service.kickEverywhere(uuidOf(7));
+      await service.evictEverywhere(uuidOf(7));
 
       expect(prismaMock.workSession.findMany).toHaveBeenCalledWith({
-        where: { users: { some: { id: uuidOf(7) } } },
+        where: { project: { collaborators: { some: { id: uuidOf(7) } } } },
         select: { projectId: true },
       });
       expect(evict.mock.calls).toEqual([
@@ -188,7 +188,7 @@ describe('WorkSessionService', () => {
   });
 
   describe('getInfo', () => {
-    it('reports who is in the session of a project', async () => {
+    it('reports who is in the session of a project, and not its room', async () => {
       const startedAt = new Date();
       prismaMock.workSession.findFirst.mockResolvedValueOnce({
         id: uuidOf(1),
@@ -204,7 +204,6 @@ describe('WorkSessionService', () => {
         hostId: uuidOf(3),
         project: uuidOf(5),
         startedAt,
-        roomId: 'room-uuid',
       });
     });
 
