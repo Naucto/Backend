@@ -85,6 +85,23 @@ function stopTheClock(nest: NestExpressApplication): void {
   nest.get(AnalyticsFinalizeService, { strict: false }).onApplicationShutdown();
 }
 
+/**
+ * Postgres measures its tables when it likes, and may then read them another way: rows no query
+ * puts in order, the people of a game for one, change places in the middle of a script.
+ */
+async function stopTheUpkeep(prisma: PrismaService): Promise<void> {
+  await prisma.$executeRaw`
+    DO $$
+    DECLARE one regclass;
+    BEGIN
+      FOR one IN SELECT oid FROM pg_class
+        WHERE relkind = 'r' AND relnamespace = current_schema()::regnamespace
+      LOOP
+        EXECUTE format('ALTER TABLE %s SET (autovacuum_enabled = false)', one);
+      END LOOP;
+    END $$`;
+}
+
 /** The application as `main.ts` serves it. Only the object store is replaced. */
 async function bootApplication(): Promise<NestExpressApplication> {
   // Loaded once the environment is set: some modules read it as they are evaluated.
@@ -142,6 +159,7 @@ async function startTwinApp(): Promise<TwinApp> {
   });
 
   const prisma = nest.get(PrismaService);
+  await stopTheUpkeep(prisma);
   const jwt = nest.get(JwtService, { strict: false });
 
   return {
