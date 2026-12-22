@@ -58,17 +58,22 @@ export class PublicUserProfileDto {
   })
   createdAt!: Date;
 
-  @ApiPropertyOptional({ description: 'Published games this person owns', example: 7 })
+  @ApiPropertyOptional({
+    description:
+      'Published games this person owns, of those the reader is shown: none when the reader ' +
+      'blocked them',
+    example: 7,
+  })
   gameCount?: number;
 
   @ApiPropertyOptional({
-    description: 'Total plays across their published games',
+    description: 'Total plays across the games counted',
     example: 12400,
   })
   totalPlays?: number;
 
   @ApiPropertyOptional({
-    description: 'Total likes across their published games',
+    description: 'Total likes across the games counted',
     example: 318,
   })
   totalLikes?: number;

@@ -464,19 +464,19 @@ another (`UserBlock`), and whoever is blocked must not be able to tell.
 - **Games and collections** are lists of the people who made them: `publishedFor(viewerId)`
   (`publishedForSql` in a raw query, `src/routes/project/project-select.ts`) is "on the hub" for one
   reader, without the games of a creator they do not see. The totals of a profile
-  (`fetchUserTotals`) count what its shelf lists to that reader. A game stays when the person only works on
-  it. The snapshot of the hub is everyone's and is never changed: `HubFeedService.dayFor` copies it
-  for a reader something is hidden from. What is opened by its address stays open (a game, a
+  (`fetchUserTotals`) follow the same reader. A game stays when the person only works on it. The
+  snapshot of the hub is everyone's and is never changed: `HubFeedService.dayFor` copies it for a
+  reader something is hidden from. What is opened by its address stays open (a game, a
   collection, a profile, where one unblocks), and what the reader did (a like, a place in a
   collection of theirs) keeps its row and shows again after an unblock.
 - **The routes** (`src/routes/blocks/`) act on the caller's own blocks and read no other: `GET /blocks`
   lists them by page, `PUT` and `DELETE /blocks/:userId` block and unblock, and answer 204 when
   there was nothing to change. `PUT` answers once the projects below are left, or fails with the
-  block standing, and asking again takes the other off those of whoever blocks. It is throttled: each block and its end reach
-  the other as someone going offline and coming back. `GET /users/:id/friendship` says `BLOCKED` to
-  whoever blocked, over any friendship or request, and what it always said to the other. That, the
-  list and the 409 of a friend request to someone they blocked are the only answers that say there
-  is a block, and none of them goes to the person blocked.
+  block standing, and asking again takes the other off those of whoever blocks. It is throttled:
+  each block and its end reach the other as someone going offline and coming back.
+  `GET /users/:id/friendship` says `BLOCKED` to whoever blocked, over any friendship or request, and
+  what it always said to the other. An answer that says there is a block (these, and the 409 of a
+  friend request to someone they blocked) goes to whoever blocked, never to the person blocked.
 - **A block ends the projects the two share** (`ProjectService.onPersonBlocked`): each leaves those
   the other owns, through `removeCollaborator`, so the live session evicts them and the one taken
   off hears of it as of any removal. The project of a third person keeps both. An unblock puts

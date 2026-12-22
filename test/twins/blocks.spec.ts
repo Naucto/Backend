@@ -1564,14 +1564,18 @@ describeWithDatabase('a block', () => {
       const byAddress = async (): Promise<unknown[]> => [
         await read(ana, `/projects/releases/${byBob}`),
         await read(ana, `/projects/releases/${byBob}/like-status`),
-        await read(ana, `/users/public/username/bob/profile`),
       ];
+      const profile = async (): Promise<object> =>
+        (await read<{ data: object }>(ana, '/users/public/username/bob/profile')).data;
       const before = await byAddress();
+      const person = await profile();
       expect(await likes()).toEqual([byBob]);
 
       await world.hide();
 
       expect(await byAddress()).toEqual(before);
+      // The person as they were, over totals that follow the shelf.
+      expect(await profile()).toEqual({ ...person, gameCount: 0, totalPlays: 0, totalLikes: 0 });
       expect(before[1]).toMatchObject({ likes: 1 });
       for (const act of ['like', 'view']) {
         expect((await ana.post(`/projects/releases/${byBob}/${act}`, {})).status).toBe(200);
