@@ -830,4 +830,59 @@ describe('ProjectService', () => {
       );
     });
   });
+
+  describe('onPersonBlocked', () => {
+    const [blockerId, blockedId] = [uuidOf(1), uuidOf(2)];
+
+    beforeEach(() => {
+      prismaMock.user.findUnique.mockImplementation(({ where }: { where: { id: string } }) =>
+        Promise.resolve({ id: where.id }),
+      );
+      prismaMock.project.findMany.mockResolvedValue([
+        { id: uuidOf(11), userId: blockerId },
+        { id: uuidOf(12), userId: blockedId },
+      ]);
+      prismaMock.project.findUnique.mockImplementation(({ where }: { where: { id: string } }) =>
+        Promise.resolve({
+          ...draft,
+          id: where.id,
+          userId: where.id === uuidOf(11) ? blockerId : blockedId,
+          collaborators: [{ id: blockerId }, { id: blockedId }],
+        }),
+      );
+      prismaMock.project.update.mockResolvedValue(draft);
+    });
+
+    it('takes off each project whoever does not own it, and out of its live session', async () => {
+      await service.onPersonBlocked({ blockerId, blockedId });
+
+      expect(workSessionsMock.evict.mock.calls).toEqual([
+        [uuidOf(11), blockedId],
+        [uuidOf(12), blockerId],
+      ]);
+      expect(
+        prismaMock.project.update.mock.calls.map(([{ where, data }]) => [
+          where.id,
+          data.collaborators.disconnect.id,
+        ]),
+      ).toEqual([
+        [uuidOf(11), blockedId],
+        [uuidOf(12), blockerId],
+      ]);
+    });
+
+    it('goes on to the next project when one could not be left, and says so', async () => {
+      const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      prismaMock.project.update.mockRejectedValueOnce(new Error('connection lost'));
+
+      await service.onPersonBlocked({ blockerId, blockedId });
+
+      expect(logged).toHaveBeenCalledWith(
+        expect.stringContaining(uuidOf(11)),
+        expect.stringContaining('connection lost'),
+      );
+      expect(workSessionsMock.evict).toHaveBeenCalledWith(uuidOf(12), blockerId);
+      logged.mockRestore();
+    });
+  });
 });

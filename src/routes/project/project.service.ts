@@ -7,10 +7,15 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
-import { EventEmitter2 } from '@nestjs/event-emitter';
+import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { AnalyticsFactType, Prisma, Project } from '@prisma/client';
 
-import { PROJECT_CHANGED, ProjectChangedEvent } from '../../common/domain-events';
+import {
+  PERSON_BLOCKED,
+  PersonBlockedEvent,
+  PROJECT_CHANGED,
+  ProjectChangedEvent,
+} from '../../common/domain-events';
 import { pageWindow } from '../../common/page-window';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { CreateNotificationInput } from '../../notifications/notifications.types';
@@ -612,5 +617,33 @@ export class ProjectService {
     });
 
     return updated;
+  }
+
+  /**
+   * A block takes each of the two off the projects of the other, and an unblock puts nobody back.
+   * The project of a third person is theirs to run: both stay on it.
+   */
+  @OnEvent(PERSON_BLOCKED)
+  async onPersonBlocked({ blockerId, blockedId }: PersonBlockedEvent): Promise<void> {
+    const shared = await this.prisma.project.findMany({
+      where: {
+        OR: [
+          { userId: blockerId, collaborators: { some: { id: blockedId } } },
+          { userId: blockedId, collaborators: { some: { id: blockerId } } },
+        ],
+      },
+      select: { id: true, userId: true },
+    });
+
+    for (const { id, userId: ownerId } of shared) {
+      const leaverId = ownerId === blockerId ? blockedId : blockerId;
+      await this.removeCollaborator(id, { userId: leaverId }).catch((error: unknown) => {
+        // The block stands, and the projects after this one still have to be left.
+        this.logger.error(
+          `Could not take user ${leaverId} off project ${id} after a block`,
+          error instanceof Error ? error.stack : undefined,
+        );
+      });
+    }
   }
 }
