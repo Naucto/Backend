@@ -163,18 +163,38 @@ describeWithDatabase('a block', () => {
       expect(await read(ana)).toEqual(everything);
     });
 
-    it('keeps the words of the others under a thread of theirs, which reads as deleted', async () => {
-      const bobs = await say(bob, 'bob');
-      await say(cleo, 'cleo to bob', bobs);
-      await say(bob, 'bob again', bobs);
-      await say(ana, 'ana to bob', bobs);
+    it('takes their threads away whole, deleted or not, with what the others answered', async () => {
+      const [standing, deleted] = [await say(bob, 'bob'), await say(bob, 'bob again')];
+      for (const thread of [standing, deleted]) {
+        await say(cleo, 'cleo to bob', thread);
+        await say(ana, 'ana to bob', thread);
+      }
+      await bob.delete(`/projects/${game}/comments/${deleted}`);
+      await say(cleo, 'cleo');
+      const everything = await read(null);
+      expect(everything.total).toBe(3);
 
       await world.hide();
 
       const seen = await read(ana);
-      expect(seen).toMatchObject({ total: 1, comments: [{ id: bobs, deleted: true }] });
-      expect(words(seen)).toEqual([['', ['cleo to bob', 'ana to bob']]]);
-      expect(seen.comments[0]).not.toHaveProperty('removedBy');
+      expect(words(seen)).toEqual([['cleo', []]]);
+      expect(seen.total).toBe(1);
+      expect(JSON.stringify(seen)).not.toContain(bob.id);
+      for (const reader of [bob, cleo, null]) {
+        expect(await read(reader)).toEqual(everything);
+      }
+    });
+
+    it('keeps a deleted thread of someone else for the answers of those still seen', async () => {
+      const cleos = await say(cleo, 'cleo');
+      await say(bob, 'bob to cleo', cleos);
+      await say(ana, 'ana to cleo', cleos);
+      await cleo.delete(`/projects/${game}/comments/${cleos}`);
+
+      await world.hide();
+
+      expect(await read(ana)).toMatchObject({ total: 1, comments: [{ id: cleos, deleted: true }] });
+      expect(words(await read(ana))).toEqual([['', ['ana to cleo']]]);
     });
 
     it('drops a deleted thread that only the person had answered', async () => {
@@ -208,11 +228,10 @@ describeWithDatabase('a block', () => {
       expect(pages.map(({ total }) => total)).toEqual([3, 3]);
     });
 
-    it('refuses a reply to them as a reply to a deleted comment', async () => {
+    it('refuses a reply to them as a reply to a comment that does not exist', async () => {
       const bobs = await say(bob, 'bob');
-      const deleted = await say(cleo, 'cleo');
-      await say(cleo, 'cleo to cleo', deleted);
-      await cleo.delete(`/projects/${game}/comments/${deleted}`);
+      const gone = await say(bob, 'bob again');
+      await bob.delete(`/projects/${game}/comments/${gone}`);
 
       await world.hide();
 
@@ -220,11 +239,11 @@ describeWithDatabase('a block', () => {
         const { status, body } = await ana.post(`/projects/${game}/comments/${id}/reply`, {
           content: 'ana',
         });
-        return { status, body };
+        return JSON.parse(JSON.stringify({ status, body }).split(id).join('id'));
       };
-      expect(await reply(bobs)).toMatchObject({ status: 403 });
-      expect(await reply(bobs)).toEqual(await reply(deleted));
-      expect(words(await read(bob))).toContainEqual(['bob', []]);
+      expect(await reply(bobs)).toMatchObject({ status: 404 });
+      expect(await reply(bobs)).toEqual(await reply(gone));
+      expect(words(await read(bob))).toEqual([['bob', []]]);
     });
 
     it('leaves whoever blocked the right to delete them on their own game', async () => {

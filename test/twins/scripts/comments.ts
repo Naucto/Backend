@@ -32,6 +32,8 @@ export const script: TwinScript = {
 
     const after = await write(under(byA), 'After');
     const answer = await write(under(byA, `/${fromA}/reply`), 'An answer');
+    // Ana loses these two with the threads they are under. Bob does not.
+    await write(under(byA, `/${before}/reply`), 'Cleo too', cleo);
     await write(under(byC, `/${elsewhere}/reply`), 'Cleo was here', cleo);
     await look();
 
