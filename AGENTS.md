@@ -424,9 +424,7 @@ another (`UserBlock`), and whoever is blocked must not be able to tell.
   stay full and counts true at no extra query:
 
   ```ts
-  this.prisma.friendship.findMany({
-    where: { userAId: viewerId, userB: visibleTo(viewerId, 'person') },
-  });
+  this.prisma.gameSession.findMany({ where: { host: visibleTo(viewerId, 'activity') } });
   ```
 
   With the ids already in hand, `VisibilityService` answers for a list (`visibleAmong`, one query)
@@ -439,7 +437,8 @@ another (`UserBlock`), and whoever is blocked must not be able to tell.
 - Never test a block yourself, and never answer that there is one: whoever is blocked gets what they
   would get if the other were offline, silent or gone.
 - `BlocksService` is the only writer. Blocking tells each of two friends, once, that the other is
-  offline, and unblocking that they are back (`SIGHT_CHANGED`). `FRIENDSHIP_CHANGED` is not for that.
+  offline if they saw them online, and nothing otherwise; unblocking, that they are back
+  (`SIGHT_CHANGED`). `FRIENDSHIP_CHANGED` is not for that.
   No route calls it yet, so nobody can be blocked.
 - **The twin runs** (`test/twins/`) prove that nobody can tell, on a real Postgres. A script says
   what Bob does. It is played with Ana having blocked Bob, then with Ana merely away, and all that

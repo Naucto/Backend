@@ -184,8 +184,10 @@ find every place:
 
 ## 12. Verify
 
-1. `npm run lint:check && npm run typecheck && npm run build && LC_ALL=C npm test`. Stop the dev
-   container first if `dist/` is not yours to write (see _Commands_ in `AGENTS.md`).
+1. `npm run lint:check && npm run typecheck && npm run build`, then
+   `DATABASE_URL=<a local server> LC_ALL=C npm test`: without that variable in the environment the
+   twin runs are skipped, `.env` is not read, and only the CI plays them. Stop the dev container
+   first if `dist/` is not yours to write (see _Commands_ in `AGENTS.md`).
 2. The specs that guard structure pass without their lists being edited to make them pass:
    `access-coverage.spec.ts`, `contract-coverage.spec.ts`, `layers.spec.ts`,
    `visibility-coverage.spec.ts`, `swagger.app.module.spec.ts`, `env.spec.ts`,
