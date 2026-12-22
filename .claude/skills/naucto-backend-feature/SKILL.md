@@ -93,6 +93,20 @@ admin-only and fails `access-coverage.spec.ts`.
   how a person leaves or withdraws what is theirs.
 - Never add `@ApiBearerAuth` by hand: the access decorators document the security themselves.
 
+**Does this show or connect two people?** Ask it of every route, query, notification, socket message
+and job: does it show, name or count one person to another, or put something of theirs in front of
+them? If so, one may have blocked the other, who must not be able to tell. Read _Who sees whom_ in
+`AGENTS.md`, then:
+
+1. Say who looks and at what: that the person is there (`'person'`) or what they do (`'activity'`).
+2. Put `visibleTo(viewerId, …)` in the query, or ask `VisibilityService` when the ids are in hand.
+   Never test a block yourself.
+3. Decide what the person blocked receives: an answer that exists already for someone offline,
+   silent or gone, the same status and the same body. A new refusal tells them.
+4. Write what they would try as a script in `test/twins/scripts/`.
+
+`visibility-coverage.spec.ts` fails on a reader that does not ask, and says what to do.
+
 ## 6. "On the hub" is one test
 
 A game is on the hub when `PUBLISHED` says so (`src/routes/project/project-select.ts`;
@@ -174,9 +188,9 @@ find every place:
    container first if `dist/` is not yours to write (see _Commands_ in `AGENTS.md`).
 2. The specs that guard structure pass without their lists being edited to make them pass:
    `access-coverage.spec.ts`, `contract-coverage.spec.ts`, `layers.spec.ts`,
-   `swagger.app.module.spec.ts`, `env.spec.ts`, `account-deletion.service.spec.ts`,
-   `moderation-log.append-only.spec.ts`, `test/ids.spec.ts`. A change to one of their lists is a
-   decision; say it in the pull request.
+   `visibility-coverage.spec.ts`, `swagger.app.module.spec.ts`, `env.spec.ts`,
+   `account-deletion.service.spec.ts`, `moderation-log.append-only.spec.ts`, `test/ids.spec.ts`. A
+   change to one of their lists is a decision; say it in the pull request.
 3. The contract regenerated and its diff read (step 10).
 4. For raw SQL, which neither types nor mocked specs check, boot the built server against a
    scratch copy of the database and call the route (the rehearsal of `naucto-data-migration`).
@@ -195,6 +209,7 @@ find every place:
 - [ ] Configuration goes through the registry and `.env.example`, read where the class is built.
 - [ ] The framework does the work: the query builder (tagged raw SQL where it cannot),
       `class-validator` and `class-transformer`, the existing guards, pipes and helpers.
+- [ ] Whatever shows or connects two people asks who may see whom, and has its twin script.
 - [ ] Every route states its access, ids go through `ParseIdPipe` / `@IsId()`, hub queries
       through `PUBLISHED`, and what a person writes can be flagged, hidden and erased.
 - [ ] Specs and `seed:dev` data come with the change, the four checks pass, the contract diff is

@@ -113,6 +113,7 @@ Create it with `cp config/webrtc.example.json config/webrtc.json`.
 | `src/webrtc/`                                | `ws` + Yjs real-time multiplayer server (`server/`); `WebRTCService` allocates one port per server and advertises its public URL (see _WebSocket servers_ below)                                                                    |
 | `src/routes/analytics/`                      | Usage analytics: ingest from browsers, business facts, multiplayer accounting, minute presence sampling, finalization into rollups, account history projection, purge, and the admin and user read APIs (see _Analytics_ below)     |
 | `src/presence/`                              | What friends see each other doing (online, playing, building, hosting), fed by the notifications socket and by domain events (see _Presence_ below)                                                                                 |
+| `src/visibility/`                            | Who may see whom: the one rule every reader of people asks, and the blocks it reads (see _Who sees whom_ below)                                                                                                                     |
 | `src/routes/admin/`                          | The admin console's own sign-in and admin accounts: who holds the role, promoting and revoking (see _Admin console_ below)                                                                                                          |
 | `src/routes/moderation/`                     | Flags from users, the case queue, staff decisions on accounts, games, comments and collections, the log of them and each account's standing (see _Moderation_ below)                                                                |
 | `src/tasks/`                                 | Scheduled jobs (`@nestjs/schedule` cron)                                                                                                                                                                                            |
@@ -126,7 +127,7 @@ Create it with `cp config/webrtc.example.json config/webrtc.json`.
 | `prisma/`                                    | `schema.prisma` + split `models/*.prisma` + `migrations/`                                                                                                                                                                           |
 | `client/`                                    | `@naucto/api-client` package: `package.json`/`tsconfig.json`/`README.md` committed, `src/`+`dist/` **generated** (gitignored)                                                                                                       |
 | `config/`                                    | Runtime config read from the working directory: feature flags (`features.json`), ICE servers (`webrtc.json`, gitignored)                                                                                                            |
-| `test/`                                      | Specs for the code that lives outside `src/`, and what specs share (`env.ts`, `uuid.ts`, `routes.ts`)                                                                                                                               |
+| `test/`                                      | Specs for the code that lives outside `src/`, what specs share (`env.ts`, `uuid.ts`, `routes.ts`), and the twin runs (`twins/`, see _Who sees whom_ below)                                                                          |
 
 **Module pattern:** every feature is a NestJS `@Module` declaring `controllers`, `providers`,
 `imports`, `exports`. Keep **controllers thin** — HTTP + Swagger decorators + guards only; put
@@ -398,9 +399,10 @@ deployed frontend has to serve them.
 - The state is held in memory, which holds while the backend runs as one instance.
 - **Any write that changes what a friend would see emits an event of
   `src/common/domain-events.ts`** after its transaction commits: `ACTIVITY_CHANGED` for game and
-  work sessions, `FRIENDSHIP_CHANGED` for friendships, `PROJECT_CHANGED` for a project's name,
-  cover or release. `PresenceService` listens with `@OnEvent`. A writer that forgets is caught by
-  the background resync, but only up to two minutes later.
+  work sessions, `FRIENDSHIP_CHANGED` for friendships, `SIGHT_CHANGED` for a block,
+  `PROJECT_CHANGED` for a project's name, cover or release. `PresenceService` listens with
+  `@OnEvent`. A writer that forgets is caught by the background resync, but only up to two minutes
+  later.
 - The resync re-derives whoever nobody refreshed for two minutes, in batches sized to the number
   of users online and capped so it never crowds out real queries. Friends are told only what
   actually changed.
@@ -410,6 +412,47 @@ deployed frontend has to serve them.
   and the ones still allowed are told the new room. `kick` only records an absence.
 - A work session is swept once nobody has saved into it for ten minutes **and** its collaboration
   room is empty, so an editor left open is never dropped.
+
+**Who sees whom** (`src/visibility/`), one rule in one place, that every reader asks:
+
+**Any new route, query, notification, socket message or job that shows, names, counts or connects
+one person to another asks the rule, and adds its script to the twin runs.** A person can block
+another (`UserBlock`), and whoever is blocked must not be able to tell.
+
+- `visibleTo(viewerId, sight)` is the rule: a condition on `User` that leaves out whoever the
+  viewer may not see. Put it on the relation that leads to the person, inside the query, so pages
+  stay full and counts true at no extra query:
+
+  ```ts
+  this.prisma.friendship.findMany({
+    where: { userAId: viewerId, userB: visibleTo(viewerId, 'person') },
+  });
+  ```
+
+  With the ids already in hand, `VisibilityService` answers for a list (`visibleAmong`, one query)
+  or for one pair (`canSee`).
+- The reader says what it shows. `'person'` is that someone is there at all, and is one-way: who
+  blocks stops seeing the other, who goes on seeing them. `'activity'` is what someone does or did
+  lately, and goes both ways. `FriendsService.areFriends` and `friendIdsOf` ask for it too: a block
+  leaves the friendship in place, so "are they friends" has two answers.
+- The rule only takes people away. What is for friends still asks for the friendship.
+- Never test a block yourself, and never answer that there is one: whoever is blocked gets what they
+  would get if the other were offline, silent or gone.
+- `BlocksService` is the only writer. Blocking tells each of two friends, once, that the other is
+  offline, and unblocking that they are back (`SIGHT_CHANGED`). `FRIENDSHIP_CHANGED` is not for that.
+  No route calls it yet, so nobody can be blocked.
+- **The twin runs** (`test/twins/`) prove that nobody can tell, on a real Postgres. A script says
+  what Bob does. It is played with Ana having blocked Bob, then with Ana merely away, and all that
+  Bob received has to be equal; then with Ana in plain sight, where it has to differ, or the script
+  proves nothing. A new one is a file in `test/twins/scripts/`, found by itself: `world.hide()` is the
+  block, `world.unseen(…)` is what Ana does behind it. What Ana or a third person sees goes in
+  `test/twins/blocks.spec.ts`. They run when `DATABASE_URL` names a local server, on a scratch
+  database they drop.
+- `visibility-coverage.spec.ts` finds the readers in the source and fails on one that does not ask,
+  naming it, this paragraph and what to do. One that shows nobody to anybody is listed there under
+  its reason. `STILL_TO_ASK` holds those that existed before the rule and do not follow it yet: it
+  only gets shorter, and the spec refuses anything that would let an account block while it is not
+  empty.
 
 **Reports** (`src/routes/reports/`):
 
@@ -701,7 +744,8 @@ services, controllers, and business logic. Specs for code outside `src/` go in `
 A rule about the structure of the code is a spec that fails when the rule is broken, rather than
 a sentence here: `access-coverage.spec.ts` (every route states who may call it),
 `contract-coverage.spec.ts` (every route has a summary, a tag and a declared answer),
-`layers.spec.ts` (no controller reaches the database), `moderation-log.append-only.spec.ts`,
+`layers.spec.ts` (no controller reaches the database), `visibility-coverage.spec.ts` (every reader
+of people asks who may see whom), `moderation-log.append-only.spec.ts`,
 `account-deletion.service.spec.ts` (every relation of `User` has a fate when the account is
 erased), `test/ids.spec.ts`. When one fails, what it lists is a decision to take, not a line to
 edit until it passes.
