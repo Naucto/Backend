@@ -383,6 +383,7 @@ describe('AccountModerationService', () => {
 
       expect(notifications.notifyBestEffort).toHaveBeenCalledWith({
         userId: uuidOf(7),
+        actorId: null,
         title: 'You received a warning',
         message: WARNING.publicMessage,
         type: 'WARNING',

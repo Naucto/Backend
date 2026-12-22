@@ -607,6 +607,7 @@ export class ContentModerationService {
     }
     await this.notifications.notifyBestEffort({
       userId: row.subjectUserId,
+      actorId: null,
       title,
       message,
       type: 'WARNING',
