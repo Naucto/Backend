@@ -381,7 +381,7 @@ describeWithDatabase('a block', () => {
     expect(await world.prisma.friendship.count({ where: pairOf(ana, bob) })).toBe(0);
   });
 
-  it('says nothing of the requests of others on one\'s own address', async () => {
+  it("says nothing of the requests of others on one's own address", async () => {
     const dan = await world.person('dan');
     await dan.post('/friends/requests', { userId: ana.id });
 
@@ -442,6 +442,24 @@ describeWithDatabase('a block', () => {
     await cleo.post(`${table}/invite`, { userId: bob.id });
 
     expect([await bellOf(ana), await bellOf(bob)]).toEqual([['GENERIC'], ['GENERIC']]);
+  });
+
+  it('leaves who sat at a table before the block among the recent players of its host', async () => {
+    const game = await world.game(cleo, 'Asteroids');
+    await world.prisma.gameSession.create({
+      data: {
+        hostId: bob.id,
+        projectId: game,
+        title: 'Race',
+        maxPlayers: 4,
+        otherUsers: { connect: [{ id: ana.id }] },
+      },
+    });
+
+    await world.hide();
+
+    expect(idsIn((await bob.get('/friends/recent-players')).body)).toEqual([ana.id]);
+    expect(idsIn((await ana.get('/friends/recent-players')).body)).toEqual([]);
   });
 
   it('keeps the list of recent players as long as it can be', async () => {

@@ -420,19 +420,35 @@ export class FriendsService {
 
     const participantsOf = (session: (typeof sessions)[number]): UserSummaryRow[] =>
       [session.host, ...session.otherUsers].filter((participant) => participant.id !== userId);
-    const [friendIds, visible] = await Promise.all([
+    // At a table still open, a guest beside the viewer may have sat down after a block, and naming
+    // them says that they are playing now. With the host, the viewer sat down before it.
+    const isPlayingBeside = (
+      session: (typeof sessions)[number],
+      participant: UserSummaryRow,
+    ): boolean => session.endedAt === null && ![userId, participant.id].includes(session.hostId);
+    const [friendIds, visible, visibleNow] = await Promise.all([
       this.friendIdsOf(userId, 'person').then((ids) => new Set(ids)),
       this.visibility.visibleAmong(
         userId,
         [...new Set(sessions.flatMap(participantsOf).map((participant) => participant.id))],
         'person',
       ),
+      this.visibility.visibleAmong(
+        userId,
+        sessions.flatMap((session) =>
+          participantsOf(session)
+            .filter((participant) => isPlayingBeside(session, participant))
+            .map((participant) => participant.id),
+        ),
+        'activity',
+      ),
     ]);
     const seen = new Map<string, RecentPlayerDto>();
 
     for (const session of sessions) {
       for (const participant of participantsOf(session)) {
-        if (participant.deletedAt || !visible.has(participant.id) || seen.has(participant.id)) {
+        const shown = isPlayingBeside(session, participant) ? visibleNow : visible;
+        if (participant.deletedAt || !shown.has(participant.id) || seen.has(participant.id)) {
           continue;
         }
 
