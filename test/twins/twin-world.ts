@@ -109,8 +109,8 @@ export class Person {
     return this.send('put', path, body);
   }
 
-  delete(path: string): Promise<Answer> {
-    return this.send('delete', path);
+  delete(path: string, body?: object): Promise<Answer> {
+    return this.send('delete', path, body);
   }
 
   /** Opens a tab and waits for what a tab receives on opening. */
@@ -147,7 +147,7 @@ export class TwinWorld {
   bob!: Person;
   cleo!: Person;
   private elapsedMs = 0;
-  private lastPublishedMs = 0;
+  private lastMomentMs = 0;
 
   private constructor(
     private readonly app: TwinApp,
@@ -187,17 +187,25 @@ export class TwinWorld {
     return new Person(this.app, id, username, email, () => this.settle());
   }
 
+  /**
+   * Now, and never the same millisecond twice: lists are ordered by date, so two rows of one moment
+   * would come in one order in one run and in the other in the next.
+   */
+  private nextMoment(): Date {
+    this.lastMomentMs = Math.max(Date.now(), this.lastMomentMs + 1);
+    return new Date(this.lastMomentMs);
+  }
+
   async befriend(one: Person, other: Person): Promise<void> {
     const [userAId, userBId] = [one.id, other.id].sort(compareIds) as [string, string];
-    await this.prisma.friendship.create({ data: { userAId, userBId } });
+    await this.prisma.friendship.create({
+      data: { userAId, userBId, createdAt: this.nextMoment() },
+    });
   }
 
   /** A game on the hub, and its id. */
   async game(owner: Person, name: string): Promise<string> {
-    // Never two at the same millisecond: the hub would order them by id in one run and by date in
-    // the other.
-    this.lastPublishedMs = Math.max(Date.now(), this.lastPublishedMs + 1);
-    const publishedAt = new Date(this.lastPublishedMs);
+    const publishedAt = this.nextMoment();
     const { id } = await this.prisma.project.create({
       data: {
         name,
@@ -300,16 +308,18 @@ export class TwinWorld {
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 const DATE = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g;
+const JOIN_CODE = /(?<="joinCode":")[^"]+/g;
 const TOKEN = /eyJ[\w-]+\.[\w-]+\.[\w-]+/g;
 
 /**
- * The transcript with what two runs cannot share taken out: dates, tokens, and ids, each replaced
- * by the order it first appears in. Names stay: both runs call people and games the same.
+ * The transcript with what two runs cannot share taken out: dates, tokens, join codes, and ids, each
+ * replaced by the order it first appears in. Names stay: both runs call people and games the same.
  */
 export function comparable(transcript: Transcript): Transcript {
   const ids = new Map<string, string>();
   const text = JSON.stringify(transcript)
     .replace(TOKEN, 'token')
+    .replace(JOIN_CODE, 'code')
     .replace(DATE, 'date')
     .replace(UUID, (id) => {
       const label = ids.get(id) ?? `id-${ids.size + 1}`;
