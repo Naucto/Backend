@@ -1,6 +1,7 @@
 import { Prisma, Project } from '@prisma/client';
 
 import { visibleTo, visibleToSql } from '../../visibility/visible-to';
+import { worksOn } from '../../visibility/works-on';
 import { DiskStyleDto } from './dto/disk-style.dto';
 
 // What a project says about its people, on public routes as well as private ones: the id
@@ -53,6 +54,19 @@ export function publishedFor(viewerId: string | null): Prisma.ProjectWhereInput 
   return viewerId === null ? PUBLISHED : { ...PUBLISHED, creator: visibleTo(viewerId, 'person') };
 }
 
+/**
+ * `publishedFor`, for the lists of a profile. On their own, a reader also keeps the games they work
+ * on whoever made them, as everybody else is shown them there.
+ */
+export function publishedOnProfile(
+  viewerId: string | null,
+  profileId: string,
+): Prisma.ProjectWhereInput {
+  return viewerId === profileId
+    ? { ...PUBLISHED, OR: [{ creator: visibleTo(viewerId, 'person') }, worksOn(viewerId)] }
+    : publishedFor(viewerId);
+}
+
 /** The same test for a raw query, as a condition on "Project". */
 export function publishedForSql(viewerId: string | null): Prisma.Sql {
   return viewerId === null
@@ -88,6 +102,11 @@ export type ProjectLook = {
   clipUrl: string | null;
   disk: DiskStyleDto | null;
 };
+
+export type OpenedProject = ProjectEx &
+  ProjectLook & {
+    blockedMembers: ProjectEx['collaborators'];
+  };
 
 export type ReleaseProject = ProjectEx &
   ProjectLook & {

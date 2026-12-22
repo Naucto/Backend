@@ -3,7 +3,6 @@ import request from 'supertest';
 
 import { FriendsService } from '../../src/routes/friends/friends.service';
 import { HubService } from '../../src/routes/project/hub.service';
-import { ProjectService } from '../../src/routes/project/project.service';
 import { AccountDeletionService } from '../../src/routes/user/account-deletion.service';
 import { visibleTo, visibleToSql } from '../../src/visibility/visible-to';
 import { describeWithDatabase, useTwinApp } from './twin-app';
@@ -505,6 +504,35 @@ describeWithDatabase('a block', () => {
       expect(await profileOfAna(cleo)).toEqual([[game], [game]]);
     });
 
+    it('is shared by then, so another block leaves it to them', async () => {
+      await world.reveal();
+      await world.hide();
+
+      expect(await listedTo(ana)).toEqual([game]);
+      expect((await ana.get(`/projects/${game}`)).body).toMatchObject({
+        blockedMembers: [{ id: bob.id, username: 'bob' }],
+      });
+      expect(await profileOfAna(ana)).toEqual([[game], [game]]);
+      expect(await profileOfAna(cleo)).toEqual([[game], [game]]);
+      expect(namesOn((await cleo.get(`/projects/releases/${game}`)).body)).toContain('ana');
+    });
+
+    it('is found by whoever unblocks at the very moment they are added', async () => {
+      for (let turn = 0; turn < 10; turn++) {
+        await world.prisma.userBlock.deleteMany();
+        await world.prisma.userBlock.create({ data: { blockerId: ana.id, blockedId: bob.id } });
+        await bob.delete(`/projects/${game}/remove-collaborator`, { userId: ana.id });
+
+        const [added] = await Promise.all([
+          bob.patch(`/projects/${game}/add-collaborator`, { userId: ana.id }),
+          world.unblock(ana, bob),
+        ]);
+
+        expect(added.status).toBe(200);
+        expect(await listedTo(ana)).toEqual([game]);
+      }
+    });
+
     it('leaves alone the project of a third person', async () => {
       const shared = await world.game(cleo, 'Breakout');
       await cleo.patch(`/projects/${shared}/add-collaborator`, { userId: ana.id });
@@ -520,13 +548,15 @@ describeWithDatabase('a block', () => {
     let anas: string;
     let bobs: string;
     let cleos: string;
+    let games: string[];
 
     beforeEach(async () => {
       anas = await world.game(ana, 'Asteroids');
       bobs = await world.game(bob, 'Breakout');
       cleos = await world.game(cleo, 'Centipede');
+      games = [anas, bobs, cleos];
       const everyone = { collaborators: { connect: [ana, bob, cleo].map(({ id }) => ({ id })) } };
-      for (const id of [anas, bobs, cleos]) {
+      for (const id of games) {
         await world.prisma.project.update({ where: { id }, data: everyone });
         for (const person of [ana, bob, cleo]) {
           expect((await person.post(`/work-sessions/join/${id}`)).status).toBe(201);
@@ -534,119 +564,122 @@ describeWithDatabase('a block', () => {
       }
     });
 
-    const membersOf = async (id: string): Promise<string[]> =>
-      (
-        await world.prisma.project.findUniqueOrThrow({
-          where: { id },
-          select: { collaborators: { select: { username: true } } },
-        })
-      ).collaborators
-        .map(({ username }) => username)
-        .sort();
-    const sessionOf = async (id: string): Promise<{ roomId: string; present: string[] }> => {
-      const { roomId, users } = await world.prisma.workSession.findUniqueOrThrow({
-        where: { projectId: id },
-        select: { roomId: true, users: { select: { username: true } } },
+    /** All that is stored of the three and of their open editors. */
+    const stored = (): Promise<unknown> =>
+      world.prisma.project.findMany({
+        orderBy: { id: 'asc' },
+        include: {
+          collaborators: { select: { id: true }, orderBy: { id: 'asc' } },
+          workSession: { include: { users: { select: { id: true }, orderBy: { id: 'asc' } } } },
+        },
       });
-      return { roomId, present: users.map(({ username }) => username).sort() };
+    const listedTo = async (person: Person): Promise<string[]> =>
+      idsIn(((await person.get('/projects')).body as { projects: unknown }).projects).sort();
+    const blockedOn = async (person: Person, id: string): Promise<string[]> => {
+      const { status, body } = await person.get(`/projects/${id}`);
+      expect(status).toBe(200);
+      return (body as { blockedMembers: { username: string }[] }).blockedMembers.map(
+        ({ username }) => username,
+      );
     };
 
-    it('loses each those of the other, and nobody those of a third person', async () => {
-      await world.hide();
+    it('stay as they were, open editors included, for a block, its end and another', async () => {
+      const before = await stored();
 
-      expect(await membersOf(anas)).toEqual(['ana', 'cleo']);
-      expect(await membersOf(bobs)).toEqual(['bob', 'cleo']);
-      expect(await membersOf(cleos)).toEqual(['ana', 'bob', 'cleo']);
-      for (const [person, theirs, lost] of [
-        [ana, anas, bobs],
-        [bob, bobs, anas],
-      ] as const) {
-        expect((await person.get(`/projects/${lost}`)).status).toBe(403);
-        expect((await person.get(`/projects/${theirs}`)).status).toBe(200);
-        expect((await person.get(`/projects/${cleos}`)).status).toBe(200);
+      for (const step of ['hide', 'reveal', 'hide'] as const) {
+        await world[step]();
+
+        expect(await stored()).toEqual(before);
+        expect(await listedTo(ana)).toEqual([...games].sort());
       }
+      expect(await world.prisma.notification.count()).toBe(0);
     });
 
-    it('takes who left out of the open editors, whose room moves', async () => {
-      const before = [await sessionOf(anas), await sessionOf(bobs), await sessionOf(cleos)];
+    it('stay open to whoever blocked, like the editor in each', async () => {
+      await world.prisma.project.updateMany({ data: { publishedAt: null } });
+      await world.hide();
+
+      for (const id of games) {
+        expect((await ana.get(`/projects/${id}`)).status).toBe(200);
+        expect(
+          (await ana.put(`/projects/${id}`, { name: 'Renamed', shortDesc: 'By Ana' })).status,
+        ).toBe(200);
+        expect((await ana.post(`/work-sessions/join/${id}`)).status).toBe(201);
+        const hosted = { projectId: id, title: 'Race', maxPlayers: 4, visibility: 'PUBLIC' };
+        expect((await ana.post('/game-sessions', hosted)).status).toBe(201);
+      }
+      expect(await world.service(HubService).fetchLastEdited(ana.id)).toMatchObject({ id: cleos });
+    });
+
+    it('say to whoever blocked, and to nobody else, whom they blocked there', async () => {
+      const dan = await world.person('dan');
+      await world.block(ana, dan);
+      for (const person of [ana, bob, cleo]) {
+        for (const id of games) {
+          expect(await blockedOn(person, id)).toEqual([]);
+        }
+      }
 
       await world.hide();
 
-      const after = [await sessionOf(anas), await sessionOf(bobs), await sessionOf(cleos)];
-      expect(after.map(({ present }) => present)).toEqual([
-        ['ana', 'cleo'],
-        ['bob', 'cleo'],
-        ['ana', 'bob', 'cleo'],
-      ]);
-      expect(after[0]?.roomId).not.toBe(before[0]?.roomId);
-      expect(after[1]?.roomId).not.toBe(before[1]?.roomId);
-      expect(after[2]?.roomId).toBe(before[2]?.roomId);
-    });
-
-    it('is done by the time whoever blocks is answered', async () => {
-      // No wait for the application to settle: the next request the web app makes reads it.
-      await request(app().nest.getHttpServer())
-        .put(`/blocks/${bob.id}`)
-        .set('Connection', 'close')
-        .set('Authorization', `Bearer ${app().tokenOf({ id: ana.id, email: 'ana@twins.invalid' })}`)
-        .expect(204);
-
-      expect(await membersOf(anas)).toEqual(['ana', 'cleo']);
-      expect(await membersOf(bobs)).toEqual(['bob', 'cleo']);
-    });
-
-    it('tells the one taken off as any removal does, and nobody else anything', async () => {
-      await world.hide();
-
-      expect(await world.prisma.notification.findMany()).toMatchObject([
-        {
-          userId: bob.id,
-          kind: 'COLLABORATOR_REMOVED',
-          title: 'Asteroids',
-          message: 'ana removed you from Asteroids',
-        },
-      ]);
-    });
-
-    it('puts nobody back with an unblock', async () => {
-      await world.hide();
+      for (const id of games) {
+        expect(await blockedOn(ana, id)).toEqual(['bob']);
+        expect(await blockedOn(bob, id)).toEqual([]);
+        expect(await blockedOn(cleo, id)).toEqual([]);
+      }
       await world.reveal();
-
-      expect(await membersOf(anas)).toEqual(['ana', 'cleo']);
-      expect(await membersOf(bobs)).toEqual(['bob', 'cleo']);
+      expect(await blockedOn(ana, bobs)).toEqual([]);
     });
 
-    it('says when someone could not be taken off, and does it when asked again', async () => {
-      jest
-        .spyOn(world.service(ProjectService), 'removeCollaborator')
-        .mockRejectedValueOnce(new Error('connection lost'));
+    it('leave their profile, for whoever blocked as for anybody', async () => {
+      const profile = async (reader: Person | null, of: Person): Promise<string[][]> =>
+        Promise.all(
+          ['published-games', 'collaborations', 'likes'].map(async (list) => {
+            const path = `/users/public/${of.id}/${list}`;
+            const { body } = reader
+              ? await reader.get(path)
+              : await request(app().nest.getHttpServer()).get(path).set('Connection', 'close');
+            return idsIn(body);
+          }),
+        );
+      await ana.post(`/projects/releases/${bobs}/like`);
+      const before = await profile(null, ana);
+      expect(before).toEqual([[cleos, bobs, anas], [cleos, bobs], [bobs]]);
 
-      expect((await ana.put(`/blocks/${bob.id}`)).status).toBe(500);
-      expect((await ana.get('/blocks')).body).toMatchObject({ total: 1 });
-
-      await world.block(ana, bob);
-      expect(await membersOf(anas)).toEqual(['ana', 'cleo']);
-      expect(await bellOf(bob)).toEqual(['COLLABORATOR_REMOVED']);
-    });
-
-    it('leaves whoever blocked where the other added them since, however often they ask', async () => {
       await world.hide();
-      await bob.patch(`/projects/${bobs}/add-collaborator`, { userId: ana.id });
 
-      await world.block(ana, bob);
-
-      expect(await membersOf(bobs)).toEqual(['ana', 'bob', 'cleo']);
+      for (const reader of [null, ana, bob, cleo]) {
+        expect(await profile(reader, ana)).toEqual(before);
+      }
+      // Lists that are not theirs go on leaving out what the person made.
+      expect(await profile(ana, cleo)).toEqual([[cleos, anas], [anas], []]);
+      expect(await profile(ana, bob)).toEqual([[cleos, anas], [cleos, anas], []]);
     });
 
-    it('goes for who was added since, once the other blocks back', async () => {
+    it('leave out of their own profile what the person made without them', async () => {
+      const alone = await world.game(bob, 'Defender');
+      const remix = await world.game(bob, 'Exerion');
+      await world.prisma.project.update({ where: { id: remix }, data: { forkedFromId: anas } });
+      await ana.post(`/projects/releases/${alone}/like`);
+      const lists = async (reader: Person): Promise<string[][]> => [
+        idsIn((await reader.get(`/users/public/${ana.id}/likes`)).body),
+        idsIn((await reader.get(`/users/public/${ana.id}/remixes`)).body),
+      ];
+
       await world.hide();
-      await bob.patch(`/projects/${bobs}/add-collaborator`, { userId: ana.id });
 
-      await world.block(bob, ana);
+      expect(await lists(ana)).toEqual([[], []]);
+      expect(await lists(cleo)).toEqual([[alone], [remix]]);
+    });
 
-      expect(await membersOf(bobs)).toEqual(['bob', 'cleo']);
-      expect(await bellOf(ana)).toEqual([]);
-      expect(await bellOf(bob)).toEqual(['COLLABORATOR_REMOVED']);
+    it('are out of sight once the owner takes them off and adds them again', async () => {
+      await world.hide();
+      const them = { userId: ana.id };
+      await bob.delete(`/projects/${bobs}/remove-collaborator`, them);
+      expect((await bob.patch(`/projects/${bobs}/add-collaborator`, them)).status).toBe(200);
+
+      expect(await listedTo(ana)).toEqual([anas, cleos].sort());
+      expect((await ana.get(`/projects/${bobs}`)).status).toBe(403);
     });
   });
 

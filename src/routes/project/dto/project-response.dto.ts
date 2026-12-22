@@ -207,6 +207,16 @@ export class ProjectExResponseDto extends ProjectResponseDto {
   creator!: UserBasicInfoDto;
 }
 
+export class OpenedProjectResponseDto extends ProjectExResponseDto {
+  @ApiProperty({
+    description:
+      'Those who work on this project, its creator included, whom the caller blocked. Empty for ' +
+      'everyone else: it never says that the caller is the one blocked',
+    type: [UserBasicInfoDto],
+  })
+  blockedMembers!: UserBasicInfoDto[];
+}
+
 export class PaginatedProjectsResponseDto {
   @ApiProperty({
     description: 'The projects included in the current page',

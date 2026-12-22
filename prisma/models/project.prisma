@@ -64,6 +64,9 @@ model Project {
   forks         Project[]     @relation("ProjectForks")
   creator       User          @relation("ProjectCreator", fields: [userId], references: [id])
   collaborators User[]        @relation("ProjectCollaborators")
+  // The blocks under which its owner added somebody who had blocked them. Read it only through
+  // `worksOn` (src/visibility).
+  addedWhileBlocked UserBlock[] @relation("AddedWhileBlocked")
   comments      Comment[]
   gameSessions  GameSession[]
   workSession   WorkSession?

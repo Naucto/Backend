@@ -2,26 +2,22 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
-  InternalServerErrorException,
   Logger,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
-import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { AnalyticsFactType, Prisma, Project } from '@prisma/client';
 
-import {
-  PERSON_BLOCKED,
-  PersonBlockedEvent,
-  PROJECT_CHANGED,
-  ProjectChangedEvent,
-} from '../../common/domain-events';
+import { PROJECT_CHANGED, ProjectChangedEvent } from '../../common/domain-events';
 import { pageWindow } from '../../common/page-window';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { CreateNotificationInput } from '../../notifications/notifications.types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { readImageSize } from '../../util/image-size';
+import { BlocksService } from '../../visibility/blocks.service';
+import { VisibilityService } from '../../visibility/visibility.service';
 import { worksOn } from '../../visibility/works-on';
 import { AnalyticsFactService, projectCreatedFactKey } from '../analytics/analytics-fact.service';
 import { EdgeService, versionedUrl } from '../s3/edge.service';
@@ -38,6 +34,7 @@ import { CoverShapeException, ProjectHiddenException } from './project.error';
 import { projectKeys } from './project-keys';
 import {
   DEFAULT_LIMIT,
+  OpenedProject,
   PaginatedProjectsResult,
   ProjectEx,
   ProjectLook,
@@ -70,6 +67,8 @@ export class ProjectService {
     private readonly moduleRef: ModuleRef,
     private readonly facts: AnalyticsFactService,
     private readonly eventEmitter: EventEmitter2,
+    private readonly visibility: VisibilityService,
+    private readonly blocks: BlocksService,
   ) {}
 
   private async notify(notification: CreateNotificationInput): Promise<void> {
@@ -220,6 +219,22 @@ export class ProjectService {
     }
 
     return { ...project, ...this.lookOf(project) };
+  }
+
+  /** The project as `readerId`, who works on it, opens it: it also says whom on it they blocked. */
+  async open(id: string, readerId: string): Promise<OpenedProject> {
+    const project = await this.findOne(id);
+    const members = [
+      project.creator,
+      ...project.collaborators.filter((member) => member.id !== project.userId),
+    ];
+    const seen = await this.visibility.visibleAmong(
+      readerId,
+      members.map((member) => member.id),
+      'person',
+    );
+
+    return { ...project, blockedMembers: members.filter((member) => !seen.has(member.id)) };
   }
 
   /**
@@ -545,13 +560,21 @@ export class ProjectService {
       throw new BadRequestException('User is already a collaborator on this project');
     }
 
-    const updated = await this.prisma.project.update({
-      where: { id },
-      data: {
-        collaborators: { connect: { id: user.id } },
-      },
-      include: WITH_PEOPLE,
-      omit: WITHOUT_LEGACY_ID,
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await this.blocks.noteAddition(tx, {
+        projectId: id,
+        ownerId: project.userId,
+        memberId: user.id,
+      });
+
+      return tx.project.update({
+        where: { id },
+        data: {
+          collaborators: { connect: { id: user.id } },
+        },
+        include: WITH_PEOPLE,
+        omit: WITHOUT_LEGACY_ID,
+      });
     });
 
     // The invitee has no other signal that they were added; the project id lets the notification
@@ -618,45 +641,5 @@ export class ProjectService {
     });
 
     return updated;
-  }
-
-  /**
-   * A block takes each of the two off the projects of the other, and an unblock puts nobody back.
-   * The project of a third person is theirs to run: both stay on it.
-   *
-   * Asked again, it goes through the projects of whoever blocks alone: the other may have added them
-   * to one since, and would see them vanish from it. A failure reaches whoever blocks, who would
-   * otherwise believe the other is off their projects.
-   */
-  @OnEvent(PERSON_BLOCKED, { suppressErrors: false })
-  async onPersonBlocked({ blockerId, blockedId, isNew }: PersonBlockedEvent): Promise<void> {
-    const theirs = { userId: blockerId, collaborators: { some: { id: blockedId } } };
-    const others = { userId: blockedId, collaborators: { some: { id: blockerId } } };
-    const shared = await this.prisma.project.findMany({
-      where: isNew ? { OR: [theirs, others] } : theirs,
-      select: { id: true, userId: true },
-    });
-
-    const failures: unknown[] = [];
-    for (const { id, userId: ownerId } of shared) {
-      const leaverId = ownerId === blockerId ? blockedId : blockerId;
-      await this.removeCollaborator(id, { userId: leaverId }).catch((error: unknown) => {
-        // Taken off, or the project deleted, since it was read: there is nothing left to do.
-        if (!(error instanceof BadRequestException || error instanceof NotFoundException)) {
-          this.logger.error(
-            `Could not take user ${leaverId} off project ${id} after a block`,
-            error instanceof Error ? error.stack : undefined,
-          );
-          failures.push(error);
-        }
-      });
-    }
-
-    if (failures.length > 0) {
-      throw new InternalServerErrorException(
-        'They are blocked, but not every project you share could be left. Try again',
-        { cause: failures[0] },
-      );
-    }
   }
 }

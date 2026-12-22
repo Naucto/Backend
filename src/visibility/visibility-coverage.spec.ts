@@ -49,7 +49,6 @@ const DOES_NOT_ASK: Record<string, string[]> = {
     'FriendsService.notify',
     'NotificationsService.notifyBestEffort',
     'ProjectService.notify',
-    'ProjectService.onPersonBlocked',
     'ProjectService.removeCollaborator',
   ],
   'finds the account somebody names, or reads among those its caller asked about': [
@@ -177,6 +176,7 @@ describe('who sees whom', () => {
       'visibility/blocks.service.ts',
       'visibility/visibility.service.ts',
       'visibility/visible-to.ts',
+      'visibility/works-on.ts',
     ]);
   });
 
@@ -187,8 +187,6 @@ describe('who sees whom', () => {
       'MultiplayerService.invite',
       // Whether someone was added, said to the owner who adds or removes them.
       'ProjectService.addCollaborator',
-      // The projects of one that the other is on, for a block to take them off.
-      'ProjectService.onPersonBlocked',
       'ProjectService.removeCollaborator',
       // Shuts someone out of every room, which gives them nothing.
       'WorkSessionService.evictEverywhere',

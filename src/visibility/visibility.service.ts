@@ -3,6 +3,12 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { hidingActivityOf, hidingAnyOf, Look, Pair, Sight, visibleTo } from './visible-to';
 
+/** Somebody added to a project by an owner they had blocked. */
+export interface UnawareMember {
+  projectId: string;
+  memberId: string;
+}
+
 /**
  * The rule of `visibleTo`, for a reader that already holds the ids. One that is about to query
  * people puts `visibleTo` in its query instead, which costs nothing more.
@@ -66,5 +72,22 @@ export class VisibilityService {
     });
 
     return blocks.map(({ blockerId, blockedId }) => ({ viewerId: blockerId, personId: blockedId }));
+  }
+
+  /** Those on these projects that `worksOn` leaves out, in one query whatever the number. */
+  async unawareMembersOf(projectIds: string[]): Promise<UnawareMember[]> {
+    if (projectIds.length === 0) {
+      return [];
+    }
+
+    const among = { id: { in: projectIds } };
+    const blocks = await this.prisma.userBlock.findMany({
+      where: { addedTo: { some: among } },
+      select: { blockerId: true, addedTo: { where: among, select: { id: true } } },
+    });
+
+    return blocks.flatMap(({ blockerId, addedTo }) =>
+      addedTo.map(({ id }) => ({ projectId: id, memberId: blockerId })),
+    );
   }
 }

@@ -137,6 +137,11 @@ model UserBlock {
   blockedId String   @db.Uuid
   createdAt DateTime @default(now())
 
+  // The projects of the person blocked that they added the other to while this block stood. Whoever
+  // blocks is not told of them, and finds them once this row is gone: they are shared from then on,
+  // so a later block, which is another row, leaves them alone.
+  addedTo Project[] @relation("AddedWhileBlocked")
+
   @@unique([blockerId, blockedId])
   @@index([blockedId])
 }

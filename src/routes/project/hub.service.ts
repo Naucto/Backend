@@ -22,6 +22,7 @@ import {
   PUBLISHED,
   publishedFor,
   publishedForSql,
+  publishedOnProfile,
   RELEASED,
   ReleaseProject,
   WITH_PEOPLE,
@@ -103,17 +104,17 @@ export class HubService {
     viewerId: string | null,
     rows: ProjectWithCounts[],
   ): Promise<ReleaseProject[]> {
-    const added = rows.flatMap((row) =>
-      row.collaborators
-        .filter((member) => member.id !== row.userId)
-        .map((member) => ({ viewerId: member.id, personId: row.userId })),
+    const withOthers = rows.filter(
+      (row) => !row.collaborators.every((member) => member.id === row.userId),
     );
-    const unaware = await this.visibility.hiddenAmong(added);
+    const unaware = await this.visibility.unawareMembersOf(withOthers.map((row) => row.id));
 
     return rows.map((row) => {
       const known = row.collaborators.filter(
         (member) =>
-          !unaware.some((pair) => pair.viewerId === member.id && pair.personId === row.userId),
+          !unaware.some(
+            ({ projectId, memberId }) => projectId === row.id && memberId === member.id,
+          ),
       );
       const worksOnIt = known.some((member) => member.id === viewerId);
 
@@ -386,9 +387,10 @@ export class HubService {
     return new Map(hidden.map((project) => [project.id, hubTags(project)]));
   }
 
-  /** A page of the games on the hub that `where` narrows, as the reader is shown them. */
+  /** A page of the games on the hub that `where` narrows, as a profile shows them to the reader. */
   private async fetchReleasePage(
     viewerId: string | null,
+    profileId: string,
     where: Prisma.ProjectWhereInput,
     page: number | undefined,
     limit: number | undefined,
@@ -397,7 +399,7 @@ export class HubService {
 
     const projects = await this.prisma.project.findMany({
       // Side by side, as `where` may set a condition on the creator too.
-      where: { AND: [publishedFor(viewerId), where] },
+      where: { AND: [publishedOnProfile(viewerId, profileId), where] },
       orderBy: [{ publishedAt: 'desc' }, { updatedAt: 'desc' }, { id: 'desc' }],
       skip,
       take,
@@ -417,6 +419,7 @@ export class HubService {
   ): Promise<ReleaseProject[]> {
     return this.fetchReleasePage(
       viewerId,
+      userId,
       ownedOnly
         ? { userId }
         : {
@@ -436,6 +439,7 @@ export class HubService {
   ): Promise<ReleaseProject[]> {
     return this.fetchReleasePage(
       viewerId,
+      userId,
       {
         userId: { not: userId },
         ...creditedTo(userId, viewerId),
@@ -454,6 +458,7 @@ export class HubService {
   ): Promise<ReleaseProject[]> {
     return this.fetchReleasePage(
       viewerId,
+      userId,
       {
         userId: { not: userId },
         forkedFrom: { userId },
@@ -524,6 +529,7 @@ export class HubService {
   ): Promise<ReleaseProject[]> {
     return this.fetchReleasePage(
       viewerId,
+      userId,
       {
         userLikes: {
           some: { userId },

@@ -51,19 +51,14 @@ export class BlocksController {
   @ApiOperation({
     summary: 'Block a person, who is not told; no-op when they are blocked already',
     description:
-      'Each also leaves the projects the other owns. The friendship of the two, if any, is kept ' +
-      'and comes back with an unblock; the projects do not.',
+      'The friendship of the two, if any, is kept and comes back with an unblock. The projects ' +
+      'they share stay as they are.',
   })
   @ApiParam({ name: 'userId', type: String, format: 'uuid', description: 'ID of the person' })
   @ApiResponse({ status: HttpStatus.NO_CONTENT })
   @ApiResponse({ status: HttpStatus.BAD_REQUEST, description: 'The caller themselves' })
   @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'No such account, or a deleted one' })
   @ApiResponse({ status: HttpStatus.TOO_MANY_REQUESTS, description: 'Too many blocks in a minute' })
-  @ApiResponse({
-    status: HttpStatus.INTERNAL_SERVER_ERROR,
-    description:
-      'Blocked, but a project was not left: asking again takes them off those of the caller',
-  })
   async block(
     @Req() req: RequestWithUser,
     @Param('userId', ParseIdPipe) userId: string,
