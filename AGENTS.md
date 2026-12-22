@@ -454,7 +454,9 @@ another (`UserBlock`), and whoever is blocked must not be able to tell.
 - `BlocksService` is the only writer. Blocking tells each of two friends, once, that the other is
   offline if they saw them online, and nothing otherwise; unblocking, that they are back
   (`SIGHT_CHANGED`). `FRIENDSHIP_CHANGED` is not for that.
-  No route calls it yet, so nobody can be blocked.
+  `SIGHT_CHANGED` is silent when the other side blocks too: what a block does to the data hangs on
+  `PERSON_BLOCKED`, sent for every new one, or blocking back would tell someone they were blocked.
+  No route calls `BlocksService` yet, so nobody can be blocked.
 - **The twin runs** (`test/twins/`) prove that nobody can tell, on a real Postgres. A script says
   what Bob does. It is played with Ana having blocked Bob, then with Ana merely away, and all that
   Bob received has to be equal; then with Ana in plain sight, where it has to differ, or the script

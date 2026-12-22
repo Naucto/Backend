@@ -243,7 +243,7 @@ describe('NotificationsService', () => {
       personId: uuidOf(9),
       sight: 'person',
     });
-    // The same three statements either way: only what is dropped changes.
+    // A full bell takes the same three statements either way: only what is dropped changes.
     expect(prisma.notification.deleteMany).toHaveBeenCalledWith({
       where: { id: { in: [seen ? uuidOf(1) : uuidOf(7)] } },
     });

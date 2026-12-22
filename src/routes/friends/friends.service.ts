@@ -10,8 +10,8 @@ import { Prisma } from '@prisma/client';
 import {
   FRIENDSHIP_CHANGED,
   FriendshipChangedEvent,
-  SIGHT_CHANGED,
-  SightChangedEvent,
+  PERSON_BLOCKED,
+  PersonBlockedEvent,
 } from '../../common/domain-events';
 import { compareIds } from '../../common/ids';
 import { NotificationsService } from '../../notifications/notifications.service';
@@ -126,7 +126,12 @@ export class FriendsService {
     const pending = await this.prisma.friendRequest.findFirst({
       where: {
         ...this.requestsSeenBy(userId),
-        AND: { OR: [{ fromId: otherId }, { toId: otherId }] },
+        AND: {
+          OR: [
+            { fromId: userId, toId: otherId },
+            { fromId: otherId, toId: userId },
+          ],
+        },
       },
       select: { id: true },
     });
@@ -281,7 +286,7 @@ export class FriendsService {
     // A pending request in the other direction means both want it: accept it
     // instead of leaving two crossed requests.
     const reverse = await this.prisma.friendRequest.findFirst({
-      where: { fromId: targetId, toId: userId, from: visibleTo(userId, 'activity') },
+      where: { fromId: targetId, toId: userId, ...this.requestsSeenBy(userId) },
       select: { id: true },
     });
     if (reverse) {
@@ -326,7 +331,7 @@ export class FriendsService {
     const received = {
       id: requestId,
       toId: userId,
-      from: visibleTo(userId, 'activity'),
+      ...this.requestsSeenBy(userId),
     } satisfies Prisma.FriendRequestWhereInput;
     const request = await this.prisma.friendRequest.findFirst({
       where: received,
@@ -383,13 +388,11 @@ export class FriendsService {
    * Whoever blocks takes back what they had asked. Kept until an unblock, their request would come
    * back to the other as old as it was, where one that was cancelled never does.
    */
-  @OnEvent(SIGHT_CHANGED)
-  async onSightChanged({ blockerId, blockedId, visible }: SightChangedEvent): Promise<void> {
-    if (!visible) {
-      await this.prisma.friendRequest.deleteMany({
-        where: { fromId: blockerId, toId: blockedId },
-      });
-    }
+  @OnEvent(PERSON_BLOCKED)
+  async onPersonBlocked({ blockerId, blockedId }: PersonBlockedEvent): Promise<void> {
+    await this.prisma.friendRequest.deleteMany({
+      where: { fromId: blockerId, toId: blockedId },
+    });
   }
 
   // People the caller shared a game session with in the last `days` days, most

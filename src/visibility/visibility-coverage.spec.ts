@@ -43,7 +43,7 @@ const DOES_NOT_ASK: Record<string, string[]> = {
   'ends a friendship, which either side may do whatever the other blocked': [
     'FriendsService.remove',
   ],
-  'takes back what whoever blocks had asked of the other': ['FriendsService.onSightChanged'],
+  'takes back what whoever blocks had asked of the other': ['FriendsService.onPersonBlocked'],
   'hands who caused it to the bell, which asks for whoever it belongs to': [
     'FriendsService.notify',
     'NotificationsService.notifyBestEffort',

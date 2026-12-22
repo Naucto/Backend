@@ -102,7 +102,7 @@ export class NotificationsService {
   /**
    * Stores a notification and delivers it, unless its recipient does not see who caused it. It is
    * then written and taken back in one transaction, and answered as if it stood: whoever caused it
-   * waits for the same work either way, and nothing is left to surface after an unblock.
+   * waits for a write and its commit either way, and nothing is left to surface after an unblock.
    */
   async createNotification(input: CreateNotificationInput): Promise<NotificationPayload> {
     const { userId, actorId } = input;

@@ -347,19 +347,46 @@ describeWithDatabase('a block', () => {
     ]);
   });
 
-  it('leaves a request of before out of reach once only the one who sent it still blocks', async () => {
+  it('says as little to whoever blocks back and unblocks', async () => {
+    const dan = await world.person('dan');
     await bob.delete(`/friends/${ana.id}`);
-    await ana.post('/friends/requests', { userId: bob.id });
-    const { id } = await world.prisma.friendRequest.findFirstOrThrow();
-    // Blocked back, Ana's block changes nothing of what each sees, so it takes no request back.
-    await blocks().block(bob.id, ana.id);
-    await blocks().block(ana.id, bob.id);
-    await blocks().unblock(bob.id, ana.id);
+    // Ana blocks Bob and not Dan, both of whom had asked them.
+    const seenBy = async (person: Person): Promise<unknown[]> => {
+      await person.post('/friends/requests', { userId: ana.id });
+      await blocks().block(person.id, ana.id);
+      await blocks().unblock(person.id, ana.id);
+      await world.settle();
+      return [
+        (await person.get('/friends/requests')).body,
+        (await person.get(`/users/${ana.id}/friendship`)).body,
+        (await person.post('/friends/requests', { userId: ana.id })).status,
+      ];
+    };
+    await world.hide();
+
+    expect(await seenBy(bob)).toEqual([[], { status: 'NONE' }, 201]);
+    expect(await seenBy(dan)).toEqual([[], { status: 'NONE' }, 201]);
+  });
+
+  it('keeps out of reach a request written while the block was', async () => {
+    await bob.delete(`/friends/${ana.id}`);
+    await world.hide();
+    const { id } = await world.prisma.friendRequest.create({
+      data: { fromId: ana.id, toId: bob.id },
+    });
 
     expect((await bob.get('/friends/requests')).body).toEqual([]);
     expect((await bob.post(`/friends/requests/${id}/accept`)).status).toBe(404);
     expect((await bob.post('/friends/requests', { userId: ana.id })).status).toBe(201);
     expect(await world.prisma.friendship.count({ where: pairOf(ana, bob) })).toBe(0);
+  });
+
+  it('says nothing of the requests of others on one\'s own address', async () => {
+    const dan = await world.person('dan');
+    await dan.post('/friends/requests', { userId: ana.id });
+
+    expect((await ana.get(`/users/${ana.id}/friendship`)).body).toEqual({ status: 'NONE' });
+    expect((await dan.get(`/users/${dan.id}/friendship`)).body).toEqual({ status: 'NONE' });
   });
 
   it('keeps the bell of whoever blocks as it was, whatever the other raises', async () => {
