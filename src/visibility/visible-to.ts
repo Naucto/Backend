@@ -24,8 +24,8 @@ export interface Pair {
 }
 
 /**
- * The rule of who may see whom, and the only place that reads a block: the people `viewerId` may
- * see, as a condition on `User`. It goes on any relation that leads to a person (`author`, `host`,
+ * The rule of who may see whom, and the only file that says which blocks count: the people
+ * `viewerId` may see, as a condition on `User`. It goes on any relation that leads to a person (`author`, `host`,
  * `userA`), so the database leaves the others out before a page is cut or a count made, and no
  * query is added.
  *
