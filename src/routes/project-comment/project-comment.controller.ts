@@ -14,7 +14,7 @@ import {
 import { ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 
 import { AllowedWhileSuspended, Public, RequiresAuth } from '../../auth/access/access.decorators';
-import { RequestWithUser } from '../../auth/auth.types';
+import { RequestWithOptionalUser, RequestWithUser } from '../../auth/auth.types';
 import { ParseIdPipe } from '../../common/pipes/parse-id.pipe';
 import { CommentResponseDto, PaginatedCommentsResponseDto } from './dto/comment-response.dto';
 import { CreateCommentDto } from './dto/create-comment.dto';
@@ -44,12 +44,14 @@ export class ProjectCommentController {
   })
   async getComments(
     @Param('projectId', ParseIdPipe) projectId: string,
+    @Req() req: RequestWithOptionalUser,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
     @Query('sort') sort?: 'newest' | 'oldest',
   ): Promise<PaginatedCommentsResponseDto> {
     return this.projectCommentService.getComments(
       projectId,
+      req.user?.id ?? null,
       page ? parseInt(page, 10) : undefined,
       limit ? parseInt(limit, 10) : undefined,
       sort || 'newest',

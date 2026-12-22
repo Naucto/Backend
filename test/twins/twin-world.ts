@@ -145,6 +145,7 @@ export class TwinWorld {
   bob!: Person;
   cleo!: Person;
   private elapsedMs = 0;
+  private lastPublishedMs = 0;
 
   private constructor(
     private readonly app: TwinApp,
@@ -191,14 +192,18 @@ export class TwinWorld {
 
   /** A game on the hub, and its id. */
   async game(owner: Person, name: string): Promise<string> {
+    // Never two at the same millisecond: the hub would order them by id in one run and by date in
+    // the other.
+    this.lastPublishedMs = Math.max(Date.now(), this.lastPublishedMs + 1);
+    const publishedAt = new Date(this.lastPublishedMs);
     const { id } = await this.prisma.project.create({
       data: {
         name,
         publishedName: name,
         shortDesc: name,
         userId: owner.id,
-        publishedAt: new Date(),
-        firstPublishedAt: new Date(),
+        publishedAt,
+        firstPublishedAt: publishedAt,
       },
     });
     return id;

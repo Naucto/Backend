@@ -3,10 +3,13 @@ import { Test, TestingModule } from '@nestjs/testing';
 
 import { uuidOf } from '../../../test/uuid';
 import { PrismaService } from '../../prisma/prisma.service';
+import { VisibilityService } from '../../visibility/visibility.service';
+import { visibleTo } from '../../visibility/visible-to';
 import {
   CommentNestedReplyException,
   CommentNotFoundException,
   CommentProjectNotPublishedException,
+  CommentReplyToDeletedException,
 } from './project-comment.error';
 import { ProjectCommentService } from './project-comment.service';
 
@@ -25,6 +28,7 @@ describe('ProjectCommentService', () => {
     project: {
       findUnique: jest.fn(),
     },
+    user: { findMany: jest.fn() },
   };
 
   const author = { id: uuidOf(7), username: 'ada', nickname: null };
@@ -42,11 +46,19 @@ describe('ProjectCommentService', () => {
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
-      providers: [ProjectCommentService, { provide: PrismaService, useValue: prismaMock }],
+      providers: [
+        ProjectCommentService,
+        VisibilityService,
+        { provide: PrismaService, useValue: prismaMock },
+      ],
     }).compile();
 
     service = module.get<ProjectCommentService>(ProjectCommentService);
     jest.resetAllMocks();
+    // Nobody blocked anybody: everyone asked about is seen.
+    prismaMock.user.findMany.mockImplementation(
+      async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map((id) => ({ id })),
+    );
   });
 
   describe('getComments', () => {
@@ -61,7 +73,7 @@ describe('ProjectCommentService', () => {
       prismaMock.comment.findMany.mockResolvedValue([{ ...stored, replies: [reply] }]);
       prismaMock.comment.count.mockResolvedValue(1);
 
-      const result = await service.getComments(uuidOf(1), 2, 10, 'oldest');
+      const result = await service.getComments(uuidOf(1), null, 2, 10, 'oldest');
 
       expect(prismaMock.comment.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -102,7 +114,7 @@ describe('ProjectCommentService', () => {
       const hiddenReply = { ...hidden, id: uuidOf(6), parentId: uuidOf(5) };
       prismaMock.comment.findMany.mockResolvedValue([{ ...hidden, replies: [hiddenReply] }]);
 
-      const { comments } = await service.getComments(uuidOf(1));
+      const { comments } = await service.getComments(uuidOf(1), null);
 
       expect(comments[0]).toMatchObject({ content: '', deleted: true, removedBy: 'MODERATION' });
       expect(comments[0]?.replies?.[0]).toMatchObject({
@@ -118,21 +130,57 @@ describe('ProjectCommentService', () => {
         { ...stored, content: '', deleted: true, replies: [] },
       ]);
 
-      const { comments } = await service.getComments(uuidOf(1));
+      const { comments } = await service.getComments(uuidOf(1), null);
 
       expect(comments[0]).toMatchObject({ deleted: true, removedBy: 'USER' });
     });
 
     it('keeps a deleted comment only while it still has replies', async () => {
-      await service.getComments(uuidOf(1));
+      await service.getComments(uuidOf(1), null);
 
       const where = {
         projectId: uuidOf(1),
         parentId: null,
-        OR: [{ deleted: false }, { deleted: true, replies: { some: {} } }],
+        OR: [{ deleted: false, author: {} }, { replies: { some: { author: {} } } }],
       };
       expect(prismaMock.comment.findMany).toHaveBeenCalledWith(expect.objectContaining({ where }));
       expect(prismaMock.comment.count).toHaveBeenCalledWith({ where });
+    });
+
+    it('pages and counts only what the reader may see', async () => {
+      const viewer = uuidOf(8);
+      await service.getComments(uuidOf(1), viewer);
+
+      const author = visibleTo(viewer, 'person');
+      const where = {
+        projectId: uuidOf(1),
+        parentId: null,
+        OR: [{ deleted: false, author }, { replies: { some: { author } } }],
+      };
+      expect(prismaMock.comment.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where,
+          include: expect.objectContaining({
+            replies: expect.objectContaining({ where: { author } }),
+          }),
+        }),
+      );
+      expect(prismaMock.comment.count).toHaveBeenCalledWith({ where });
+    });
+
+    it('withholds the text of a thread whose author the reader does not see', async () => {
+      const reply = { ...stored, id: uuidOf(6), authorId: uuidOf(9), content: 'Agreed' };
+      prismaMock.comment.findMany.mockResolvedValue([{ ...stored, replies: [reply] }]);
+      prismaMock.user.findMany.mockResolvedValue([]);
+
+      const { comments } = await service.getComments(uuidOf(1), uuidOf(8));
+
+      expect(comments[0]).toMatchObject({
+        content: '',
+        deleted: true,
+        replies: [{ content: 'Agreed', deleted: false }],
+      });
+      expect(comments[0]?.removedBy).toBeUndefined();
     });
 
     it.each([
@@ -140,7 +188,7 @@ describe('ProjectCommentService', () => {
       { page: 3.9, limit: 0, expected: { page: 3, limit: 20, skip: 40 } },
       { page: NaN, limit: NaN, expected: { page: 1, limit: 20, skip: 0 } },
     ])('clamps page $page and limit $limit', async ({ page, limit, expected }) => {
-      const result = await service.getComments(uuidOf(1), page, limit);
+      const result = await service.getComments(uuidOf(1), null, page, limit);
 
       expect(prismaMock.comment.findMany).toHaveBeenCalledWith(
         expect.objectContaining({ skip: expected.skip, take: expected.limit }),
@@ -155,7 +203,7 @@ describe('ProjectCommentService', () => {
     ])('answers not found for a %s project', async (_state, project) => {
       prismaMock.project.findUnique.mockResolvedValue(project);
 
-      await expect(service.getComments(uuidOf(1))).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.getComments(uuidOf(1), null)).rejects.toBeInstanceOf(NotFoundException);
       expect(prismaMock.comment.findMany).not.toHaveBeenCalled();
     });
   });
@@ -199,6 +247,7 @@ describe('ProjectCommentService', () => {
   describe('createReply', () => {
     const parent = {
       id: uuidOf(5),
+      authorId: uuidOf(7),
       parentId: null,
       projectId: uuidOf(1),
       deleted: false,
@@ -252,6 +301,16 @@ describe('ProjectCommentService', () => {
       await expect(
         service.createReply(uuidOf(1), uuidOf(5), uuidOf(8), 'Agreed'),
       ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prismaMock.comment.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses a reply to someone the author of it does not see, as to a deleted comment', async () => {
+      prismaMock.comment.findUnique.mockResolvedValue(parent);
+      prismaMock.user.findMany.mockResolvedValue([]);
+
+      await expect(
+        service.createReply(uuidOf(1), uuidOf(5), uuidOf(8), 'Agreed'),
+      ).rejects.toBeInstanceOf(CommentReplyToDeletedException);
       expect(prismaMock.comment.create).not.toHaveBeenCalled();
     });
 

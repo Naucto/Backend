@@ -3,6 +3,8 @@ import { Prisma } from '@prisma/client';
 
 import { pageWindow } from '../../common/page-window';
 import { PrismaService } from '../../prisma/prisma.service';
+import { VisibilityService } from '../../visibility/visibility.service';
+import { visibleTo } from '../../visibility/visible-to';
 import { ProjectHiddenException } from '../project/project.error';
 import { CommentResponseDto, PaginatedCommentsResponseDto } from './dto/comment-response.dto';
 import {
@@ -46,10 +48,17 @@ type CommentRecord = CommentReplyRecord & {
 /**
  * What anyone but staff reads of a comment. One that moderation hid keeps its text in the database
  * for a restore, so the text is withheld here, the one place a comment is turned into an answer.
+ *
+ * So is the text of someone the reader does not see, which reads as deleted. Nobody removed it, so
+ * nobody is named as having done so.
  */
 function published(
   comment: CommentReplyRecord,
+  seesAuthor: boolean,
 ): Pick<CommentResponseDto, 'content' | 'deleted' | 'removedBy'> {
+  if (!seesAuthor) {
+    return { content: '', deleted: true };
+  }
   if (comment.hiddenAt) {
     return { content: '', deleted: true, removedBy: 'MODERATION' };
   }
@@ -60,26 +69,22 @@ function published(
 
 @Injectable()
 export class ProjectCommentService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly visibility: VisibilityService,
+  ) {}
 
-  private buildVisibleTopLevelCommentWhere(projectId: string): Prisma.CommentWhereInput {
-    return {
-      projectId,
-      parentId: null,
-      OR: [{ deleted: false }, { deleted: true, replies: { some: {} } }],
-    };
-  }
-
-  private mapComment(comment: CommentRecord): CommentResponseDto {
+  /** Whoever loads the replies leaves out those whose author the reader does not see. */
+  private mapComment(comment: CommentRecord, seesAuthor = true): CommentResponseDto {
     return {
       id: comment.id,
-      ...published(comment),
+      ...published(comment, seesAuthor),
       createdAt: comment.createdAt,
       projectId: comment.projectId,
       author: comment.author,
       replies: comment.replies?.map((reply) => ({
         id: reply.id,
-        ...published(reply),
+        ...published(reply, true),
         createdAt: reply.createdAt,
         projectId: reply.projectId,
         author: reply.author,
@@ -87,8 +92,14 @@ export class ProjectCommentService {
     };
   }
 
+  /**
+   * A page of threads as `viewerId` reads them, `null` for a reader without an account. What was
+   * written by someone they do not see is left out before the page is cut and the total counted,
+   * except a thread that someone they do see answered: it stays, and counts, as a deleted comment.
+   */
   async getComments(
     projectId: string,
+    viewerId: string | null,
     page?: number,
     limit?: number,
     sort: 'newest' | 'oldest' = 'newest',
@@ -107,14 +118,22 @@ export class ProjectCommentService {
 
     const pagination = pageWindow(page, limit, DEFAULT_COMMENTS_LIMIT);
     const orderBy = sort === 'newest' ? 'desc' : 'asc';
-    const visibleCommentWhere = this.buildVisibleTopLevelCommentWhere(projectId);
+    const author = visibleTo(viewerId, 'person');
+    // A thread that is deleted, or whose author the reader does not see, stays for its replies:
+    // hiding it whole would take away what the others wrote under it.
+    const where: Prisma.CommentWhereInput = {
+      projectId,
+      parentId: null,
+      OR: [{ deleted: false, author }, { replies: { some: { author } } }],
+    };
 
     const [comments, total] = await Promise.all([
       this.prisma.comment.findMany({
-        where: visibleCommentWhere,
+        where,
         include: {
           author: { select: AUTHOR_SELECT },
           replies: {
+            where: { author },
             include: {
               author: { select: AUTHOR_SELECT },
             },
@@ -125,13 +144,18 @@ export class ProjectCommentService {
         skip: pagination.skip,
         take: pagination.take,
       }),
-      this.prisma.comment.count({
-        where: visibleCommentWhere,
-      }),
+      this.prisma.comment.count({ where }),
     ]);
+    const visibleAuthors = await this.visibility.visibleAmong(
+      viewerId,
+      comments.map((comment) => comment.authorId),
+      'person',
+    );
 
     return {
-      comments: comments.map((comment) => this.mapComment(comment)),
+      comments: comments.map((comment) =>
+        this.mapComment(comment, visibleAuthors.has(comment.authorId)),
+      ),
       total,
       page: pagination.page,
       limit: pagination.limit,
@@ -183,6 +207,7 @@ export class ProjectCommentService {
       where: { id: commentId },
       select: {
         id: true,
+        authorId: true,
         parentId: true,
         projectId: true,
         deleted: true,
@@ -210,7 +235,13 @@ export class ProjectCommentService {
       throw new CommentNestedReplyException();
     }
 
-    if (parentComment.deleted || parentComment.hiddenAt) {
+    const seesAuthor = await this.visibility.canSee({
+      viewerId: userId,
+      personId: parentComment.authorId,
+      sight: 'person',
+    });
+    // To whoever does not see its author it reads as deleted, so it is refused as a deleted one.
+    if (parentComment.deleted || parentComment.hiddenAt || !seesAuthor) {
       throw new CommentReplyToDeletedException();
     }
 

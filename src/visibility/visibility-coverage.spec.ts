@@ -128,7 +128,6 @@ const STILL_TO_ASK: Record<string, string[]> = {
     'MultiplayerService.list',
     'MultiplayerService.roster',
   ],
-  comments: ['ProjectCommentService.createReply', 'ProjectCommentService.getComments'],
   'people search': ['UserService.findIdByFriendCode', 'UserService.searchPublic'],
 };
 
