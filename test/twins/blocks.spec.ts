@@ -1,5 +1,6 @@
 import request from 'supertest';
 
+import { FriendsService } from '../../src/routes/friends/friends.service';
 import { AccountDeletionService } from '../../src/routes/user/account-deletion.service';
 import { BlocksService } from '../../src/visibility/blocks.service';
 import { describeWithDatabase, useTwinApp } from './twin-app';
@@ -495,4 +496,199 @@ describeWithDatabase('a block', () => {
       await expect(blocks().unblock(ana.id, bob.id)).resolves.toBeUndefined();
     },
   );
+
+  describe('and multiplayer', () => {
+    interface Listed {
+      sessionUuid: string;
+      playerCount: number;
+      roster: { username: string }[];
+    }
+
+    let game: string;
+    beforeEach(async () => {
+      game = await world.game(cleo, 'Asteroids');
+    });
+
+    const host = async (person: Person, visibility = 'PUBLIC'): Promise<string> =>
+      (
+        (
+          await person.post('/game-sessions', {
+            projectId: game,
+            title: `By ${person.username}`,
+            maxPlayers: 4,
+            visibility,
+          })
+        ).body as Listed
+      ).sessionUuid;
+    const join = (person: Person, id: string): Promise<{ status: number; body: unknown }> =>
+      person.post(`/game-sessions/${id}/join`, {});
+    const listedTo = async (person: Person, query = ''): Promise<Listed[]> =>
+      ((await person.get(`/game-sessions${query}`)).body as { sessions: Listed[] }).sessions;
+    const namesIn = ({ roster }: Listed): string[] => roster.map(({ username }) => username).sort();
+    const seats = async (id: string): Promise<string[]> =>
+      (
+        await world.prisma.gameSession.findUniqueOrThrow({
+          where: { sessionId: id },
+          select: { otherUsers: { select: { username: true } } },
+        })
+      ).otherUsers.map(({ username }) => username);
+
+    it.each([
+      ['ana', 'bob'],
+      ['bob', 'ana'],
+    ] as const)(
+      'hides what %s hosts from %s, and from nobody else',
+      async (hostName, otherName) => {
+        const [hosting, other] = [world[hostName], world[otherName]];
+        const open = await host(hosting);
+        const { joinCode } = await world.prisma.gameSession.update({
+          where: { sessionId: await host(hosting, 'INVITE_CODE') },
+          data: { projectId: await world.game(cleo, 'Breakout') },
+        });
+        const reopened = await host(hosting);
+        await world.hide();
+
+        for (const query of ['', `?projectId=${game}`, '?q=by']) {
+          expect(await listedTo(other, query)).toEqual([]);
+          expect((await listedTo(cleo, query)).map(({ sessionUuid }) => sessionUuid)).toEqual([
+            reopened,
+          ]);
+        }
+        const ended = await join(other, open);
+        const hidden = await join(other, reopened);
+        expect(hidden.status).toBe(404);
+        expect(JSON.stringify(hidden.body)).toBe(
+          JSON.stringify(ended.body).replace(open, reopened),
+        );
+        expect((await other.get(`/game-sessions/${reopened}`)).status).toBe(404);
+        expect(await other.post('/game-sessions/join-by-code', { joinCode })).toMatchObject({
+          status: 400,
+          body: { message: 'Invalid join code' },
+        });
+        expect((await join(cleo, reopened)).status).toBe(200);
+      },
+    );
+
+    it('leaves the list as long as it can be', async () => {
+      const row = (hostId: string, startedAt: Date): object => ({
+        hostId,
+        projectId: game,
+        title: 'Race',
+        maxPlayers: 4,
+        startedAt,
+      });
+      await world.prisma.gameSession.createMany({
+        data: [
+          ...Array.from({ length: 50 }, () => row(cleo.id, new Date(Date.now() - 60_000))),
+          ...Array.from({ length: 50 }, () => row(ana.id, new Date())),
+        ] as never,
+      });
+
+      await world.hide();
+
+      expect(await listedTo(bob)).toHaveLength(50);
+    });
+
+    it("leaves each unnamed to the other in somebody else's session, and counts them", async () => {
+      const id = await host(cleo);
+      await join(ana, id);
+      await join(bob, id);
+      const seen = async (person: Person): Promise<unknown[]> => {
+        const [listed] = await listedTo(person);
+        const fetched = (await person.get(`/game-sessions/${id}`)).body as Listed;
+        const { players } = (await person.get(`/game-sessions/${id}/players`)).body as {
+          players: { username: string }[];
+        };
+        return [
+          namesIn(listed!),
+          namesIn(fetched),
+          players.map(({ username }) => username).sort(),
+          listed?.playerCount,
+          fetched.playerCount,
+        ];
+      };
+
+      await world.hide();
+
+      const [toAna, toBob, toAll] = [
+        ['ana', 'cleo'],
+        ['bob', 'cleo'],
+        ['ana', 'bob', 'cleo'],
+      ];
+      expect(await seen(ana)).toEqual([toAna, toAna, toAna, 3, 3]);
+      expect(await seen(bob)).toEqual([toBob, toBob, toBob, 3, 3]);
+      expect(await seen(cleo)).toEqual([toAll, toAll, toAll, 3, 3]);
+    });
+
+    it.each([
+      ['ana', 'bob'],
+      ['bob', 'ana'],
+    ] as const)(
+      'lets a session of %s with %s in it run to its end',
+      async (hostName, guestName) => {
+        const [hosting, guest] = [world[hostName], world[guestName]];
+        const id = await host(hosting, 'FRIENDS_ONLY');
+        await join(guest, id);
+        await ana.connect();
+        await bob.connect();
+        // The tickets differ by the second they were signed at.
+        const table = async (): Promise<unknown[]> => [
+          (await hosting.get(`/game-sessions/${id}/players`)).body,
+          (await guest.get(`/game-sessions/${id}/players`)).body,
+          (await guest.get(`/game-sessions/${id}`)).body,
+          (await guest.post(`/game-sessions/${id}/ticket`, {})).status,
+          (await join(guest, id)).status,
+        ];
+        const before = await table();
+        expect(before.slice(3)).toEqual([200, 200]);
+
+        expect(await receivedBy(bob, () => world.hide())).toEqual([offline(ana)]);
+
+        expect(await table()).toEqual(before);
+        // No longer listed: it would say that whoever hosts it is still there.
+        expect(await listedTo(guest)).toEqual([]);
+        expect(await seats(id)).toEqual([guest.username]);
+
+        // Whoever gives the seat up is outside, like anybody else.
+        expect((await guest.post(`/game-sessions/${id}/leave`)).status).toBe(200);
+        expect((await join(guest, id)).status).toBe(404);
+      },
+    );
+
+    it('lets no invitation of whoever blocked reach the other, who is not refused theirs', async () => {
+      await world.prisma.project.update({
+        where: { id: game },
+        data: { collaborators: { connect: [{ id: ana.id }, { id: bob.id }] } },
+      });
+      const [byAna, byBob] = [await host(ana), await host(bob)];
+      await world.hide();
+
+      const refused = await ana.post(`/game-sessions/${byAna}/invite`, { userId: bob.id });
+      const sent = await bob.post(`/game-sessions/${byBob}/invite`, { userId: ana.id });
+
+      expect([refused.status, sent.status]).toEqual([404, 200]);
+      expect(await world.prisma.notification.count({ where: { userId: bob.id } })).toBe(0);
+    });
+
+    it.each(['PUBLIC', 'FRIENDS_ONLY'])(
+      'keeps out someone who was joining a %s session at that moment',
+      async (visibility) => {
+        const id = await host(ana, visibility);
+        const friends = world.service(FriendsService);
+        const areFriends = friends.areFriends.bind(friends);
+        // The session has been found by then, and the seat is not taken yet.
+        const asked = jest.spyOn(friends, 'areFriends').mockImplementationOnce(async (look) => {
+          await world.hide();
+          return areFriends(look);
+        });
+
+        const { status, body } = await join(bob, id);
+        asked.mockRestore();
+
+        expect(status).toBe(404);
+        expect(body).toMatchObject({ message: `No game session found for UUID ${id}` });
+        expect(await seats(id)).toEqual([]);
+      },
+    );
+  });
 });
