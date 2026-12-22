@@ -37,8 +37,13 @@ const WAYS_TO_ASK = new Set([
 
 const READS = /^(find|count|groupBy|aggregate)/;
 
+interface ModelRead {
+  is: PersonRead;
+  writesToo?: true;
+}
+
 /** The Prisma models that say something of a person, and what reaching each one is. */
-const MODELS = new Map<string, { is: PersonRead; writesToo?: true }>([
+const MODELS = new Map<string, ModelRead>([
   ['user', { is: 'people' }],
   ['friendship', { is: 'friendships', writesToo: true }],
   ['friendRequest', { is: 'friendships', writesToo: true }],
@@ -57,7 +62,10 @@ const PERSON_RELATIONS = new Set(
 
 const NOTIFIES = new Set(['createNotification', 'notifyBestEffort']);
 const PRESENCE_READS = new Set(['get', 'countsByKind']);
-const TABLES_IN_SQL = /"(User|Friendship|FriendRequest|GameSession|WorkSession|Comment)"/;
+/** A friendship decides what its caller shows or opens: who asks for one is a reader too. */
+const FRIENDSHIP_READS = new Set(['areFriends', 'friendIdsOf']);
+/** The same models, as raw SQL names their tables. */
+const TABLES_IN_SQL = new RegExp(`"(${[...MODELS.keys()].join('|')})"`, 'i');
 
 interface Unit {
   name: string;
@@ -66,13 +74,18 @@ interface Unit {
   body: ts.Node;
 }
 
+interface ParsedFile {
+  units: Unit[];
+  constants: Map<string, ts.Node>;
+}
+
 function walk(node: ts.Node, visit: (node: ts.Node) => void): void {
   visit(node);
   ts.forEachChild(node, (child) => walk(child, visit));
 }
 
 /** Every method and top-level function, and every constant declared at the top of a file. */
-function parse(file: string): { units: Unit[]; constants: Map<string, ts.Node> } {
+function parse(file: string): ParsedFile {
   const source = ts.createSourceFile(
     file,
     readFileSync(join(SOURCE_ROOT, file), 'utf-8'),
@@ -160,6 +173,9 @@ function readsOf(unit: Unit, selects: Set<string>, notifiers: Set<string>): Set<
     const model = MODELS.get(receiver);
     if (model && (model.writesToo || READS.test(method))) {
       reads.add(model.is);
+    }
+    if (FRIENDSHIP_READS.has(method)) {
+      reads.add('friendships');
     }
     if (NOTIFIES.has(method) || (receiver === 'this' && notifiers.has(`${unit.owner}.${method}`))) {
       reads.add('notifications');
