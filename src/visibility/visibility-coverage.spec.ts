@@ -67,8 +67,10 @@ const DOES_NOT_ASK: Record<string, string[]> = {
     'UserService.findPublicProfileByUsername',
   ],
   'opens a game or a collection by its address, or acts on it, which a block leaves possible': [
+    'CollectionsService.addGame',
     'CollectionsService.requireReadable',
     'CollectionsService.update',
+    'HubService.fetchRelease',
     'HubService.fork',
     'HubService.requirePublished',
     'PublishedReleasesService.isPublished',
