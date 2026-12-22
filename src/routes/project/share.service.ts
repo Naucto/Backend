@@ -114,7 +114,7 @@ export class ShareService {
    * 404 for a draft or a gap and a 403 for a withheld game, as the hub answers.
    */
   async gamePreview(projectId: string): Promise<string> {
-    const release = await this.hubService.fetchRelease(projectId);
+    const release = await this.hubService.fetchRelease(null, projectId);
     const address = siteUrls.play(release.id);
     const description =
       release.longDesc ||
@@ -189,7 +189,7 @@ ${head}
     if (!projectId) {
       throw new NotFoundException('Not the address of a game on Naucto');
     }
-    const release = await this.hubService.fetchRelease(projectId);
+    const release = await this.hubService.fetchRelease(null, projectId);
     const width = Math.min(EMBED_WIDTH, maxWidth ?? EMBED_WIDTH);
     const height = Math.min(EMBED_HEIGHT, maxHeight ?? EMBED_HEIGHT);
 

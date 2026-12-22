@@ -127,7 +127,7 @@ describe('MultiplayerService', () => {
   const eventEmitter = { emit: jest.fn() };
   const friendsService = { areFriends: jest.fn(), friendIdsOf: jest.fn() };
   const visibility = { visibleAmong: jest.fn() };
-  const projectService = { findOne: jest.fn(), lookOf: jest.fn() };
+  const projectService = { findOne: jest.fn(), isWorkedOnBy: jest.fn(), lookOf: jest.fn() };
   const webrtcService = { buildOffer: jest.fn() };
   const jwtService = { sign: jest.fn(), verify: jest.fn() };
   const accounting = {
@@ -232,8 +232,9 @@ describe('MultiplayerService', () => {
 
     it('refuses to host an unpublished project the caller does not work on', async () => {
       projectService.findOne.mockResolvedValueOnce(
-        makeProject({ creator: { id: uuidOf(7) }, collaborators: [{ id: uuidOf(8) }] }),
+        makeProject({ creator: { id: uuidOf(7) } }),
       );
+      projectService.isWorkedOnBy.mockResolvedValueOnce(false);
 
       await expect(
         service.create(uuidOf(1), {
@@ -248,8 +249,9 @@ describe('MultiplayerService', () => {
 
     it('lets a collaborator host an unpublished project', async () => {
       projectService.findOne.mockResolvedValueOnce(
-        makeProject({ creator: { id: uuidOf(7) }, collaborators: [{ id: uuidOf(1) }] }),
+        makeProject({ creator: { id: uuidOf(7) } }),
       );
+      projectService.isWorkedOnBy.mockResolvedValueOnce(true);
       gameSession.findFirst.mockResolvedValueOnce(null);
       gameSession.create.mockResolvedValueOnce(makeSession());
 

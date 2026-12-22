@@ -6,6 +6,7 @@ import { Readable } from 'stream';
 import { withEnv } from '../../../test/env';
 import { draft, knownError, ProjectMocks, released } from '../../../test/project-mocks';
 import { uuidOf } from '../../../test/uuid';
+import { worksOn } from '../../visibility/works-on';
 import { PROJECT_NAME_MAX_LENGTH } from './dto/project-field-limits';
 import { HubService } from './hub.service';
 import { ProjectHiddenException } from './project.error';
@@ -196,7 +197,7 @@ describe('HubService', () => {
     it('names the people on a project without their addresses', async () => {
       prismaMock.project.findMany.mockResolvedValue([{ ...released, ...counts }]);
 
-      const result = await service.fetchRelease(uuidOf(2));
+      const result = await service.fetchRelease(null, uuidOf(2));
 
       expect(result.creator).not.toHaveProperty('email');
       for (const collaborator of result.collaborators) {
@@ -209,7 +210,7 @@ describe('HubService', () => {
         { ...draft, publishedAt: new Date(), ...counts },
       ]);
 
-      await expect(service.fetchRelease(uuidOf(1))).resolves.toMatchObject({
+      await expect(service.fetchRelease(null, uuidOf(1))).resolves.toMatchObject({
         name: 'Project A',
         shortDesc: 'Short A',
         longDesc: 'Long A',
@@ -227,7 +228,7 @@ describe('HubService', () => {
         },
       ]);
 
-      const result = await service.fetchRelease(uuidOf(2));
+      const result = await service.fetchRelease(null, uuidOf(2));
 
       expect(result.shortDesc).toBe('');
     });
@@ -235,7 +236,7 @@ describe('HubService', () => {
     it('answers a draft as it answers a gap, and asks only for what the hub carries', async () => {
       prismaMock.project.findMany.mockResolvedValue([]);
 
-      await expect(service.fetchRelease(uuidOf(1))).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.fetchRelease(null, uuidOf(1))).rejects.toBeInstanceOf(NotFoundException);
       expect(prismaMock.project.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: { in: [uuidOf(1)] }, publishedAt: { not: null }, hiddenAt: null },
@@ -247,7 +248,9 @@ describe('HubService', () => {
       prismaMock.project.findMany.mockResolvedValue([]);
       prismaMock.project.count.mockResolvedValueOnce(1);
 
-      await expect(service.fetchRelease(uuidOf(12))).rejects.toBeInstanceOf(ProjectHiddenException);
+      await expect(service.fetchRelease(null, uuidOf(12))).rejects.toBeInstanceOf(
+        ProjectHiddenException,
+      );
     });
   });
 
@@ -261,7 +264,7 @@ describe('HubService', () => {
         'releases by id',
         (): Promise<unknown> => {
           prismaMock.project.findMany.mockResolvedValueOnce([row]);
-          return service.fetchReleasesByIds([released.id]);
+          return service.fetchReleasesByIds(null, [released.id]);
         },
         (): jest.Mock => prismaMock.project.findMany,
       ],
@@ -278,7 +281,7 @@ describe('HubService', () => {
         (): Promise<unknown> => {
           prismaMock.project.count.mockResolvedValueOnce(1);
           prismaMock.project.findMany.mockResolvedValueOnce([row]);
-          return service.fetchPublishedGamesPaginated();
+          return service.fetchPublishedGamesPaginated(null);
         },
         (): jest.Mock => prismaMock.project.findMany,
       ],
@@ -286,7 +289,7 @@ describe('HubService', () => {
         'the releases of a person',
         (): Promise<unknown> => {
           prismaMock.project.findMany.mockResolvedValueOnce([row]);
-          return service.fetchPublishedGamesByUser(uuidOf(1));
+          return service.fetchPublishedGamesByUser(null, uuidOf(1));
         },
         (): jest.Mock => prismaMock.project.findMany,
       ],
@@ -320,7 +323,7 @@ describe('HubService', () => {
         { ...released, id: uuidOf(9), ...counts },
       ]);
 
-      const result = await service.fetchReleasesByIds([uuidOf(9), uuidOf(7), uuidOf(5)]);
+      const result = await service.fetchReleasesByIds(null, [uuidOf(9), uuidOf(7), uuidOf(5)]);
 
       expect(result.map((release) => release.id)).toEqual([uuidOf(9), uuidOf(5)]);
     });
@@ -339,7 +342,7 @@ describe('HubService', () => {
         },
       ]);
 
-      const [release] = await service.fetchReleasesByIds([uuidOf(2)]);
+      const [release] = await service.fetchReleasesByIds(null, [uuidOf(2)]);
 
       expect(release?.coverUrl).toBe(`https://cdn.test/projects/${uuidOf(2)}/image?v=abc`);
       expect(s3ServiceMock.getFileMetadataOrNull).not.toHaveBeenCalled();
@@ -350,7 +353,7 @@ describe('HubService', () => {
         { ...released, iconUrl: `https://cdn.test/projects/${uuidOf(2)}/image`, ...counts },
       ]);
 
-      const [release] = await service.fetchReleasesByIds([uuidOf(2)]);
+      const [release] = await service.fetchReleasesByIds(null, [uuidOf(2)]);
 
       expect(release?.coverUrl).toBe(`https://cdn.test/projects/${uuidOf(2)}/image`);
     });
@@ -358,7 +361,7 @@ describe('HubService', () => {
     it('is null for a game without a cover', async () => {
       prismaMock.project.findMany.mockResolvedValue([{ ...released, ...counts }]);
 
-      const [release] = await service.fetchReleasesByIds([uuidOf(2)]);
+      const [release] = await service.fetchReleasesByIds(null, [uuidOf(2)]);
 
       expect(release?.coverUrl).toBeNull();
     });
@@ -372,7 +375,7 @@ describe('HubService', () => {
         { ...released, clipVersion: '"c11p"', ...counts },
       ]);
 
-      const [release] = await service.fetchReleasesByIds([uuidOf(2)]);
+      const [release] = await service.fetchReleasesByIds(null, [uuidOf(2)]);
 
       expect(release?.clipUrl).toBe(`https://cdn.test/projects/${uuidOf(2)}/clip?v=c11p`);
       expect(s3ServiceMock.getFileMetadataOrNull).not.toHaveBeenCalled();
@@ -381,7 +384,7 @@ describe('HubService', () => {
     it('is null for a game without a clip', async () => {
       prismaMock.project.findMany.mockResolvedValue([{ ...released, ...counts }]);
 
-      const [release] = await service.fetchReleasesByIds([uuidOf(2)]);
+      const [release] = await service.fetchReleasesByIds(null, [uuidOf(2)]);
 
       expect(release?.clipUrl).toBeNull();
     });
@@ -395,7 +398,7 @@ describe('HubService', () => {
         { ...released, diskColor: '#10d275', diskFinish: 'stripes', ...counts },
       ]);
 
-      const [release] = await service.fetchReleasesByIds([uuidOf(2)]);
+      const [release] = await service.fetchReleasesByIds(null, [uuidOf(2)]);
 
       expect(release?.disk).toEqual({ color: '#10d275', finish: 'stripes' });
     });
@@ -403,7 +406,7 @@ describe('HubService', () => {
     it('is null for a game nobody styled', async () => {
       prismaMock.project.findMany.mockResolvedValue([{ ...released, ...counts }]);
 
-      const [release] = await service.fetchReleasesByIds([uuidOf(2)]);
+      const [release] = await service.fetchReleasesByIds(null, [uuidOf(2)]);
 
       expect(release?.disk).toBeNull();
     });
@@ -558,7 +561,7 @@ describe('HubService', () => {
       prismaMock.project.count.mockResolvedValue(1);
       prismaMock.project.findMany.mockResolvedValue([publishedProject]);
 
-      const result = await service.fetchPublishedGamesPaginated(2, 1);
+      const result = await service.fetchPublishedGamesPaginated(null, 2, 1);
 
       expect(prismaMock.project.count).toHaveBeenCalledWith({
         where: { publishedAt: { not: null }, hiddenAt: null },
@@ -599,7 +602,7 @@ describe('HubService', () => {
       prismaMock.project.count.mockResolvedValue(1);
       prismaMock.project.findMany.mockResolvedValue([publishedProject]);
 
-      const result = await service.fetchPublishedGamesPaginated(0, 500);
+      const result = await service.fetchPublishedGamesPaginated(null, 0, 500);
 
       expect(prismaMock.project.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -615,7 +618,7 @@ describe('HubService', () => {
       prismaMock.project.count.mockResolvedValue(1);
       prismaMock.project.findMany.mockResolvedValue([publishedProject]);
 
-      await service.fetchPublishedGamesPaginated(1, 10, {}, 'popular');
+      await service.fetchPublishedGamesPaginated(null, 1, 10, {}, 'popular');
 
       expect(prismaMock.project.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -636,7 +639,7 @@ describe('HubService', () => {
           [uuidOf(3), uuidOf(8), uuidOf(9)].map((id) => ({ ...publishedProject, id })),
         );
 
-      const result = await service.fetchPublishedGamesPaginated(1, 3, {}, 'discussed');
+      const result = await service.fetchPublishedGamesPaginated(null, 1, 3, {}, 'discussed');
 
       expect(prismaMock.comment.groupBy).toHaveBeenCalledWith({
         by: ['projectId'],
@@ -674,7 +677,7 @@ describe('HubService', () => {
       prismaMock.comment.groupBy.mockResolvedValue([]);
       prismaMock.project.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
 
-      await service.fetchPublishedGamesPaginated(3, 3, {}, 'discussed');
+      await service.fetchPublishedGamesPaginated(null, 3, 3, {}, 'discussed');
 
       expect(prismaMock.project.findMany).toHaveBeenNthCalledWith(
         1,
@@ -686,7 +689,7 @@ describe('HubService', () => {
       prismaMock.project.count.mockResolvedValue(0);
       prismaMock.project.findMany.mockResolvedValue([]);
 
-      await service.fetchPublishedGamesPaginated(1, 10, { search: 'snake' });
+      await service.fetchPublishedGamesPaginated(null, 1, 10, { search: 'snake' });
 
       const where = prismaMock.project.count.mock.calls[0]![0]!.where;
       expect(where).toEqual(
@@ -704,7 +707,7 @@ describe('HubService', () => {
       prismaMock.project.count.mockResolvedValue(0);
       prismaMock.project.findMany.mockResolvedValue([]);
 
-      await service.fetchPublishedGamesPaginated(1, 10, { search: 'snake' });
+      await service.fetchPublishedGamesPaginated(null, 1, 10, { search: 'snake' });
 
       const where = prismaMock.project.count.mock.calls[0]![0]!.where as {
         AND: { OR?: unknown[] }[];
@@ -726,7 +729,7 @@ describe('HubService', () => {
       const week = 7 * 24 * 60 * 60 * 1000;
       const asked = Date.now();
 
-      await service.fetchPublishedGamesPaginated(1, 10, { releaseWindow: '7d' });
+      await service.fetchPublishedGamesPaginated(null, 1, 10, { releaseWindow: '7d' });
 
       const where = prismaMock.project.count.mock.calls[0]![0]!.where as {
         AND: [{ firstPublishedAt: { gte: Date } }];
@@ -740,7 +743,7 @@ describe('HubService', () => {
       prismaMock.project.count.mockResolvedValue(0);
       prismaMock.project.findMany.mockResolvedValue([]);
 
-      await service.fetchPublishedGamesPaginated(1, 10, { releaseWindow: 'all' });
+      await service.fetchPublishedGamesPaginated(null, 1, 10, { releaseWindow: 'all' });
 
       expect(prismaMock.project.count).toHaveBeenCalledWith({
         where: { publishedAt: { not: null }, hiddenAt: null },
@@ -751,7 +754,7 @@ describe('HubService', () => {
       prismaMock.project.count.mockResolvedValue(0);
       prismaMock.project.findMany.mockResolvedValue([]);
 
-      await service.fetchPublishedGamesPaginated(1, 10, {
+      await service.fetchPublishedGamesPaginated(null, 1, 10, {
         tags: [' Action ', 'action', ''],
       });
 
@@ -778,7 +781,7 @@ describe('HubService', () => {
     it('should exclude games the person owns from their collaborations', async () => {
       prismaMock.project.findMany.mockResolvedValue([]);
 
-      await service.fetchCollaborationsByUser(uuidOf(7));
+      await service.fetchCollaborationsByUser(null, uuidOf(7));
 
       expect(prismaMock.project.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -786,7 +789,7 @@ describe('HubService', () => {
             publishedAt: { not: null },
             hiddenAt: null,
             userId: { not: uuidOf(7) },
-            collaborators: { some: { id: uuidOf(7) } },
+            ...worksOn(uuidOf(7)),
           },
         }),
       );
@@ -795,7 +798,7 @@ describe('HubService', () => {
     it('should list remixes by the owner of what they were forked from', async () => {
       prismaMock.project.findMany.mockResolvedValue([]);
 
-      await service.fetchRemixesOfUser(uuidOf(7));
+      await service.fetchRemixesOfUser(null, uuidOf(7));
 
       expect(prismaMock.project.findMany).toHaveBeenCalledWith(
         expect.objectContaining({

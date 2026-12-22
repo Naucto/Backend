@@ -58,7 +58,7 @@ describe('ShareService', () => {
 
       const page = await service.gamePreview(GAME);
 
-      expect(hub.fetchRelease).toHaveBeenCalledWith(GAME);
+      expect(hub.fetchRelease).toHaveBeenCalledWith(null, GAME);
       expect(tag(page, 'og:title')).toBe('Space &lt;Cat&gt;');
       expect(tag(page, 'og:description')).toMatch(/\n\nMeow in orbit$/);
       expect(tag(page, 'description')).toBe('Meow in orbit');
@@ -153,7 +153,7 @@ describe('ShareService', () => {
         maxWidth: 400,
       });
 
-      expect(hub.fetchRelease).toHaveBeenCalledWith(GAME);
+      expect(hub.fetchRelease).toHaveBeenCalledWith(null, GAME);
       expect(answer).toMatchObject({
         type: 'rich',
         title: 'Space <Cat>',

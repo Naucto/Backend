@@ -1,5 +1,6 @@
 import {
   callersOfBlocks,
+  filesFilteringByMember,
   filesNamingBlocks,
   PersonReader,
   personReaders,
@@ -27,7 +28,6 @@ const DOES_NOT_ASK: Record<string, string[]> = {
       'NotificationsController.sendTestNotification',
       'NotificationsService.isActiveUser',
       'NotificationsService.mailNotification',
-      'ProjectCollaboratorGuard.canActivate',
       'ProjectCreatorGuard.canActivate',
       'UserService.findAll',
       'UserService.findByEmail',
@@ -71,9 +71,6 @@ const DOES_NOT_ASK: Record<string, string[]> = {
     'CollectionsService.listedByIds',
     'CollectionsService.requireReadable',
     'CollectionsService.update',
-    'HubService.fetchPublishedGamesPaginated',
-    'HubService.fetchReleasePage',
-    'HubService.fetchReleasesByIds',
     'HubService.fork',
     'UserAnalyticsService.playedGames',
   ],
@@ -83,8 +80,8 @@ const DOES_NOT_ASK: Record<string, string[]> = {
     'HubSnapshotService.readSignals',
   ],
   'shows a project to those who work on it, each other included': [
-    'HubService.fetchLastEdited',
     'ProjectContentService.import',
+    'ProjectService.addCollaborator',
     'ProjectService.create',
     'ProjectService.findAll',
     'ProjectService.findOne',
@@ -116,9 +113,7 @@ const DOES_NOT_ASK: Record<string, string[]> = {
  * Readers that still show one person to another without the rule, or with only a part of it. It
  * only gets shorter: nothing may let an account block while one is left.
  */
-const STILL_TO_ASK: Record<string, string[]> = {
-  'who works on a project': ['ProjectService.addCollaborator'],
-};
+const STILL_TO_ASK: Record<string, string[]> = {};
 
 const listed = (lists: Record<string, string[]>): string[] => Object.values(lists).flat();
 
@@ -170,6 +165,17 @@ describe('who sees whom', () => {
       'visibility/blocks.service.ts',
       'visibility/visibility.service.ts',
       'visibility/visible-to.ts',
+    ]);
+  });
+
+  // Someone they blocked may have added them: only `worksOn` says which projects are theirs.
+  it('decides what a person works on, wherever it is asked', () => {
+    expect(filesFilteringByMember()).toEqual([
+      // Whom a host may invite, who is told of it or not by their bell.
+      'routes/multiplayer/multiplayer.service.ts',
+      // Shuts someone out of every room, which gives them nothing.
+      'routes/work-session/work-session.service.ts',
+      'visibility/works-on.ts',
     ]);
   });
 

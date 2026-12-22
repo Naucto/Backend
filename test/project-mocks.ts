@@ -13,6 +13,7 @@ import { COLLABORATOR_SELECT, CREATOR_SELECT } from '../src/routes/project/proje
 import { EdgeService } from '../src/routes/s3/edge.service';
 import { S3Service } from '../src/routes/s3/s3.service';
 import { WorkSessionService } from '../src/routes/work-session/work-session.service';
+import { VisibilityService } from '../src/visibility/visibility.service';
 import { uuidOf } from './uuid';
 
 type ProjectWithPeople = Prisma.ProjectGetPayload<{
@@ -186,6 +187,9 @@ export class ProjectMocks {
     getCDNUrl: jest.fn((key: string) => `https://cdn.test/${key}`),
   };
 
+  /** Nobody has blocked anybody, unless a test says which member does not see the owner. */
+  readonly visibilityMock = { hiddenAmong: jest.fn().mockResolvedValue([]) };
+
   readonly notificationsMock = {
     notifyBestEffort: jest.fn(),
   };
@@ -234,6 +238,7 @@ export class ProjectMocks {
         ProjectService,
         ProjectContentService,
         HubService,
+        { provide: VisibilityService, useValue: this.visibilityMock },
         { provide: PrismaService, useValue: this.prismaMock },
         { provide: S3Service, useValue: this.s3ServiceMock },
         { provide: EdgeService, useValue: this.edgeMock },

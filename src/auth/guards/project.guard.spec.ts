@@ -2,6 +2,7 @@ import { ExecutionContext, ForbiddenException, NotFoundException } from '@nestjs
 
 import { uuidOf } from '../../../test/uuid';
 import { PrismaService } from '../../prisma/prisma.service';
+import { worksOn } from '../../visibility/works-on';
 import { ProjectCollaboratorGuard, ProjectCreatorGuard } from './project.guard';
 
 const USER = uuidOf(9);
@@ -18,7 +19,7 @@ const contextFor = (userId: string | undefined, id: string): ExecutionContext =>
   }) as unknown as ExecutionContext;
 
 describe('project guards', () => {
-  const prisma = { project: { findUnique: jest.fn() } };
+  const prisma = { project: { findUnique: jest.fn(), count: jest.fn() } };
   const collaborator = new ProjectCollaboratorGuard(prisma as unknown as PrismaService);
   const creator = new ProjectCreatorGuard(prisma as unknown as PrismaService);
 
@@ -28,32 +29,31 @@ describe('project guards', () => {
 
   describe('ProjectCollaboratorGuard', () => {
     it('lets a collaborator through', async () => {
-      prisma.project.findUnique.mockResolvedValue({ collaborators: [{ id: USER }] });
+      prisma.project.count.mockResolvedValueOnce(1);
 
       await expect(collaborator.canActivate(contextFor(USER, PROJECT))).resolves.toBe(true);
     });
 
     it('refuses a stranger', async () => {
-      prisma.project.findUnique.mockResolvedValue({ collaborators: [] });
+      prisma.project.count.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
 
       await expect(collaborator.canActivate(contextFor(USER, PROJECT))).rejects.toBeInstanceOf(
         ForbiddenException,
       );
     });
 
-    it('asks only whether the caller collaborates, and loads no user row to find out', async () => {
-      prisma.project.findUnique.mockResolvedValue({ collaborators: [{ id: USER }] });
+    it('asks only whether the caller works on it as far as they know, in one query', async () => {
+      prisma.project.count.mockResolvedValueOnce(1);
 
       await collaborator.canActivate(contextFor(USER, PROJECT));
 
-      expect(prisma.project.findUnique).toHaveBeenCalledWith({
-        where: { id: PROJECT },
-        select: { collaborators: { where: { id: USER }, select: { id: true } } },
-      });
+      expect(prisma.project.count.mock.calls).toEqual([
+        [{ where: { id: PROJECT, ...worksOn(USER) } }],
+      ]);
     });
 
     it('says when the project does not exist', async () => {
-      prisma.project.findUnique.mockResolvedValue(null);
+      prisma.project.count.mockResolvedValue(0);
 
       await expect(collaborator.canActivate(contextFor(USER, PROJECT))).rejects.toBeInstanceOf(
         NotFoundException,

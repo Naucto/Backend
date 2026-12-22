@@ -25,9 +25,9 @@ describe('WorkSessionController', () => {
     // Postgres matches a `uuid`.
     const prisma = {
       project: {
-        findUnique: jest.fn(async ({ where }: { where: { id: string } }) => ({
-          collaborators: where.id.toLowerCase() === OWN_PROJECT ? [{ id: SIGNED_IN_USER }] : [],
-        })),
+        count: jest.fn(async ({ where }: { where: { id: string; collaborators?: unknown } }) =>
+          where.collaborators && where.id.toLowerCase() !== OWN_PROJECT ? 0 : 1,
+        ),
       },
     };
 

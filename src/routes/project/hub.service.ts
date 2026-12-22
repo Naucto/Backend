@@ -3,6 +3,8 @@ import { Prisma } from '@prisma/client';
 
 import { pageWindow } from '../../common/page-window';
 import { isUniqueViolation, PrismaService } from '../../prisma/prisma.service';
+import { VisibilityService } from '../../visibility/visibility.service';
+import { creditedTo, worksOn } from '../../visibility/works-on';
 import { PROJECT_NAME_MAX_LENGTH } from './dto/project-field-limits';
 import { hubFields } from './hub-fields';
 import { keepEditTime } from './keep-edit-time';
@@ -78,6 +80,7 @@ export class HubService {
     private readonly prisma: PrismaService,
     private readonly projectService: ProjectService,
     private readonly contentService: ProjectContentService,
+    private readonly visibility: VisibilityService,
   ) {}
 
   /** A project as the hub lists it: its released fields, its counts and its cover. */
@@ -88,6 +91,32 @@ export class HubService {
       forkCount: _count.forks,
       ...this.projectService.lookOf(project),
     };
+  }
+
+  /**
+   * The rows as the hub lists them to this reader, without the authors `creditedTo` would not
+   * count for them.
+   */
+  private async toReleases(
+    viewerId: string | null,
+    rows: ProjectWithCounts[],
+  ): Promise<ReleaseProject[]> {
+    const added = rows.flatMap((row) =>
+      row.collaborators
+        .filter((member) => member.id !== row.userId)
+        .map((member) => ({ viewerId: member.id, personId: row.userId })),
+    );
+    const unaware = await this.visibility.hiddenAmong(added);
+
+    return rows.map((row) => {
+      const known = row.collaborators.filter(
+        (member) =>
+          !unaware.some((pair) => pair.viewerId === member.id && pair.personId === row.userId),
+      );
+      const worksOnIt = known.some((member) => member.id === viewerId);
+
+      return this.toRelease(worksOnIt ? row : { ...row, collaborators: known });
+    });
   }
 
   /** What a game that is not on the hub answers: withheld says so, a draft reads as a gap. */
@@ -201,13 +230,15 @@ export class HubService {
   }
 
   /** The games on the hub among `ids`, in the order given. */
-  async fetchReleasesByIds(ids: string[]): Promise<ReleaseProject[]> {
+  async fetchReleasesByIds(viewerId: string | null, ids: string[]): Promise<ReleaseProject[]> {
     const projects = await this.prisma.project.findMany({
       where: { id: { in: ids }, ...PUBLISHED },
       include: WITH_PEOPLE_AND_COUNTS,
       omit: WITHOUT_LEGACY_ID,
     });
-    const releases = new Map(projects.map((project) => [project.id, this.toRelease(project)]));
+    const releases = new Map(
+      (await this.toReleases(viewerId, projects)).map((release) => [release.id, release]),
+    );
 
     return ids.flatMap((id) => releases.get(id) ?? []);
   }
@@ -216,8 +247,8 @@ export class HubService {
    * A game on the hub; a 404 for a draft as for a gap, so nothing says a draft exists, and a 403
    * for a withheld game.
    */
-  async fetchRelease(projectId: string): Promise<ReleaseProject> {
-    const [release] = await this.fetchReleasesByIds([projectId]);
+  async fetchRelease(viewerId: string | null, projectId: string): Promise<ReleaseProject> {
+    const [release] = await this.fetchReleasesByIds(viewerId, [projectId]);
 
     if (!release) {
       throw await this.notOnHub(projectId);
@@ -229,7 +260,7 @@ export class HubService {
   /** The project this person last worked on, released or not, as the hub would show it. */
   async fetchLastEdited(userId: string): Promise<ReleaseProject | null> {
     const project = await this.prisma.project.findFirst({
-      where: { collaborators: { some: { id: userId } } },
+      where: worksOn(userId),
       orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
       include: WITH_PEOPLE_AND_COUNTS,
       omit: WITHOUT_LEGACY_ID,
@@ -274,6 +305,7 @@ export class HubService {
   }
 
   async fetchPublishedGamesPaginated(
+    viewerId: string | null,
     page?: number,
     limit?: number,
     filters: PublishedProjectFilters = {},
@@ -289,7 +321,7 @@ export class HubService {
       ]);
 
       return {
-        projects: await this.fetchReleasesByIds(ids),
+        projects: await this.fetchReleasesByIds(viewerId, ids),
         total,
         page: window.page,
         limit: window.limit,
@@ -311,7 +343,7 @@ export class HubService {
     ]);
 
     return {
-      projects: projects.map((project) => this.toRelease(project)),
+      projects: await this.toReleases(viewerId, projects),
       total,
       page: window.page,
       limit: window.limit,
@@ -325,6 +357,7 @@ export class HubService {
   }
 
   private async fetchReleasePage(
+    viewerId: string | null,
     where: Prisma.ProjectWhereInput,
     page: number | undefined,
     limit: number | undefined,
@@ -340,28 +373,23 @@ export class HubService {
       omit: WITHOUT_LEGACY_ID,
     });
 
-    return projects.map((project) => this.toRelease(project));
+    return this.toReleases(viewerId, projects);
   }
 
   async fetchPublishedGamesByUser(
+    viewerId: string | null,
     userId: string,
     page?: number,
     limit?: number,
     ownedOnly = false,
   ): Promise<ReleaseProject[]> {
     return this.fetchReleasePage(
+      viewerId,
       ownedOnly
         ? { ...PUBLISHED, userId }
         : {
             ...PUBLISHED,
-            OR: [
-              { userId },
-              {
-                collaborators: {
-                  some: { id: userId },
-                },
-              },
-            ],
+            OR: [{ userId }, creditedTo(userId, viewerId)],
           },
       page,
       limit,
@@ -370,15 +398,17 @@ export class HubService {
 
   /** Published games this person collaborates on without owning them. */
   async fetchCollaborationsByUser(
+    viewerId: string | null,
     userId: string,
     page?: number,
     limit?: number,
   ): Promise<ReleaseProject[]> {
     return this.fetchReleasePage(
+      viewerId,
       {
         ...PUBLISHED,
         userId: { not: userId },
-        collaborators: { some: { id: userId } },
+        ...creditedTo(userId, viewerId),
       },
       page,
       limit,
@@ -387,11 +417,13 @@ export class HubService {
 
   /** Published games other people forked from one of this person's. */
   async fetchRemixesOfUser(
+    viewerId: string | null,
     userId: string,
     page?: number,
     limit?: number,
   ): Promise<ReleaseProject[]> {
     return this.fetchReleasePage(
+      viewerId,
       {
         ...PUBLISHED,
         userId: { not: userId },
@@ -451,11 +483,13 @@ export class HubService {
   }
 
   async fetchLikedPublishedGamesByUser(
+    viewerId: string | null,
     userId: string,
     page?: number,
     limit?: number,
   ): Promise<ReleaseProject[]> {
     return this.fetchReleasePage(
+      viewerId,
       {
         ...PUBLISHED,
         userLikes: {

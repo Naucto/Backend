@@ -1,6 +1,7 @@
 import request from 'supertest';
 
 import { FriendsService } from '../../src/routes/friends/friends.service';
+import { HubService } from '../../src/routes/project/hub.service';
 import { AccountDeletionService } from '../../src/routes/user/account-deletion.service';
 import { BlocksService } from '../../src/visibility/blocks.service';
 import { describeWithDatabase, useTwinApp } from './twin-app';
@@ -425,6 +426,92 @@ describeWithDatabase('a block', () => {
 
     expect(toA).toEqual([]);
     expect(await bell()).toEqual(before);
+  });
+
+  describe('and a project the other adds them to', () => {
+    let game: string;
+    let dan: Person;
+
+    beforeEach(async () => {
+      game = await world.game(bob, 'Asteroids');
+      dan = await world.person('dan');
+      await bob.patch(`/projects/${game}/add-collaborator`, { userId: dan.id });
+      await world.hide();
+      await bob.patch(`/projects/${game}/add-collaborator`, { userId: ana.id });
+    });
+
+    const hub = (): HubService => world.service(HubService);
+    const namesOn = (project: unknown): string[] =>
+      (project as { collaborators: { username: string }[] }).collaborators
+        .map(({ username }) => username)
+        .sort();
+    const profileOfAna = async (viewer: Person): Promise<string[][]> => [
+      idsIn((await viewer.get(`/users/public/${ana.id}/collaborations`)).body),
+      idsIn((await viewer.get(`/users/public/${ana.id}/published-games`)).body),
+    ];
+    const listedTo = async (person: Person): Promise<string[]> =>
+      idsIn(((await person.get('/projects')).body as { projects: unknown }).projects);
+
+    it('is nowhere for whoever blocked', async () => {
+      expect(await bellOf(ana)).toEqual([]);
+      expect(await listedTo(ana)).toEqual([]);
+      expect(await hub().fetchLastEdited(ana.id)).toBeNull();
+      expect(await profileOfAna(ana)).toEqual([[], []]);
+      expect(namesOn((await ana.get(`/projects/releases/${game}`)).body)).toEqual(['bob', 'dan']);
+      // Whatever address or id they are handed.
+      expect((await ana.get(`/projects/${game}`)).status).toBe(403);
+      expect((await ana.put(`/projects/${game}`, { name: 'Mine' })).status).toBe(403);
+      expect((await ana.post(`/work-sessions/join/${game}`)).status).toBe(403);
+    });
+
+    it('does not let them host it before it is released', async () => {
+      await world.prisma.project.update({ where: { id: game }, data: { publishedAt: null } });
+
+      const hosted = await ana.post('/game-sessions', {
+        projectId: game,
+        title: 'Race',
+        maxPlayers: 4,
+        visibility: 'PUBLIC',
+      });
+
+      expect(hosted.status).toBe(403);
+    });
+
+    it('names them to those who work on it, and to nobody else', async () => {
+      for (const member of [bob, dan]) {
+        expect(namesOn((await member.get(`/projects/${game}`)).body)).toEqual(['ana', 'bob', 'dan']);
+        expect(namesOn((await member.get(`/projects/releases/${game}`)).body)).toContain('ana');
+        expect(await profileOfAna(member)).toEqual([[game], [game]]);
+      }
+
+      expect(namesOn((await cleo.get(`/projects/releases/${game}`)).body)).toEqual(['bob', 'dan']);
+      expect(await profileOfAna(cleo)).toEqual([[], []]);
+      expect(namesOn(await hub().fetchRelease(null, game))).toEqual(['bob', 'dan']);
+      expect(await hub().fetchCollaborationsByUser(null, ana.id)).toEqual([]);
+    });
+
+    it('is theirs like any other once they unblock, with no late notification', async () => {
+      await ana.connect();
+
+      expect(await receivedBy(ana, () => blocks().unblock(ana.id, bob.id))).not.toContainEqual(
+        expect.objectContaining({ type: 'notification' }),
+      );
+
+      expect(await bellOf(ana)).toEqual([]);
+      expect(await listedTo(ana)).toEqual([game]);
+      expect((await ana.get(`/projects/${game}`)).status).toBe(200);
+      expect(await profileOfAna(cleo)).toEqual([[game], [game]]);
+    });
+
+    it('leaves alone the project of a third person', async () => {
+      const shared = await world.game(cleo, 'Breakout');
+      await cleo.patch(`/projects/${shared}/add-collaborator`, { userId: ana.id });
+      await cleo.patch(`/projects/${shared}/add-collaborator`, { userId: bob.id });
+
+      expect(await listedTo(ana)).toEqual([shared]);
+      expect(namesOn((await ana.get(`/projects/${shared}`)).body)).toEqual(['ana', 'bob', 'cleo']);
+      expect(await bellOf(ana)).toEqual(['COLLABORATOR_ADDED']);
+    });
   });
 
   it('leaves both bells open to everyone else', async () => {

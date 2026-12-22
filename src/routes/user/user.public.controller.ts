@@ -128,11 +128,13 @@ export class UserPublicController {
     type: [ProjectExResponseDto],
   })
   async getLikedGames(
+    @Req() req: RequestWithOptionalUser,
     @Param('id', ParseIdPipe) id: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ): Promise<ProjectExResponseDto[]> {
     return this.hubService.fetchLikedPublishedGamesByUser(
+      req.user?.id ?? null,
       id,
       page ? parseInt(page, 10) : 1,
       limit ? parseInt(limit, 10) : DEFAULT_PAGE_SIZE,
@@ -165,12 +167,14 @@ export class UserPublicController {
     type: [ProjectExResponseDto],
   })
   async getPublishedGames(
+    @Req() req: RequestWithOptionalUser,
     @Param('id', ParseIdPipe) id: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
     @Query('ownedOnly') ownedOnly?: string,
   ): Promise<ProjectExResponseDto[]> {
     return this.hubService.fetchPublishedGamesByUser(
+      req.user?.id ?? null,
       id,
       page ? parseInt(page, 10) : 1,
       limit ? parseInt(limit, 10) : DEFAULT_PAGE_SIZE,
@@ -190,11 +194,13 @@ export class UserPublicController {
     type: [ProjectExResponseDto],
   })
   async getCollaborations(
+    @Req() req: RequestWithOptionalUser,
     @Param('id', ParseIdPipe) id: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ): Promise<ProjectExResponseDto[]> {
     return this.hubService.fetchCollaborationsByUser(
+      req.user?.id ?? null,
       id,
       page ? parseInt(page, 10) : 1,
       limit ? parseInt(limit, 10) : DEFAULT_PAGE_SIZE,
@@ -213,11 +219,13 @@ export class UserPublicController {
     type: [ProjectExResponseDto],
   })
   async getRemixes(
+    @Req() req: RequestWithOptionalUser,
     @Param('id', ParseIdPipe) id: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ): Promise<ProjectExResponseDto[]> {
     return this.hubService.fetchRemixesOfUser(
+      req.user?.id ?? null,
       id,
       page ? parseInt(page, 10) : 1,
       limit ? parseInt(limit, 10) : DEFAULT_PAGE_SIZE,

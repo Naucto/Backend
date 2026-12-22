@@ -8,6 +8,7 @@ import {
 import { isUUID } from 'class-validator';
 
 import { PrismaService } from '../../prisma/prisma.service';
+import { worksOn } from '../../visibility/works-on';
 
 function projectRequestOf(context: ExecutionContext): { userId: string; projectId: string } {
   const request = context.switchToHttp().getRequest();
@@ -52,19 +53,14 @@ export class ProjectCollaboratorGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const { userId, projectId } = projectRequestOf(context);
 
-    const project = await this.prisma.project.findUnique({
-      where: { id: projectId },
-      select: { collaborators: { where: { id: userId }, select: { id: true } } },
-    });
+    if ((await this.prisma.project.count({ where: { id: projectId, ...worksOn(userId) } })) > 0) {
+      return true;
+    }
 
-    if (!project) {
+    if ((await this.prisma.project.count({ where: { id: projectId } })) === 0) {
       throw new NotFoundException('Project not found');
     }
 
-    if (project.collaborators.length === 0) {
-      throw new ForbiddenException('No access to this project');
-    }
-
-    return true;
+    throw new ForbiddenException('No access to this project');
   }
 }

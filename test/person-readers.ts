@@ -35,6 +35,9 @@ const WAYS_TO_ASK = new Set([
   'sessionsReachableBy',
   'requestsSeenBy',
   'onlineFriendIds',
+  'worksOn',
+  'creditedTo',
+  'toReleases',
 ]);
 
 const READS = /^(find|count|groupBy|aggregate)/;
@@ -250,6 +253,10 @@ const filesMatching = (pattern: RegExp): string[] =>
 /** Files of `src/` that reach the table of blocks. */
 export const filesNamingBlocks = (): string[] =>
   filesMatching(/\buserBlock\b|\bblocksMade\b|\bblocksReceived\b|"UserBlock"/);
+
+/** Files of `src/` that ask for the projects someone was added to. */
+export const filesFilteringByMember = (): string[] =>
+  filesMatching(/\bcollaborators:\s*\{\s*some\b/);
 
 /** Files of `src/`, beyond the service that writes blocks and its module, that could make or lift one. */
 export const callersOfBlocks = (): string[] =>

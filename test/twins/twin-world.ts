@@ -212,6 +212,7 @@ export class TwinWorld {
         publishedName: name,
         shortDesc: name,
         userId: owner.id,
+        collaborators: { connect: { id: owner.id } },
         publishedAt,
         firstPublishedAt: publishedAt,
       },

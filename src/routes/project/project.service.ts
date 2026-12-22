@@ -16,6 +16,7 @@ import { NotificationsService } from '../../notifications/notifications.service'
 import { CreateNotificationInput } from '../../notifications/notifications.types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { readImageSize } from '../../util/image-size';
+import { worksOn } from '../../visibility/works-on';
 import { AnalyticsFactService, projectCreatedFactKey } from '../analytics/analytics-fact.service';
 import { EdgeService, versionedUrl } from '../s3/edge.service';
 import { DownloadedFile } from '../s3/s3.interface';
@@ -125,13 +126,7 @@ export class ProjectService {
     userId: string,
     filters: UserProjectFilters = {},
   ): Prisma.ProjectWhereInput {
-    const where: Prisma.ProjectWhereInput = {
-      collaborators: {
-        some: {
-          id: userId,
-        },
-      },
-    };
+    const where: Prisma.ProjectWhereInput = worksOn(userId);
 
     const andClauses: Prisma.ProjectWhereInput[] = [];
     const normalizedSearch = filters.search?.trim();
@@ -195,6 +190,10 @@ export class ProjectService {
       page: window.page,
       limit: window.limit,
     };
+  }
+
+  async isWorkedOnBy(projectId: string, userId: string): Promise<boolean> {
+    return (await this.prisma.project.count({ where: { id: projectId, ...worksOn(userId) } })) > 0;
   }
 
   async countUserProjects(userId: string, filters: UserProjectFilters = {}): Promise<number> {
@@ -528,6 +527,10 @@ export class ProjectService {
     return user;
   }
 
+  /**
+   * Added by someone they blocked, a person is told nothing and finds the project nowhere
+   * (`worksOn`), while whoever works on it sees them there.
+   */
   async addCollaborator(id: string, addCollaboratorDto: AddCollaboratorDto): Promise<ProjectEx> {
     const user = await this.findUserByIdentifier(addCollaboratorDto);
     const project = await this.findOne(id);

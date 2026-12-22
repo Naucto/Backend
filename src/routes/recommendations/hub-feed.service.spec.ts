@@ -120,11 +120,11 @@ describe('HubFeedService', () => {
       collections: { total: 0, ids: [] },
     };
     listed = [];
-    collections.listedByIds.mockImplementation(async (asked: string[]) =>
+    collections.listedByIds.mockImplementation(async (_viewer: string | null, asked: string[]) =>
       asked.flatMap((id) => listed.find((one) => one.id === id) ?? []),
     );
     snapshots.today.mockImplementation(async () => ({ day: '2026-11-20', payload }));
-    hubService.fetchReleasesByIds.mockImplementation(async (asked: string[]) =>
+    hubService.fetchReleasesByIds.mockImplementation(async (_viewer: string | null, asked: string[]) =>
       asked.flatMap((id) => onHub.get(id) ?? []),
     );
     friendsService.friendIdsOf.mockResolvedValue([]);
@@ -538,7 +538,7 @@ describe('HubFeedService', () => {
         NOW,
       );
 
-      expect(hubService.fetchPublishedGamesPaginated).toHaveBeenCalledWith(2, 2, {}, 'popular');
+      expect(hubService.fetchPublishedGamesPaginated).toHaveBeenCalledWith(null, 2, 2, {}, 'popular');
       expect(result).toMatchObject({
         key: 'popular',
         kind: 'POPULAR',
@@ -565,6 +565,7 @@ describe('HubFeedService', () => {
       const result = await service.shelfPage('tag:Action RPG', null, { sort: 'fresh' }, NOW);
 
       expect(hubService.fetchPublishedGamesPaginated).toHaveBeenCalledWith(
+        null,
         undefined,
         24,
         { tags: ['Action RPG'] },
@@ -586,6 +587,7 @@ describe('HubFeedService', () => {
       await service.shelfPage('trending', null, { sort: 'name' }, NOW);
 
       expect(hubService.fetchPublishedGamesPaginated).toHaveBeenCalledWith(
+        null,
         undefined,
         24,
         { ids: idRange(31, 42) },

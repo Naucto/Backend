@@ -77,8 +77,8 @@ export class HubFeedService {
     return key;
   }
 
-  private async gamesById(ids: string[]): Promise<Map<string, HubGameDto>> {
-    const releases = await this.hubService.fetchReleasesByIds([...new Set(ids)]);
+  private async gamesById(viewer: Viewer, ids: string[]): Promise<Map<string, HubGameDto>> {
+    const releases = await this.hubService.fetchReleasesByIds(viewer, [...new Set(ids)]);
 
     return new Map(releases.map((release) => [release.id, toHubGame(release)]));
   }
@@ -225,14 +225,14 @@ export class HubFeedService {
     const [popular, friends, putForward, heroPool] = await Promise.all([
       this.pool({ kind: 'POPULAR' }, payload, viewer, now),
       this.pool({ kind: 'FRIENDS' }, payload, viewer, now),
-      this.collections.listedByIds(payload.collections.ids),
+      this.collections.listedByIds(viewer, payload.collections.ids),
       this.heroPool(day, payload.hero, payload.heroBest, now),
     ]);
     // Drawn this morning: one may have lost games to an unpublish since.
     const collections = putForward
       .filter((collection) => collection.gameCount >= HUB_COLLECTION_MIN_GAMES)
       .slice(0, HUB_COLLECTIONS_SIZE);
-    const games = await this.gamesById([
+    const games = await this.gamesById(viewer, [
       ...popular.games.slice(0, HUB_SHELF_SIZE),
       ...payload.trending.slice(0, HUB_SHELF_SIZE),
       ...heroPool.map(({ id }) => id),
@@ -278,6 +278,7 @@ export class HubFeedService {
       keys.map(async (key) => ({ key, pool: await this.pool(key, payload, viewer, now) })),
     );
     const games = await this.gamesById(
+      viewer,
       asked.flatMap(({ pool }) => pool.games.slice(0, HUB_SHELF_SIZE)),
     );
 
@@ -315,6 +316,7 @@ export class HubFeedService {
     if (drawn && !query.sort) {
       const window = pageWindow(query.page, query.limit, HUB_SHELF_SIZE);
       const releases = await this.hubService.fetchReleasesByIds(
+        viewer,
         drawn.games.slice(window.skip, window.skip + window.take),
       );
 
@@ -329,6 +331,7 @@ export class HubFeedService {
     }
 
     const page = await this.hubService.fetchPublishedGamesPaginated(
+      viewer,
       query.page,
       query.limit ?? HUB_SHELF_SIZE,
       drawn ? { ids: drawn.games } : key.kind === 'TAG' ? { tags: [key.tag] } : {},
