@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import { PrismaService } from '../prisma/prisma.service';
-import { hidingActivityOf, hidingAnyOf, Look, Pair, Sight, visibleTo } from './visible-to';
+import { hidingActivityOf, Look, Sight, visibleTo } from './visible-to';
 
 /** Somebody added to a project by an owner they had blocked. */
 export interface UnawareMember {
@@ -60,18 +60,15 @@ export class VisibilityService {
     );
   }
 
-  /** Those of the pairs whose viewer does not see the person, in one query whatever their number. */
-  async hiddenAmong(pairs: Pair[]): Promise<Pair[]> {
-    if (pairs.length === 0) {
-      return [];
-    }
-
-    const blocks = await this.prisma.userBlock.findMany({
-      where: hidingAnyOf(pairs),
-      select: { blockerId: true, blockedId: true },
-    });
-
-    return blocks.map(({ blockerId, blockedId }) => ({ viewerId: blockerId, personId: blockedId }));
+  /**
+   * Whether the viewer blocked this person, for an answer that tells them so. `canSee` would not do:
+   * it is as false for an id that names nobody.
+   */
+  async hasBlocked(viewerId: string, personId: string): Promise<boolean> {
+    return (
+      (await this.prisma.userBlock.count({ where: { blockerId: viewerId, blockedId: personId } })) >
+      0
+    );
   }
 
   /** Those on these projects that `worksOn` leaves out, in one query whatever the number. */

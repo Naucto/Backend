@@ -128,7 +128,7 @@ model Friendship {
 
 // One person no longer wants to see another. It is one-way: each side may block the other on its
 // own, and the friendship of the two, if any, is left as it stands. Read it only through
-// `visibleTo` (src/visibility), never by a query of its own.
+// src/visibility (`visibleTo` for people, `worksOn` for projects), never by a query of its own.
 model UserBlock {
   id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
   blocker   User     @relation("BlocksMade", fields: [blockerId], references: [id], onDelete: Cascade)
