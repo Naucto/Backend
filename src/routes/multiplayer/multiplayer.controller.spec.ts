@@ -5,9 +5,9 @@ import { uuidOf } from '../../../test/uuid';
 import { RequestWithUser } from '../../auth/auth.types';
 import { SESSION_ROSTER_PREVIEW } from './dto/game-session-limits';
 import { MultiplayerController } from './multiplayer.controller';
-import { GameSessionEx, MultiplayerService } from './multiplayer.service';
+import { MultiplayerService, SeenGameSession } from './multiplayer.service';
 
-function makeSession(overrides: Partial<GameSessionEx> = {}): GameSessionEx {
+function makeSession(overrides: Partial<SeenGameSession> = {}): SeenGameSession {
   return {
     id: uuidOf(1),
     hostId: uuidOf(1),
@@ -33,6 +33,7 @@ function makeSession(overrides: Partial<GameSessionEx> = {}): GameSessionEx {
       diskGradDir: null,
     },
     otherUsers: [],
+    seatsTaken: 1 + (overrides.otherUsers?.length ?? 0),
     ...overrides,
   };
 }
@@ -84,6 +85,15 @@ describe('MultiplayerController', () => {
 
       await expect(controller.get(req, 'session-uuid')).resolves.toMatchObject({
         playerCount: 2,
+      });
+    });
+
+    it('counts a player it does not name', async () => {
+      multiplayerService.get.mockResolvedValueOnce(makeSession({ seatsTaken: 2 }));
+
+      await expect(controller.get(req, 'session-uuid')).resolves.toMatchObject({
+        playerCount: 2,
+        roster: [{ username: 'alice' }],
       });
     });
 

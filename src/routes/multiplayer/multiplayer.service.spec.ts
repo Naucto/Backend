@@ -8,6 +8,8 @@ import { uuidOf } from '../../../test/uuid';
 import { ACTIVITY_CHANGED, ActivityChangedEvent } from '../../common/domain-events';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { VisibilityService } from '../../visibility/visibility.service';
+import { visibleTo } from '../../visibility/visible-to';
 import { SyncedGameTableWebRTCServer } from '../../webrtc/server/webrtc.server.synced-game-table';
 import {
   SYNCED_GAME_TABLE_TICKET_KIND,
@@ -124,6 +126,7 @@ describe('MultiplayerService', () => {
   const notificationsService = { createNotification: jest.fn() };
   const eventEmitter = { emit: jest.fn() };
   const friendsService = { areFriends: jest.fn(), friendIdsOf: jest.fn() };
+  const visibility = { visibleAmong: jest.fn() };
   const projectService = { findOne: jest.fn(), lookOf: jest.fn() };
   const webrtcService = { buildOffer: jest.fn() };
   const jwtService = { sign: jest.fn(), verify: jest.fn() };
@@ -188,6 +191,9 @@ describe('MultiplayerService', () => {
     friendsService.areFriends.mockResolvedValue(false);
     friendsService.friendIdsOf.mockResolvedValue([]);
     accounting.editorTests.mockResolvedValue(new Set());
+    visibility.visibleAmong.mockImplementation((_viewerId: string, ids: string[]) =>
+      Promise.resolve(new Set(ids)),
+    );
 
     const module = await Test.createTestingModule({
       providers: [
@@ -203,6 +209,7 @@ describe('MultiplayerService', () => {
         { provide: NotificationsService, useValue: notificationsService },
         { provide: EventEmitter2, useValue: eventEmitter },
         { provide: MultiplayerAccountingService, useValue: accounting },
+        { provide: VisibilityService, useValue: visibility },
       ],
     }).compile();
 
@@ -1043,6 +1050,43 @@ describe('MultiplayerService', () => {
     });
   });
 
+  describe('players the viewer may not see', () => {
+    const table = (): GameSessionEx => makeSession({ otherUsers: [aPlayer(2), aPlayer(3)] });
+
+    it('are left unnamed and still counted', async () => {
+      gameSession.findFirst.mockResolvedValueOnce(table());
+      visibility.visibleAmong.mockResolvedValueOnce(new Set());
+
+      const session = await service.get('session-uuid', uuidOf(2));
+
+      expect(session.otherUsers.map(({ id }) => id)).toEqual([uuidOf(2)]);
+      expect(session.seatsTaken).toBe(3);
+      expect(visibility.visibleAmong).toHaveBeenCalledWith(uuidOf(2), [uuidOf(3)], 'activity');
+    });
+
+    it('keep their name for the host whose table they sit at', async () => {
+      gameSession.findFirst.mockResolvedValueOnce(table());
+      visibility.visibleAmong.mockResolvedValueOnce(new Set());
+
+      const session = await service.get('session-uuid', uuidOf(1));
+
+      expect(session.otherUsers).toHaveLength(2);
+    });
+
+    it('are asked about once for a whole list', async () => {
+      gameSession.findMany.mockResolvedValueOnce([table(), table()]);
+
+      await service.list(undefined, uuidOf(9));
+
+      expect(visibility.visibleAmong).toHaveBeenCalledTimes(1);
+      expect(visibility.visibleAmong).toHaveBeenCalledWith(
+        uuidOf(9),
+        [uuidOf(2), uuidOf(3)],
+        'activity',
+      );
+    });
+  });
+
   describe('invite', () => {
     const inviteOnly = (): GameSessionEx =>
       makeSession({
@@ -1172,7 +1216,11 @@ describe('MultiplayerService', () => {
 
       expect(gameSession.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { endedAt: null, project: { publishedAt: { not: null }, hiddenAt: null } },
+          where: {
+            endedAt: null,
+            host: visibleTo(uuidOf(99), 'activity'),
+            project: { publishedAt: { not: null }, hiddenAt: null },
+          },
         }),
       );
     });
@@ -1184,7 +1232,12 @@ describe('MultiplayerService', () => {
 
       expect(gameSession.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { endedAt: null, projectId: uuidOf(7), project: { hiddenAt: null } },
+          where: {
+            endedAt: null,
+            host: visibleTo(uuidOf(2), 'activity'),
+            projectId: uuidOf(7),
+            project: { hiddenAt: null },
+          },
           orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
         }),
       );
