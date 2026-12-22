@@ -12,6 +12,7 @@ import { pngOf } from '../../../test/image-headers';
 import { draft, ProjectMocks, released } from '../../../test/project-mocks';
 import { uuidOf } from '../../../test/uuid';
 import { PROJECT_CHANGED, ProjectChangedEvent } from '../../common/domain-events';
+import { visibleTo } from '../../visibility/visible-to';
 import { worksOn } from '../../visibility/works-on';
 import { COVER_SHAPE_CODE, CoverShapeException, ProjectHiddenException } from './project.error';
 import { ProjectService } from './project.service';
@@ -29,7 +30,6 @@ describe('ProjectService', () => {
     notificationsMock,
     workSessionsMock,
     eventEmitterMock,
-    visibilityMock,
     blocksMock,
   } = mocks;
 
@@ -653,40 +653,27 @@ describe('ProjectService', () => {
   });
 
   describe('open', () => {
-    const [creator, member] = [
-      { id: uuidOf(1), username: 'user1' },
-      { id: uuidOf(2), username: 'user2' },
-    ];
-
-    beforeEach(() => {
+    it('says whom of its creator and members the reader does not see', async () => {
+      const blocked = [{ id: uuidOf(2), username: 'user2', nickname: 'Two' }];
       prismaMock.project.findUnique.mockResolvedValue({
         ...draft,
-        userId: creator.id,
-        creator,
-        collaborators: [creator, member],
+        userId: uuidOf(1),
+        collaborators: [{ id: uuidOf(2), username: 'user2' }],
       });
-    });
-
-    it.each([creator, member])('says that the reader blocked $username, once', async (blocked) => {
-      visibilityMock.visibleAmong.mockImplementationOnce((_reader, ids) =>
-        Promise.resolve(new Set(ids.filter((id) => id !== blocked.id))),
-      );
+      prismaMock.user.findMany.mockResolvedValue(blocked);
 
       await expect(service.open(draft.id, uuidOf(3))).resolves.toMatchObject({
-        collaborators: [creator, member],
-        blockedMembers: [blocked],
+        id: draft.id,
+        blockedMembers: blocked,
       });
-      expect(visibilityMock.visibleAmong).toHaveBeenCalledWith(
-        uuidOf(3),
-        [creator.id, member.id],
-        'person',
+      expect(prismaMock.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            id: { in: [uuidOf(1), uuidOf(2)] },
+            NOT: visibleTo(uuidOf(3), 'person'),
+          },
+        }),
       );
-    });
-
-    it('says nobody, rather than nothing, to a reader who blocked none of them', async () => {
-      await expect(service.open(draft.id, member.id)).resolves.toMatchObject({
-        blockedMembers: [],
-      });
     });
   });
 

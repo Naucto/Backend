@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { MonetizationType, ProjectStatus } from '@prisma/client';
 
+import { UserSummaryDto } from '../../friends/dto/friend.dto';
 import { DiskStyleDto } from './disk-style.dto';
 
 export class UserBasicInfoDto {
@@ -211,10 +212,11 @@ export class OpenedProjectResponseDto extends ProjectExResponseDto {
   @ApiProperty({
     description:
       'Those who work on this project, its creator included, whom the caller blocked. Empty for ' +
-      'everyone else: it never says that the caller is the one blocked',
-    type: [UserBasicInfoDto],
+      'everyone else: it never says that the caller is the one blocked. Those who are in the ' +
+      'editor now are the ones `GET /work-sessions/info/:id` also lists',
+    type: [UserSummaryDto],
   })
-  blockedMembers!: UserBasicInfoDto[];
+  blockedMembers!: UserSummaryDto[];
 }
 
 export class PaginatedProjectsResponseDto {

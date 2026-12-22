@@ -10,7 +10,6 @@ import { uuidOf } from '../../../test/uuid';
 import { PROJECT_CHANGED, ProjectChangedEvent } from '../../common/domain-events';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BlocksService } from '../../visibility/blocks.service';
-import { VisibilityService } from '../../visibility/visibility.service';
 import { AnalyticsFactService } from '../analytics/analytics-fact.service';
 import { EdgeService } from '../s3/edge.service';
 import { S3Service } from '../s3/s3.service';
@@ -75,7 +74,6 @@ describe('ProjectContentService', () => {
         {} as ModuleRef,
         {} as AnalyticsFactService,
         {} as EventEmitter2,
-        {} as VisibilityService,
         {} as BlocksService,
       );
 

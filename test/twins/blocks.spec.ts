@@ -510,7 +510,7 @@ describeWithDatabase('a block', () => {
 
       expect(await listedTo(ana)).toEqual([game]);
       expect((await ana.get(`/projects/${game}`)).body).toMatchObject({
-        blockedMembers: [{ id: bob.id, username: 'bob' }],
+        blockedMembers: [{ id: bob.id, username: 'bob', nickname: null }],
       });
       expect(await profileOfAna(ana)).toEqual([[game], [game]]);
       expect(await profileOfAna(cleo)).toEqual([[game], [game]]);
@@ -629,6 +629,41 @@ describeWithDatabase('a block', () => {
       }
       await world.reveal();
       expect(await blockedOn(ana, bobs)).toEqual([]);
+    });
+
+    it('say to whoever blocked, before they join, who is in the editor, and to nobody they asked', async () => {
+      await world.prisma.project.updateMany({ data: { publishedAt: null } });
+      await world.prisma.user.update({ where: { id: bob.id }, data: { nickname: 'Robert' } });
+      await bob.connect();
+      await ana.connect();
+      await world.hide();
+      for (const id of games) {
+        await ana.post(`/work-sessions/leave/${id}`);
+      }
+      const before = await stored();
+
+      const toB = await receivedBy(bob, async () => {
+        for (const id of games) {
+          const { body: project } = await ana.get(`/projects/${id}`);
+          const { status, body: session } = await ana.get(`/work-sessions/info/${id}`);
+          const present = (session as { users: string[] }).users;
+
+          expect(status).toBe(200);
+          expect(project).toMatchObject({
+            blockedMembers: [{ id: bob.id, username: 'bob', nickname: 'Robert' }],
+          });
+          expect(present.sort()).toEqual([bob.id, cleo.id].sort());
+        }
+      });
+
+      expect(toB).toEqual([]);
+      expect(await stored()).toEqual(before);
+
+      await world.prisma.workSession.deleteMany();
+      for (const id of games) {
+        expect((await ana.get(`/work-sessions/info/${id}`)).status).toBe(404);
+      }
+      expect(await world.prisma.workSession.count()).toBe(0);
     });
 
     it('leave their profile, for whoever blocked as for anybody', async () => {

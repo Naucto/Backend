@@ -16,6 +16,13 @@ export const COLLABORATOR_SELECT = {
   username: true,
 };
 
+/** Told to whoever blocked them alone, by the name the web app calls them everywhere. */
+export const BLOCKED_MEMBER_SELECT = {
+  id: true,
+  username: true,
+  nickname: true,
+} satisfies Prisma.UserSelect;
+
 export const WITH_PEOPLE = {
   collaborators: { select: COLLABORATOR_SELECT },
   creator: { select: CREATOR_SELECT },
@@ -105,7 +112,7 @@ export type ProjectLook = {
 
 export type OpenedProject = ProjectEx &
   ProjectLook & {
-    blockedMembers: ProjectEx['collaborators'];
+    blockedMembers: Prisma.UserGetPayload<{ select: typeof BLOCKED_MEMBER_SELECT }>[];
   };
 
 export type ReleaseProject = ProjectEx &

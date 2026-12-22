@@ -149,6 +149,7 @@ export class ProjectMocks {
       delete: jest.fn(),
     },
     user: {
+      findMany: jest.fn(),
       findUnique: jest.fn(),
     },
     like: {
@@ -189,10 +190,7 @@ export class ProjectMocks {
   };
 
   /** Nobody has blocked anybody, unless a test says otherwise. */
-  readonly visibilityMock = {
-    unawareMembersOf: jest.fn().mockResolvedValue([]),
-    visibleAmong: jest.fn((_viewerId: string, ids: string[]) => Promise.resolve(new Set(ids))),
-  };
+  readonly visibilityMock = { unawareMembersOf: jest.fn().mockResolvedValue([]) };
 
   readonly blocksMock = { noteAddition: jest.fn() };
 

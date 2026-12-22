@@ -453,9 +453,10 @@ another (`UserBlock`), and whoever is blocked must not be able to tell.
   sender never checks: it does the same work and gets the same answer.
 - **A block leaves alone the projects the two already share**, whoever owns them: nobody is taken
   off, no work session is closed or moved, and nobody is told. Whoever blocked keeps them, and
-  `GET /projects/:id` alone tells them whom they blocked there (`blockedMembers`, empty for everyone
-  else, the person blocked included), so the web app can warn them when one of these is in the work
-  session. It is always in the answer: a field that is only there for whoever blocked would tell.
+  `GET /projects/:id` alone tells them whom they blocked there: `blockedMembers`, always in the
+  answer and empty for everyone else, the person blocked included. The web app warns them while one
+  of these is in the editor: `GET /work-sessions/info/:id` lists who is without joining, and the
+  room itself says who comes.
 - **Added to a project since the block** (`src/visibility/works-on.ts`): whoever is blocked may
   still add the person who blocked them, who is written as a collaborator like any other.
   `worksOn(userId)` is what that person has of it, which is nothing while the block stands: no

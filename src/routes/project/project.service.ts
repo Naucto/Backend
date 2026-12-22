@@ -17,7 +17,7 @@ import { CreateNotificationInput } from '../../notifications/notifications.types
 import { PrismaService } from '../../prisma/prisma.service';
 import { readImageSize } from '../../util/image-size';
 import { BlocksService } from '../../visibility/blocks.service';
-import { VisibilityService } from '../../visibility/visibility.service';
+import { visibleTo } from '../../visibility/visible-to';
 import { worksOn } from '../../visibility/works-on';
 import { AnalyticsFactService, projectCreatedFactKey } from '../analytics/analytics-fact.service';
 import { EdgeService, versionedUrl } from '../s3/edge.service';
@@ -33,6 +33,7 @@ import { diskOf } from './hub-fields';
 import { CoverShapeException, ProjectHiddenException } from './project.error';
 import { projectKeys } from './project-keys';
 import {
+  BLOCKED_MEMBER_SELECT,
   DEFAULT_LIMIT,
   OpenedProject,
   PaginatedProjectsResult,
@@ -67,7 +68,6 @@ export class ProjectService {
     private readonly moduleRef: ModuleRef,
     private readonly facts: AnalyticsFactService,
     private readonly eventEmitter: EventEmitter2,
-    private readonly visibility: VisibilityService,
     private readonly blocks: BlocksService,
   ) {}
 
@@ -224,17 +224,16 @@ export class ProjectService {
   /** The project as `readerId`, who works on it, opens it: it also says whom on it they blocked. */
   async open(id: string, readerId: string): Promise<OpenedProject> {
     const project = await this.findOne(id);
-    const members = [
-      project.creator,
-      ...project.collaborators.filter((member) => member.id !== project.userId),
-    ];
-    const seen = await this.visibility.visibleAmong(
-      readerId,
-      members.map((member) => member.id),
-      'person',
-    );
+    const blockedMembers = await this.prisma.user.findMany({
+      where: {
+        id: { in: [project.userId, ...project.collaborators.map((member) => member.id)] },
+        NOT: visibleTo(readerId, 'person'),
+      },
+      select: BLOCKED_MEMBER_SELECT,
+      orderBy: { username: 'asc' },
+    });
 
-    return { ...project, blockedMembers: members.filter((member) => !seen.has(member.id)) };
+    return { ...project, blockedMembers };
   }
 
   /**
