@@ -10,7 +10,7 @@ const mockPrisma = {
   friendship: { upsert: jest.fn() },
   friendRequest: { upsert: jest.fn() },
   userBlock: { upsert: jest.fn() },
-  project: { findMany: jest.fn(), update: jest.fn() },
+  project: { count: jest.fn(), create: jest.fn(), findMany: jest.fn(), update: jest.fn() },
   $disconnect: jest.fn(),
 };
 
@@ -60,6 +60,7 @@ describe('seed:dev', () => {
     let nextId = 1;
     mockPrisma.user.upsert.mockImplementation(async () => ({ id: uuidOf(nextId++) }));
     mockPrisma.project.findMany.mockResolvedValue([]);
+    mockPrisma.project.count.mockResolvedValue(0);
 
     logged = jest.spyOn(console, 'log').mockImplementation(() => undefined);
     failed = jest.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -98,6 +99,25 @@ describe('seed:dev', () => {
         [userAId, userBId].includes(block.create.blockedId),
       ),
     ).toHaveLength(1);
+  });
+
+  it('shares a draft with who alexis blocked from before that, and one from since, once', async () => {
+    await runSeed();
+
+    const [[{ create: block }]] = mockPrisma.userBlock.upsert.mock.calls as [
+      [{ create: { blockerId: string; blockedId: string } }],
+    ];
+    const drafts = mockPrisma.project.create.mock.calls.map(([args]) => args.data);
+    expect(drafts).toMatchObject([{ userId: block.blockedId }, { userId: block.blockedId }]);
+    expect(drafts.map((draft) => draft.addedWhileBlocked)).toEqual([
+      undefined,
+      { connect: { blockerId_blockedId: block } },
+    ]);
+
+    mockPrisma.project.create.mockClear();
+    mockPrisma.project.count.mockResolvedValue(1);
+    await runSeed();
+    expect(mockPrisma.project.create).not.toHaveBeenCalled();
   });
 
   it('gives a few games the disk their author chose, without dating them as edited', async () => {

@@ -12,7 +12,7 @@
  *   npm run seed:dev -- --only notifications      only the notifications, on people already seeded
  *
  * Games are seeded separately, by `npm run seed:content` in the Frontend: their content is a Yjs
- * document only the engine can build.
+ * document only the engine can build. Two drafts shared with the person blocked are here, empty.
  *
  * Safe to re-run: every row is matched on a key and updated in place, never duplicated.
  */
@@ -92,6 +92,15 @@ const USERS: SeedUser[] = [
 const FRIENDS_OF_ALEXIS = ['louis', 'edgar', 'thea', 'ulysse', 'vincent', 'marie', 'robin'];
 /** A friend too: signed in as them, `alexis` is in the list and always offline. */
 const BLOCKED_BY_ALEXIS = ['robin'];
+/**
+ * Two drafts of `robin`, who `alexis` blocked. One was shared before: both still work on it, and only
+ * `alexis` is told that they blocked somebody there. They were added to the other since: `robin` sees
+ * them on it, and `alexis` finds it nowhere until they unblock.
+ */
+const DRAFTS_WITH_ROBIN = [
+  { name: 'Night Bus', addedWhileBlocked: false },
+  { name: 'Last Stop', addedWhileBlocked: true },
+];
 /** Left pending on purpose: the REQUESTS panel is unreachable without one. */
 const PENDING_TO_ALEXIS = ['julien', 'kenza'];
 
@@ -237,6 +246,28 @@ async function seedSocialGraph(ids: Map<string, string>, alexis: string): Promis
   }
 }
 
+/** Matched on their name among the projects of `robin`, so a re-run leaves them as they are. */
+async function seedDraftsWithRobin(robin: string, alexis: string): Promise<void> {
+  for (const { name, addedWhileBlocked } of DRAFTS_WITH_ROBIN) {
+    if ((await prisma.project.count({ where: { userId: robin, name } })) > 0) {
+      continue;
+    }
+    await prisma.project.create({
+      data: {
+        name,
+        shortDesc: 'Everybody out',
+        userId: robin,
+        collaborators: { connect: [{ id: robin }, { id: alexis }] },
+        ...(addedWhileBlocked && {
+          addedWhileBlocked: {
+            connect: { blockerId_blockedId: { blockerId: alexis, blockedId: robin } },
+          },
+        }),
+      },
+    });
+  }
+}
+
 /**
  * Returns null while no game exists: games come from the Frontend's `npm run seed:content`, so a
  * first run has nothing to attach a session to.
@@ -366,11 +397,13 @@ async function main(): Promise<void> {
   }
   const ids = await seedUsers();
   const alexis = ids.get('alexis');
-  if (alexis === undefined) {
-    throw new Error('alexis missing from the seeded users');
+  const robin = ids.get('robin');
+  if (alexis === undefined || robin === undefined) {
+    throw new Error('alexis or robin missing from the seeded users');
   }
 
   await seedSocialGraph(ids, alexis);
+  await seedDraftsWithRobin(robin, alexis);
   const sessions = await seedGameSessions(ids, alexis);
   const styled = await seedDiskStyles();
 
@@ -379,7 +412,7 @@ async function main(): Promise<void> {
   console.log(
     `  alexis (id ${alexis}) has ${String(FRIENDS_OF_ALEXIS.length)} friends and ` +
       `${String(PENDING_TO_ALEXIS.length)} pending requests, and blocked ` +
-      BLOCKED_BY_ALEXIS.join(', '),
+      `${BLOCKED_BY_ALEXIS.join(', ')}, with a draft shared before that and one since`,
   );
   console.log(
     sessions === null
