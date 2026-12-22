@@ -249,7 +249,7 @@ export class FriendsService {
   }
 
   async sendRequest(userId: string, dto: SendFriendRequestDto): Promise<FriendRequestDto | null> {
-    const targetId = await this.resolveTarget(dto);
+    const targetId = await this.resolveTarget(userId, dto);
 
     if (targetId === userId) {
       throw new BadRequestException('Cannot send a friend request to yourself');
@@ -416,7 +416,7 @@ export class FriendsService {
       : { userAId: otherId, userBId: userId };
   }
 
-  private async resolveTarget(dto: SendFriendRequestDto): Promise<string> {
+  private async resolveTarget(userId: string, dto: SendFriendRequestDto): Promise<string> {
     if (dto.userId !== undefined) {
       const user = await this.prisma.user.findUnique({
         where: { id: dto.userId },
@@ -440,7 +440,7 @@ export class FriendsService {
     }
 
     if (dto.friendCode !== undefined) {
-      const id = await this.userService.findIdByFriendCode(dto.friendCode);
+      const id = await this.userService.findIdByFriendCode(userId, dto.friendCode);
       if (id === null) {
         throw new NotFoundException('No user with this friend code');
       }

@@ -283,6 +283,89 @@ describeWithDatabase('a block', () => {
     expect(met).not.toContain(bob.id);
   });
 
+  it('finds the person no more for whoever blocked them, and for nobody else less', async () => {
+    const friendCode = 'ABCD2345';
+    await world.prisma.user.update({
+      where: { id: bob.id },
+      data: { nickname: 'Robert', friendCode },
+    });
+    const dan = await world.person('dan');
+    await blocks().block(ana.id, dan.id);
+    const found = async (viewer: Person, term: string): Promise<string[]> =>
+      idsIn(((await viewer.get(`/users/public/search?q=${term}`)).body as { data: unknown }).data);
+    const terms = ['bob', 'BOB', 'bo', 'rober'];
+
+    await world.hide();
+
+    for (const term of terms) {
+      expect(await found(ana, term)).toEqual([]);
+      expect(await found(cleo, term)).toEqual([bob.id]);
+      expect(await found(bob, term)).toEqual([bob.id]);
+    }
+    expect(await found(bob, 'ana')).toEqual([ana.id]);
+
+    // The friend code of someone hidden answers as one that names nobody. Dan is no friend, so
+    // nothing else could refuse them.
+    await world.prisma.user.update({ where: { id: dan.id }, data: { friendCode: 'WXYZ6789' } });
+    const [hidden, unknown] = [
+      await ana.post('/friends/requests', { friendCode: 'WXYZ6789' }),
+      await ana.post('/friends/requests', { friendCode: 'ZZZZ9999' }),
+    ];
+    expect([hidden.status, hidden.body]).toEqual([unknown.status, unknown.body]);
+    expect(hidden.status).toBe(404);
+    expect(await world.prisma.friendRequest.count()).toBe(0);
+
+    await world.reveal();
+    expect(await found(ana, 'bob')).toEqual([bob.id]);
+  });
+
+  it('hides nobody from a reader without an account', async () => {
+    const read = async (): Promise<unknown> =>
+      (await request(app().nest.getHttpServer()).get('/users/public/search?q=bob')).body;
+    const before = await read();
+
+    await world.hide();
+
+    expect(await read()).toEqual(before);
+    expect(idsIn((before as { data: unknown }).data)).toEqual([bob.id]);
+  });
+
+  it('keeps a page of the search full', async () => {
+    await world.prisma.user.createMany({
+      data: Array.from({ length: 12 }, (_, index) => ({
+        username: `bob-${String(index).padStart(2, '0')}`,
+        email: `bob-${index}@twins.invalid`,
+      })),
+    });
+    const names = async (limit: number): Promise<string[]> =>
+      (
+        (await ana.get(`/users/public/search?q=bob&limit=${limit}`)).body as {
+          data: { username: string }[];
+        }
+      ).data.map(({ username }) => username);
+    expect((await names(10))[0]).toBe('bob');
+
+    await world.hide();
+
+    expect(await names(10)).toEqual(Array.from({ length: 10 }, (_, index) => `bob-0${index}`));
+    expect(await names(1)).toEqual(['bob-00']);
+  });
+
+  it('leaves the profile of the person open by its address, to unblock them there', async () => {
+    const read = async (): Promise<unknown[]> => [
+      await ana.get('/users/public/username/bob/profile'),
+      await ana.get(`/users/public/${bob.id}/profile`),
+    ];
+    await bob.connect();
+    const before = await read();
+
+    await world.hide();
+
+    expect(await read()).toEqual(before);
+    expect(before).toMatchObject([{ status: 200 }, { status: 200 }]);
+    expect((await ana.get(`/users/${bob.id}/presence`)).status).toBe(404);
+  });
+
   it('stops what each played from reaching the other, what they played before included', async () => {
     const [byA, byB] = [await world.game(cleo, 'Asteroids'), await world.game(cleo, 'Breakout')];
     const played = (userId: string, releaseId: string): object => ({

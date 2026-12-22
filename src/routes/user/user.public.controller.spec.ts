@@ -2,12 +2,15 @@ import { HttpStatus } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 
 import { uuidOf } from '../../../test/uuid';
+import { RequestWithOptionalUser } from '../../auth/auth.types';
 import { HubService } from '../project/hub.service';
 import { EdgeService } from '../s3/edge.service';
 import { S3Service } from '../s3/s3.service';
 import { ProfileAssetService } from './profile-asset.service';
 import { UserPublicController } from './user.public.controller';
 import { UserService } from './user.service';
+
+const anyone = { user: null } as RequestWithOptionalUser;
 
 describe('UserPublicController', () => {
   let controller: UserPublicController;
@@ -66,7 +69,7 @@ describe('UserPublicController', () => {
 
   describe('search', () => {
     it('should answer an empty box with nothing rather than the first ten accounts', async () => {
-      const result = await controller.search('   ');
+      const result = await controller.search(anyone, '   ');
 
       expect(result.data).toEqual([]);
       expect(userService.searchPublic).not.toHaveBeenCalled();
@@ -79,9 +82,9 @@ describe('UserPublicController', () => {
       s3Service.getFileMetadataOrNull.mockResolvedValue({ ETag: '"abc"' });
       edgeService.getCDNUrl.mockReturnValue(`https://cdn.example/users/${uuidOf(12)}/profile`);
 
-      const result = await controller.search('lou');
+      const result = await controller.search(anyone, 'lou');
 
-      expect(userService.searchPublic).toHaveBeenCalledWith('lou', 10);
+      expect(userService.searchPublic).toHaveBeenCalledWith(null, 'lou', 10);
       expect(result.data).toEqual([
         {
           id: uuidOf(12),
@@ -91,6 +94,14 @@ describe('UserPublicController', () => {
         },
       ]);
     });
+  });
+
+  it('should search for the person whose token came with the request', async () => {
+    userService.searchPublic.mockResolvedValue([]);
+
+    await controller.search({ user: { id: uuidOf(1) } } as RequestWithOptionalUser, 'lou');
+
+    expect(userService.searchPublic).toHaveBeenCalledWith(uuidOf(1), 'lou', 10);
   });
 
   it('should be defined', () => {

@@ -132,7 +132,7 @@ describe('UserService', () => {
         ],
       );
 
-      const hits = await service.searchPublic('Louis', 10);
+      const hits = await service.searchPublic(null, 'Louis', 10);
 
       expect(hits.map((hit) => hit.username)).toEqual(['louis', 'louisette']);
     });
@@ -147,7 +147,7 @@ describe('UserService', () => {
         ],
       );
 
-      const hits = await service.searchPublic('max', 3);
+      const hits = await service.searchPublic(null, 'max', 3);
 
       expect(hits.map((hit) => hit.username)).toEqual(['max', 'amax', 'bigmax']);
     });
@@ -155,7 +155,7 @@ describe('UserService', () => {
     it('should never offer a deleted account', async () => {
       answering([], []);
 
-      await service.searchPublic('lou', 5);
+      await service.searchPublic(null, 'lou', 5);
 
       expect(prisma.user.findMany).toHaveBeenCalled();
       for (const [args] of prisma.user.findMany.mock.calls) {
@@ -382,21 +382,21 @@ describe('UserService', () => {
     it('normalizes the code and resolves a live user', async () => {
       prisma.user.findUnique.mockResolvedValue({ id: uuidOf(7), deletedAt: null });
 
-      await expect(service.findIdByFriendCode('7k3q-w9zb')).resolves.toBe(uuidOf(7));
+      await expect(service.findIdByFriendCode(uuidOf(1), '7k3q-w9zb')).resolves.toBe(uuidOf(7));
       expect(prisma.user.findUnique).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { friendCode: '7K3QW9ZB' } }),
+        expect.objectContaining({ where: expect.objectContaining({ friendCode: '7K3QW9ZB' }) }),
       );
     });
 
     it('returns null for malformed codes without querying', async () => {
-      await expect(service.findIdByFriendCode('nope')).resolves.toBeNull();
+      await expect(service.findIdByFriendCode(uuidOf(1), 'nope')).resolves.toBeNull();
       expect(prisma.user.findUnique).not.toHaveBeenCalled();
     });
 
     it('returns null for a deleted user', async () => {
       prisma.user.findUnique.mockResolvedValue({ id: uuidOf(7), deletedAt: new Date() });
 
-      await expect(service.findIdByFriendCode('7K3QW9ZB')).resolves.toBeNull();
+      await expect(service.findIdByFriendCode(uuidOf(1), '7K3QW9ZB')).resolves.toBeNull();
     });
   });
 });

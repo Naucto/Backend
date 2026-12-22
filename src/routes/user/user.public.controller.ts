@@ -1,7 +1,8 @@
-import { Controller, Get, HttpStatus, Param, Query } from '@nestjs/common';
+import { Controller, Get, HttpStatus, Param, Query, Req } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 
 import { Public } from '../../auth/access/access.decorators';
+import { RequestWithOptionalUser } from '../../auth/auth.types';
 import { DEFAULT_PAGE_SIZE } from '../../common/dto/pagination-query.dto';
 import { ParseIdPipe } from '../../common/pipes/parse-id.pipe';
 import { ProjectExResponseDto } from '../project/dto/project-response.dto';
@@ -49,6 +50,7 @@ export class UserPublicController {
     type: PublicUserSearchResponseDto,
   })
   async search(
+    @Req() req: RequestWithOptionalUser,
     @Query('q') query?: string,
     @Query('limit') limit?: string,
   ): Promise<PublicUserSearchResponseDto> {
@@ -59,7 +61,7 @@ export class UserPublicController {
     );
 
     // An empty term matches every account, which is not a search result.
-    const hits = term ? await this.userService.searchPublic(term, take) : [];
+    const hits = term ? await this.userService.searchPublic(req.user?.id ?? null, term, take) : [];
     const data = await Promise.all(
       hits.map(async (hit) => ({
         ...hit,

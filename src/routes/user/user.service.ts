@@ -5,6 +5,7 @@ import * as bcrypt from 'bcryptjs';
 import { parseRole, RoleName } from '../../auth/access/roles';
 import { conflictViolation } from '../../common/validation/violation.exception';
 import { isUniqueViolation, PrismaService } from '../../prisma/prisma.service';
+import { visibleTo } from '../../visibility/visible-to';
 import { AnalyticsFactService, signupFactKey } from '../analytics/analytics-fact.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { MeDto } from './dto/me.dto';
@@ -89,15 +90,15 @@ export class UserService {
     return this.getMe(userId);
   }
 
-  // Resolve a user-typed friend code to a live (non-deleted) user id.
-  async findIdByFriendCode(rawCode: string): Promise<string | null> {
+  // Resolve a user-typed friend code to a live (non-deleted) user the viewer may see.
+  async findIdByFriendCode(viewerId: string, rawCode: string): Promise<string | null> {
     const friendCode = normalizeFriendCode(rawCode);
     if (!friendCode) {
       return null;
     }
 
     const user = await this.prisma.user.findUnique({
-      where: { friendCode },
+      where: { friendCode, AND: visibleTo(viewerId, 'person') },
       select: { id: true, deletedAt: true },
     });
 
@@ -154,19 +155,25 @@ export class UserService {
   }
 
   /**
-   * People whose username or nickname holds the term, best first.
+   * People the viewer may see whose username or nickname holds the term, best first.
    *
    * An exact username outranks a partial one: someone typing a whole handle is naming a person,
    * not browsing.
    */
-  async searchPublic(term: string, limit: number): Promise<PublicSearchHit[]> {
+  async searchPublic(
+    viewerId: string | null,
+    term: string,
+    limit: number,
+  ): Promise<PublicSearchHit[]> {
     const contains = { contains: term, mode: 'insensitive' } as const;
+    const visible = visibleTo(viewerId, 'person');
 
     // The page of partial matches is cut in alphabetical order and may stop short of the exact
     // handle, so that one is asked for on its own.
     const [exact, partial] = await Promise.all([
       this.prisma.user.findMany({
         where: {
+          ...visible,
           deletedAt: null,
           username: { equals: term, mode: 'insensitive' },
         },
@@ -176,6 +183,7 @@ export class UserService {
       }),
       this.prisma.user.findMany({
         where: {
+          ...visible,
           deletedAt: null,
           OR: [{ username: contains }, { nickname: contains }],
         },
