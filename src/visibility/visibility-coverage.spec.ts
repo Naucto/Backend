@@ -43,6 +43,18 @@ const DOES_NOT_ASK: Record<string, string[]> = {
   'ends a friendship, which either side may do whatever the other blocked': [
     'FriendsService.remove',
   ],
+  'takes back what whoever blocks had asked of the other': ['FriendsService.onSightChanged'],
+  'hands who caused it to the bell, which asks for whoever it belongs to': [
+    'FriendsService.notify',
+    'NotificationsService.notifyBestEffort',
+    'ProjectService.notify',
+    'ProjectService.removeCollaborator',
+  ],
+  'finds the account somebody names, or reads among those its caller asked about': [
+    'FriendsService.playedGamesOf',
+    'FriendsService.resolveTarget',
+    'ProjectService.findUserByIdentifier',
+  ],
   'derives what one person is doing; who is told is decided where it is sent': [
     'MultiplayerService.hostedSession',
     'PresenceService.building',
@@ -105,23 +117,7 @@ const DOES_NOT_ASK: Record<string, string[]> = {
  * only gets shorter: nothing may let an account block while one is left.
  */
 const STILL_TO_ASK: Record<string, string[]> = {
-  'friend requests and what lands in a bell': [
-    'FriendsService.accept',
-    'FriendsService.decline',
-    'FriendsService.notify',
-    'FriendsService.playedGamesOf',
-    'FriendsService.requests',
-    'FriendsService.resolveTarget',
-    'FriendsService.sendRequest',
-    'NotificationsService.notifyBestEffort',
-    'ProjectService.addCollaborator',
-    'ProjectService.findUserByIdentifier',
-    'ProjectService.notify',
-    'ProjectService.removeCollaborator',
-  ],
-  'an invitation to a session, which still lands in the bell of whoever blocked': [
-    'MultiplayerService.invite',
-  ],
+  'who works on a project': ['ProjectService.addCollaborator'],
 };
 
 const listed = (lists: Record<string, string[]>): string[] => Object.values(lists).flat();

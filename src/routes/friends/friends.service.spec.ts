@@ -25,7 +25,6 @@ describe('FriendsService', () => {
     deleteMany: jest.fn(),
   };
   const friendRequest = {
-    findUnique: jest.fn(),
     findFirst: jest.fn(),
     findMany: jest.fn(),
     create: jest.fn(),
@@ -37,7 +36,7 @@ describe('FriendsService', () => {
   const userService = { findIdByFriendCode: jest.fn() };
   const notificationsService = { notifyBestEffort: jest.fn() };
   const eventEmitter = { emit: jest.fn() };
-  const visibility = { visibleAmong: jest.fn() };
+  const visibility = { visibleAmong: jest.fn(), canSee: jest.fn() };
 
   beforeEach(async () => {
     jest.resetAllMocks();
@@ -48,6 +47,7 @@ describe('FriendsService', () => {
     visibility.visibleAmong.mockImplementation(
       async (_viewer: string, ids: string[]) => new Set(ids),
     );
+    visibility.canSee.mockResolvedValue(true);
     notificationsService.notifyBestEffort.mockResolvedValue({});
 
     const module = await Test.createTestingModule({
@@ -125,7 +125,7 @@ describe('FriendsService', () => {
     it('creates a request and notifies the target', async () => {
       user.findUnique.mockResolvedValue({ id: uuidOf(2), deletedAt: null });
       friendship.findUnique.mockResolvedValue(null);
-      friendRequest.findUnique.mockResolvedValue(null);
+      friendRequest.findFirst.mockResolvedValue(null);
       friendRequest.create.mockResolvedValue({
         id: uuidOf(10),
         fromId: uuidOf(1),
@@ -145,6 +145,7 @@ describe('FriendsService', () => {
       expect(notificationsService.notifyBestEffort).toHaveBeenCalledWith(
         expect.objectContaining({
           userId: uuidOf(2),
+          actorId: uuidOf(1),
           kind: 'FRIEND_REQUEST',
           data: { requestId: uuidOf(10), fromUserId: uuidOf(1) },
         }),
@@ -154,7 +155,7 @@ describe('FriendsService', () => {
     it('resolves the target from a friend code', async () => {
       userService.findIdByFriendCode.mockResolvedValue(uuidOf(2));
       friendship.findUnique.mockResolvedValue(null);
-      friendRequest.findUnique.mockResolvedValue(null);
+      friendRequest.findFirst.mockResolvedValue(null);
       friendRequest.create.mockResolvedValue({
         id: uuidOf(10),
         fromId: uuidOf(1),
@@ -175,7 +176,7 @@ describe('FriendsService', () => {
     it('resolves the target from a handle', async () => {
       user.findUnique.mockResolvedValue({ id: uuidOf(2), deletedAt: null });
       friendship.findUnique.mockResolvedValue(null);
-      friendRequest.findUnique.mockResolvedValue(null);
+      friendRequest.findFirst.mockResolvedValue(null);
       friendRequest.create.mockResolvedValue({
         id: uuidOf(11),
         fromId: uuidOf(1),
@@ -228,7 +229,7 @@ describe('FriendsService', () => {
       );
 
       friendship.findUnique.mockResolvedValue(null);
-      friendRequest.findUnique.mockResolvedValue(null);
+      friendRequest.findFirst.mockResolvedValue(null);
       friendRequest.create.mockRejectedValue(
         new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
           code: 'P2002',
@@ -240,10 +241,20 @@ describe('FriendsService', () => {
       );
     });
 
+    it('refuses whoever blocked the person, before it looks for anything between them', async () => {
+      user.findUnique.mockResolvedValue({ id: uuidOf(2), deletedAt: null });
+      visibility.canSee.mockResolvedValue(false);
+
+      await expect(service.sendRequest(uuidOf(1), { userId: uuidOf(2) })).rejects.toThrow(
+        'You blocked this person',
+      );
+      expect(friendRequest.findFirst).not.toHaveBeenCalled();
+      expect(friendRequest.create).not.toHaveBeenCalled();
+    });
+
     it('auto-accepts a crossed request instead of creating one', async () => {
       user.findUnique.mockResolvedValue({ id: uuidOf(2), deletedAt: null });
       friendship.findUnique.mockResolvedValue(null);
-      friendRequest.findUnique.mockResolvedValueOnce({ id: uuidOf(4) });
       friendRequest.findFirst.mockResolvedValue({
         id: uuidOf(4),
         fromId: uuidOf(2),
@@ -273,7 +284,9 @@ describe('FriendsService', () => {
 
       await expect(service.accept(uuidOf(1), uuidOf(99))).rejects.toBeInstanceOf(NotFoundException);
       expect(friendRequest.findFirst).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { id: uuidOf(99), toId: uuidOf(1) } }),
+        expect.objectContaining({
+          where: expect.objectContaining({ id: uuidOf(99), toId: uuidOf(1) }),
+        }),
       );
     });
 
@@ -291,7 +304,7 @@ describe('FriendsService', () => {
       await service.accept(uuidOf(1), uuidOf(4));
 
       expect(friendRequest.deleteMany).toHaveBeenCalledWith({
-        where: { id: uuidOf(4), toId: uuidOf(1) },
+        where: expect.objectContaining({ id: uuidOf(4), toId: uuidOf(1) }),
       });
       expect(friendship.createMany).toHaveBeenCalledWith({
         data: [{ userAId: uuidOf(1), userBId: uuidOf(5) }],
@@ -324,7 +337,13 @@ describe('FriendsService', () => {
       friendRequest.deleteMany.mockResolvedValueOnce({ count: 1 });
       await service.decline(uuidOf(1), uuidOf(4));
       expect(friendRequest.deleteMany).toHaveBeenCalledWith({
-        where: { id: uuidOf(4), OR: [{ toId: uuidOf(1) }, { fromId: uuidOf(1) }] },
+        where: {
+          id: uuidOf(4),
+          OR: [
+            expect.objectContaining({ toId: uuidOf(1) }),
+            expect.objectContaining({ fromId: uuidOf(1) }),
+          ],
+        },
       });
 
       friendRequest.deleteMany.mockResolvedValueOnce({ count: 0 });

@@ -10,7 +10,7 @@ import { PrismaService } from '../prisma/prisma.service';
 const PAIR_LOCK_CLASS = 4;
 
 /**
- * The only writer of blocks. A block touches nothing else: the friendship stays, so the person
+ * The only writer of blocks, and it writes nothing else: the friendship stays, so the person
  * blocked keeps the other in their list and an unblock puts everything back.
  */
 @Injectable()

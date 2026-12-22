@@ -36,6 +36,14 @@ describeWithDatabase('a block', () => {
     ((await viewer.get('/presence/friends')).body as { userId: string }[]).map(
       ({ userId }) => userId,
     );
+  const bellOf = async (person: Person): Promise<string[]> =>
+    (await world.prisma.notification.findMany({ where: { userId: person.id } })).map(
+      ({ kind }) => kind,
+    );
+  const pairOf = (one: Person, other: Person): object => ({
+    userAId: { in: [one.id, other.id] },
+    userBId: { in: [one.id, other.id] },
+  });
   const offline = (person: Person): object => ({
     type: 'presence:offline',
     payload: { userId: person.id },
@@ -274,6 +282,139 @@ describeWithDatabase('a block', () => {
 
     expect((await ana.get(`/users/${dan.id}/friendship`)).body).toEqual({ status: 'NONE' });
     expect((await dan.get(`/users/${ana.id}/friendship`)).body).toEqual({ status: 'PENDING' });
+  });
+
+  it('lets no request through, and hands over the one still pending once it ends', async () => {
+    await bob.delete(`/friends/${ana.id}`);
+    await ana.connect();
+    await world.hide();
+
+    const toA = await receivedBy(ana, () =>
+      bob.post('/friends/requests', { userId: ana.id }).then(({ status }) => {
+        expect(status).toBe(201);
+      }),
+    );
+    const { id } = await world.prisma.friendRequest.findFirstOrThrow();
+
+    expect(toA).toEqual([]);
+    expect((await ana.get('/friends/requests')).body).toEqual([]);
+    // From what their tab or their bell still shows.
+    expect((await ana.post(`/friends/requests/${id}/accept`)).status).toBe(404);
+    expect((await ana.delete(`/friends/requests/${id}`)).status).toBe(404);
+
+    expect(await receivedBy(ana, () => world.reveal())).toEqual([]);
+    expect(await bellOf(ana)).toEqual([]);
+    expect(idsIn((await ana.get('/friends/requests')).body)).toEqual([id]);
+    expect((await ana.post(`/friends/requests/${id}/accept`)).status).toBe(204);
+    expect(await bellOf(bob)).toEqual(['FRIEND_ACCEPTED']);
+  });
+
+  it('refuses whoever blocked who asks the other, and connects them through no crossed request', async () => {
+    await bob.delete(`/friends/${ana.id}`);
+    await world.hide();
+    await bob.post('/friends/requests', { userId: ana.id });
+
+    const refused = await ana.post('/friends/requests', { userId: bob.id });
+
+    expect(refused).toMatchObject({
+      status: 409,
+      body: { message: 'You blocked this person. Unblock them to send a request' },
+    });
+    expect(await world.prisma.friendship.count({ where: pairOf(ana, bob) })).toBe(0);
+    expect(await world.prisma.friendRequest.count()).toBe(1);
+  });
+
+  it('refuses whoever blocked a friend in the same words', async () => {
+    await world.hide();
+
+    const refused = await ana.post('/friends/requests', { userId: bob.id });
+
+    expect(refused.body).toMatchObject({ message: expect.stringContaining('You blocked') });
+  });
+
+  it('takes back what whoever blocks had asked, and nothing they were asked', async () => {
+    const dan = await world.person('dan');
+    await bob.delete(`/friends/${ana.id}`);
+    await ana.post('/friends/requests', { userId: bob.id });
+    await dan.post('/friends/requests', { userId: ana.id });
+
+    await world.hide();
+    await blocks().block(ana.id, dan.id);
+    await world.settle();
+
+    expect(await world.prisma.friendRequest.findMany()).toMatchObject([
+      { fromId: dan.id, toId: ana.id },
+    ]);
+  });
+
+  it('leaves a request of before out of reach once only the one who sent it still blocks', async () => {
+    await bob.delete(`/friends/${ana.id}`);
+    await ana.post('/friends/requests', { userId: bob.id });
+    const { id } = await world.prisma.friendRequest.findFirstOrThrow();
+    // Blocked back, Ana's block changes nothing of what each sees, so it takes no request back.
+    await blocks().block(bob.id, ana.id);
+    await blocks().block(ana.id, bob.id);
+    await blocks().unblock(bob.id, ana.id);
+
+    expect((await bob.get('/friends/requests')).body).toEqual([]);
+    expect((await bob.post(`/friends/requests/${id}/accept`)).status).toBe(404);
+    expect((await bob.post('/friends/requests', { userId: ana.id })).status).toBe(201);
+    expect(await world.prisma.friendship.count({ where: pairOf(ana, bob) })).toBe(0);
+  });
+
+  it('keeps the bell of whoever blocks as it was, whatever the other raises', async () => {
+    const game = await world.game(bob, 'Asteroids');
+    const { body } = await bob.post('/game-sessions', {
+      projectId: game,
+      title: 'Race',
+      maxPlayers: 4,
+      visibility: 'INVITE_CODE',
+    });
+    const table = `/game-sessions/${(body as { sessionUuid: string }).sessionUuid}`;
+    await world.prisma.project.update({
+      where: { id: game },
+      data: { collaborators: { connect: [{ id: bob.id }, { id: ana.id }] } },
+    });
+    // Full, so that a new one would push the oldest out.
+    await world.prisma.notification.createMany({
+      data: Array.from({ length: 50 }, (_, index) => ({
+        userId: ana.id,
+        title: `Older ${index}`,
+        message: 'From before',
+        type: 'INFO' as const,
+      })),
+    });
+    const bell = (): Promise<unknown> =>
+      world.prisma.notification.findMany({ where: { userId: ana.id }, orderBy: { id: 'asc' } });
+    const before = await bell();
+    await ana.connect();
+    await world.hide();
+
+    const toA = await receivedBy(ana, async () => {
+      expect((await bob.post(`${table}/invite`, { userId: ana.id })).status).toBe(200);
+      const out = await bob.delete(`/projects/${game}/remove-collaborator`, { userId: ana.id });
+      expect(out.status).toBe(200);
+    });
+
+    expect(toA).toEqual([]);
+    expect(await bell()).toEqual(before);
+  });
+
+  it('leaves both bells open to everyone else', async () => {
+    const game = await world.game(cleo, 'Asteroids');
+    const { body } = await cleo.post('/game-sessions', {
+      projectId: game,
+      title: 'Race',
+      maxPlayers: 4,
+      visibility: 'INVITE_CODE',
+    });
+    const table = `/game-sessions/${(body as { sessionUuid: string }).sessionUuid}`;
+    await world.hide();
+
+    await cleo.post(`${table}/invite`, { userId: ana.id });
+    await cleo.post(`${table}/invite`, { userId: bob.id });
+
+    expect([await bellOf(ana), await bellOf(bob)]).toEqual([['GENERIC'], ['GENERIC']]);
   });
 
   it('keeps the list of recent players as long as it can be', async () => {

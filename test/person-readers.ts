@@ -33,6 +33,7 @@ const WAYS_TO_ASK = new Set([
   'friendIdsOf',
   'friendshipsSeenBy',
   'sessionsReachableBy',
+  'requestsSeenBy',
   'onlineFriendIds',
 ]);
 
