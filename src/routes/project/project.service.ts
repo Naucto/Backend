@@ -2,15 +2,21 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  InternalServerErrorException,
   Logger,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
-import { EventEmitter2 } from '@nestjs/event-emitter';
+import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { AnalyticsFactType, Prisma, Project } from '@prisma/client';
 
-import { PROJECT_CHANGED, ProjectChangedEvent } from '../../common/domain-events';
+import {
+  PERSON_BLOCKED,
+  PersonBlockedEvent,
+  PROJECT_CHANGED,
+  ProjectChangedEvent,
+} from '../../common/domain-events';
 import { pageWindow } from '../../common/page-window';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { CreateNotificationInput } from '../../notifications/notifications.types';
@@ -612,5 +618,45 @@ export class ProjectService {
     });
 
     return updated;
+  }
+
+  /**
+   * A block takes each of the two off the projects of the other, and an unblock puts nobody back.
+   * The project of a third person is theirs to run: both stay on it.
+   *
+   * Asked again, it goes through the projects of whoever blocks alone: the other may have added them
+   * to one since, and would see them vanish from it. A failure reaches whoever blocks, who would
+   * otherwise believe the other is off their projects.
+   */
+  @OnEvent(PERSON_BLOCKED, { suppressErrors: false })
+  async onPersonBlocked({ blockerId, blockedId, isNew }: PersonBlockedEvent): Promise<void> {
+    const theirs = { userId: blockerId, collaborators: { some: { id: blockedId } } };
+    const others = { userId: blockedId, collaborators: { some: { id: blockerId } } };
+    const shared = await this.prisma.project.findMany({
+      where: isNew ? { OR: [theirs, others] } : theirs,
+      select: { id: true, userId: true },
+    });
+
+    const failures: unknown[] = [];
+    for (const { id, userId: ownerId } of shared) {
+      const leaverId = ownerId === blockerId ? blockedId : blockerId;
+      await this.removeCollaborator(id, { userId: leaverId }).catch((error: unknown) => {
+        // Taken off, or the project deleted, since it was read: there is nothing left to do.
+        if (!(error instanceof BadRequestException || error instanceof NotFoundException)) {
+          this.logger.error(
+            `Could not take user ${leaverId} off project ${id} after a block`,
+            error instanceof Error ? error.stack : undefined,
+          );
+          failures.push(error);
+        }
+      });
+    }
+
+    if (failures.length > 0) {
+      throw new InternalServerErrorException(
+        'They are blocked, but not every project you share could be left. Try again',
+        { cause: failures[0] },
+      );
+    }
   }
 }

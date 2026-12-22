@@ -43,11 +43,13 @@ const DOES_NOT_ASK: Record<string, string[]> = {
   'ends a friendship, which either side may do whatever the other blocked': [
     'FriendsService.remove',
   ],
+  'lists the people somebody blocked, to them alone': ['BlocksService.list'],
   'takes back what whoever blocks had asked of the other': ['FriendsService.onPersonBlocked'],
   'hands who caused it to the bell, which asks for whoever it belongs to': [
     'FriendsService.notify',
     'NotificationsService.notifyBestEffort',
     'ProjectService.notify',
+    'ProjectService.onPersonBlocked',
     'ProjectService.removeCollaborator',
   ],
   'finds the account somebody names, or reads among those its caller asked about': [
@@ -62,7 +64,6 @@ const DOES_NOT_ASK: Record<string, string[]> = {
     'PresenceService.derive',
   ],
   'opens a profile by its address, which a block leaves reachable: it is where one unblocks': [
-    'HubService.fetchUserTotals',
     'UserService.findPublicProfile',
     'UserService.findPublicProfileByUsername',
   ],
@@ -186,6 +187,8 @@ describe('who sees whom', () => {
       'MultiplayerService.invite',
       // Whether someone was added, said to the owner who adds or removes them.
       'ProjectService.addCollaborator',
+      // The projects of one that the other is on, for a block to take them off.
+      'ProjectService.onPersonBlocked',
       'ProjectService.removeCollaborator',
       // Shuts someone out of every room, which gives them nothing.
       'WorkSessionService.evictEverywhere',

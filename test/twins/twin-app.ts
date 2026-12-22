@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { createServer, Server } from 'node:net';
 import { join } from 'node:path';
 
 import { JwtService } from '@nestjs/jwt';
@@ -53,22 +53,43 @@ export interface TwinApp {
   close: () => Promise<void>;
 }
 
-async function isFree(port: number): Promise<boolean> {
+/** Listens on the port until it is closed, or `null` when it is taken. */
+async function hold(port: number): Promise<Server | null> {
   return new Promise((resolve) => {
-    const probe = createServer();
-    probe.once('error', () => resolve(false));
-    probe.listen(port, () => probe.close(() => resolve(true)));
+    const holder = createServer();
+    holder.once('error', () => resolve(null));
+    holder.listen(port, () => resolve(holder));
   });
 }
 
-/** A port from which as many as there are socket servers are free in a row. */
-async function freePortBase(): Promise<number> {
+async function letGo(holder: Server): Promise<void> {
+  await new Promise((resolve) => holder.close(resolve));
+}
+
+interface ClaimedPorts {
+  base: number;
+  release: () => Promise<void>;
+}
+
+/**
+ * A port from which as many as there are socket servers are free in a row. They are bound seconds
+ * later, once the application is up, so the one after them is held until then and beyond: another
+ * run that draws the same block finds it taken.
+ */
+async function claimPorts(): Promise<ClaimedPorts> {
+  const blockSize = SOCKET_SERVERS.length + 1;
   for (;;) {
-    const base = 20_000 + Math.floor(Math.random() * 10_000);
-    const free = await Promise.all(SOCKET_SERVERS.map((_, index) => isFree(base + index)));
-    if (free.every(Boolean)) {
-      return base;
+    const base = 20_000 + blockSize * Math.floor((Math.random() * 10_000) / blockSize);
+    const claim = await hold(base + SOCKET_SERVERS.length);
+    if (!claim) {
+      continue;
     }
+    const probes = await Promise.all(SOCKET_SERVERS.map((_, index) => hold(base + index)));
+    await Promise.all(probes.map((probe) => probe && letGo(probe)));
+    if (probes.every(Boolean)) {
+      return { base, release: () => letGo(claim) };
+    }
+    await letGo(claim);
   }
 }
 
@@ -138,10 +159,10 @@ async function startTwinApp(): Promise<TwinApp> {
     `naucto_twins_${process.pid}`,
     'The twin runs',
   );
-  const portBase = await freePortBase();
+  const ports = await claimPorts();
   const restoreEnv = setEnv({
     DATABASE_URL: scratch.url,
-    BACKEND_WEBRTC_PORT_BASE: String(portBase),
+    BACKEND_WEBRTC_PORT_BASE: String(ports.base),
     BACKEND_WEBRTC_HOSTNAME: 'localhost',
     JWT_SECRET: 'twin-runs-only',
     FRONTEND_URL: 'http://localhost:3001',
@@ -150,6 +171,7 @@ async function startTwinApp(): Promise<TwinApp> {
   });
   // A connection left open would keep Jest from ever exiting, so a start that fails gives it back.
   const release = async (): Promise<void> => {
+    await ports.release();
     await scratch.drop();
     restoreEnv();
   };
@@ -166,7 +188,7 @@ async function startTwinApp(): Promise<TwinApp> {
     nest,
     prisma,
     databaseUrl: scratch.url,
-    notificationsUrl: `ws://localhost:${portBase + SOCKET_SERVERS.indexOf(WEBRTC_SERVER_NAMES.user)}`,
+    notificationsUrl: `ws://localhost:${ports.base + SOCKET_SERVERS.indexOf(WEBRTC_SERVER_NAMES.user)}`,
     tokenOf: ({ id, email }) => jwt.sign({ sub: id, email }),
     reset: () => emptyTables(prisma),
     close: async () => {

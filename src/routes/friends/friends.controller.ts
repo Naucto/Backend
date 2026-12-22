@@ -61,7 +61,10 @@ export class FriendsController {
     description: 'The created request, or empty when a crossed request was auto-accepted',
   })
   @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'Target user not found' })
-  @ApiResponse({ status: HttpStatus.CONFLICT, description: 'Already friends or already requested' })
+  @ApiResponse({
+    status: HttpStatus.CONFLICT,
+    description: 'Already friends, already requested, or someone the caller blocked',
+  })
   async send(
     @Req() req: RequestWithUser,
     @Body() dto: SendFriendRequestDto,

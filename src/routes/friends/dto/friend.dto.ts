@@ -58,10 +58,16 @@ export class RecentPlayerDto extends UserSummaryDto {
   friend!: boolean;
 }
 
-export const FRIENDSHIP_STATUSES = ['NONE', 'PENDING', 'FRIENDS'] as const;
+export const FRIENDSHIP_STATUSES = ['NONE', 'PENDING', 'FRIENDS', 'BLOCKED'] as const;
 export type FriendshipStatus = (typeof FRIENDSHIP_STATUSES)[number];
 
 export class FriendshipStatusDto {
-  @ApiProperty({ enum: FRIENDSHIP_STATUSES, enumName: 'FriendshipStatus' })
+  @ApiProperty({
+    enum: FRIENDSHIP_STATUSES,
+    enumName: 'FriendshipStatus',
+    description:
+      'BLOCKED when the caller blocked this person, whatever else ties the two. Never says that ' +
+      'the caller is the one blocked',
+  })
   status!: FriendshipStatus;
 }

@@ -810,7 +810,7 @@ describe('HubService', () => {
         _sum: { viewCount: 1240, likes: 318 },
       });
 
-      await expect(service.fetchUserTotals(uuidOf(7))).resolves.toEqual({
+      await expect(service.fetchUserTotals(null, uuidOf(7))).resolves.toEqual({
         gameCount: 3,
         totalPlays: 1240,
         totalLikes: 318,
@@ -823,7 +823,7 @@ describe('HubService', () => {
         _sum: { viewCount: null, likes: null },
       });
 
-      await expect(service.fetchUserTotals(uuidOf(7))).resolves.toEqual({
+      await expect(service.fetchUserTotals(null, uuidOf(7))).resolves.toEqual({
         gameCount: 0,
         totalPlays: 0,
         totalLikes: 0,

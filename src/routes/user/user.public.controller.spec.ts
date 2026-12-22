@@ -124,7 +124,12 @@ describe('UserPublicController', () => {
         .mockResolvedValueOnce(null);
       edgeService.getCDNUrl.mockReturnValue('https://cdn.example.com/profile');
 
-      await expect(controller.getPublicProfileByUsername('Madeline')).resolves.toEqual({
+      await expect(
+        controller.getPublicProfileByUsername(
+          { user: { id: uuidOf(5) } } as RequestWithOptionalUser,
+          'Madeline',
+        ),
+      ).resolves.toEqual({
         statusCode: HttpStatus.OK,
         message: 'Public user profile retrieved successfully',
         data: {
@@ -137,6 +142,7 @@ describe('UserPublicController', () => {
         },
       });
       expect(userService.findPublicProfileByUsername).toHaveBeenCalledWith('Madeline');
+      expect(hubService.fetchUserTotals).toHaveBeenCalledWith(uuidOf(5), uuidOf(1));
       expect(s3Service.getFileMetadataOrNull).toHaveBeenCalledWith(`users/${uuidOf(1)}/profile`);
       expect(s3Service.getFileMetadataOrNull).toHaveBeenCalledWith(`users/${uuidOf(1)}/background`);
     });

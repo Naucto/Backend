@@ -24,9 +24,12 @@ export class UserPublicController {
     private readonly hubService: HubService,
   ) {}
 
-  private async toProfileResponse(profile: PublicProfile): Promise<PublicUserProfileResponseDto> {
+  private async toProfileResponse(
+    viewerId: string | null,
+    profile: PublicProfile,
+  ): Promise<PublicUserProfileResponseDto> {
     const imageUrls = await this.profileAssetService.imageUrls(profile.id);
-    const totals = await this.hubService.fetchUserTotals(profile.id);
+    const totals = await this.hubService.fetchUserTotals(viewerId, profile.id);
 
     return {
       statusCode: HttpStatus.OK,
@@ -87,9 +90,13 @@ export class UserPublicController {
   })
   @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'User not found' })
   async getPublicProfile(
+    @Req() req: RequestWithOptionalUser,
     @Param('id', ParseIdPipe) id: string,
   ): Promise<PublicUserProfileResponseDto> {
-    return this.toProfileResponse(await this.userService.findPublicProfile(id));
+    return this.toProfileResponse(
+      req.user?.id ?? null,
+      await this.userService.findPublicProfile(id),
+    );
   }
 
   @Public()
@@ -103,9 +110,13 @@ export class UserPublicController {
   })
   @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'User not found' })
   async getPublicProfileByUsername(
+    @Req() req: RequestWithOptionalUser,
     @Param('username') username: string,
   ): Promise<PublicUserProfileResponseDto> {
-    return this.toProfileResponse(await this.userService.findPublicProfileByUsername(username));
+    return this.toProfileResponse(
+      req.user?.id ?? null,
+      await this.userService.findPublicProfileByUsername(username),
+    );
   }
 
   @Public()

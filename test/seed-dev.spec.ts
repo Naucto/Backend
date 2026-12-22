@@ -9,6 +9,7 @@ const mockPrisma = {
   user: { upsert: jest.fn() },
   friendship: { upsert: jest.fn() },
   friendRequest: { upsert: jest.fn() },
+  userBlock: { upsert: jest.fn() },
   project: { findMany: jest.fn(), update: jest.fn() },
   $disconnect: jest.fn(),
 };
@@ -80,6 +81,23 @@ describe('seed:dev', () => {
 
     expect(codes).not.toHaveLength(0);
     expect(codes.map(normalizeFriendCode)).toEqual(codes);
+  });
+
+  it('has alexis block a friend, whose friendship stays', async () => {
+    await runSeed();
+
+    const [[block]] = mockPrisma.userBlock.upsert.mock.calls as [
+      [{ create: { blockerId: string; blockedId: string } }],
+    ];
+    const friendships = mockPrisma.friendship.upsert.mock.calls.map(
+      ([args]: [{ create: { userAId: string; userBId: string } }]) => args.create,
+    );
+    expect(block.create.blockerId).toBe(uuidOf(1));
+    expect(
+      friendships.filter(({ userAId, userBId }) =>
+        [userAId, userBId].includes(block.create.blockedId),
+      ),
+    ).toHaveLength(1);
   });
 
   it('gives a few games the disk their author chose, without dating them as edited', async () => {

@@ -1,5 +1,5 @@
 /**
- * Development seed: people, friendships, pending requests and shared game sessions, so the lists
+ * Development seed: people, friendships, pending requests, a block and shared game sessions, so the lists
  * and panels that stay hidden on an empty database have rows to draw, 80 days of usage
  * analytics for the admin console (`seed-dev-analytics.ts`), a disk style on a few games,
  * collections of the published games (`seed-dev-collections.ts`), and a month of views, likes, comments and plays for the hub to
@@ -86,9 +86,12 @@ const USERS: SeedUser[] = [
   { username: 'julien', description: 'New here.', friendCode: 'JV11EN08' },
   { username: 'kenza', friendCode: 'KENZA009' },
   { username: 'sacha', friendCode: 'SACHA010' },
+  { username: 'robin', description: 'You will not see me again.', friendCode: 'R0B1N011' },
 ];
 
-const FRIENDS_OF_ALEXIS = ['louis', 'edgar', 'thea', 'ulysse', 'vincent', 'marie'];
+const FRIENDS_OF_ALEXIS = ['louis', 'edgar', 'thea', 'ulysse', 'vincent', 'marie', 'robin'];
+/** A friend too: signed in as them, `alexis` is in the list and always offline. */
+const BLOCKED_BY_ALEXIS = ['robin'];
 /** Left pending on purpose: the REQUESTS panel is unreachable without one. */
 const PENDING_TO_ALEXIS = ['julien', 'kenza'];
 
@@ -218,6 +221,18 @@ async function seedSocialGraph(ids: Map<string, string>, alexis: string): Promis
       where: { fromId_toId: { fromId: from, toId: alexis } },
       update: {},
       create: { fromId: from, toId: alexis },
+    });
+  }
+
+  for (const name of BLOCKED_BY_ALEXIS) {
+    const blockedId = ids.get(name);
+    if (blockedId === undefined) {
+      continue;
+    }
+    await prisma.userBlock.upsert({
+      where: { blockerId_blockedId: { blockerId: alexis, blockedId } },
+      update: {},
+      create: { blockerId: alexis, blockedId },
     });
   }
 }
@@ -363,7 +378,8 @@ async function main(): Promise<void> {
   console.log(`  sign in as any of them: <name>@naucto.local / ${DEV_PASSWORD}`);
   console.log(
     `  alexis (id ${alexis}) has ${String(FRIENDS_OF_ALEXIS.length)} friends and ` +
-      `${String(PENDING_TO_ALEXIS.length)} pending requests`,
+      `${String(PENDING_TO_ALEXIS.length)} pending requests, and blocked ` +
+      BLOCKED_BY_ALEXIS.join(', '),
   );
   console.log(
     sessions === null

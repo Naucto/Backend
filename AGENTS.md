@@ -73,7 +73,7 @@ from `client/` (see `client/README.md`).
 | `npm run client:build`                                                              | Emit `swagger.json`, then generate + compile `@naucto/api-client` into `client/dist` (what the publish workflow runs)                                                                                                             |
 | `npx prisma migrate dev --name <desc>`                                              | Create + apply a dev migration from the schema                                                                                                                                                                                    |
 | `npx prisma generate`                                                               | Regenerate the Prisma client                                                                                                                                                                                                      |
-| `npm run seed:dev`                                                                  | Seed a local database with people, friendships, pending requests, shared game sessions, 80 days of coherent analytics up to now (`-- --no-analytics` skips them, `-- --clear-analytics` removes them), collections of the published games and a month of views, likes, comments and plays for the hub to rank on, and notifications of every kind for the bell (`-- --only notifications` writes just those). Refuses non-local hosts |
+| `npm run seed:dev`                                                                  | Seed a local database with people, friendships, pending requests, someone `alexis` blocked, shared game sessions, 80 days of coherent analytics up to now (`-- --no-analytics` skips them, `-- --clear-analytics` removes them), collections of the published games and a month of views, likes, comments and plays for the hub to rank on, and notifications of every kind for the bell (`-- --only notifications` writes just those). Refuses non-local hosts |
 | `npm run analytics:acceptance`                                                      | Run the analytics acceptance scenarios against a scratch copy of the local database, over two connections; by hand, never in CI                                                                                                   |
 | `npm run repair:release-view-keys`                                                  | Delete the release view keys once derived from readers' addresses (one-off)                                                                                                                                                       |
 | `npm run repair:legacy-published-version`                                           | Rename the legacy `published` version of each game to a release version (one-off, after the deploy)                                                                                                                               |
@@ -460,20 +460,34 @@ another (`UserBlock`), and whoever is blocked must not be able to tell.
   offline if they saw them online, and nothing otherwise; unblocking, that they are back
   (`SIGHT_CHANGED`). `FRIENDSHIP_CHANGED` is not for that.
   `SIGHT_CHANGED` is silent when the other side blocks too: what a block does to the data hangs on
-  `PERSON_BLOCKED`, sent for every new one, or blocking back would tell someone they were blocked.
-  No route calls `BlocksService` yet, so nobody can be blocked.
+  `PERSON_BLOCKED`, sent for every one, or blocking back would tell someone they were blocked.
 - **Games and collections** are lists of the people who made them: `publishedFor(viewerId)`
   (`publishedForSql` in a raw query, `src/routes/project/project-select.ts`) is "on the hub" for one
-  reader, without the games of a creator they do not see. A game stays when the person only works on
-  it. The snapshot of the hub is everyone's and is never changed: `HubFeedService.dayFor` copies it
-  for a reader something is hidden from. What is opened by its address stays open (a game, a
+  reader, without the games of a creator they do not see. The totals of a profile
+  (`fetchUserTotals`) follow the same reader. A game stays when the person only works on it. The
+  snapshot of the hub is everyone's and is never changed: `HubFeedService.dayFor` copies it for a
+  reader something is hidden from. What is opened by its address stays open (a game, a
   collection, a profile, where one unblocks), and what the reader did (a like, a place in a
   collection of theirs) keeps its row and shows again after an unblock.
+- **The routes** (`src/routes/blocks/`) act on the caller's own blocks and read no other: `GET /blocks`
+  lists them by page, `PUT` and `DELETE /blocks/:userId` block and unblock, and answer 204 when
+  there was nothing to change. `PUT` answers once the projects below are left, or fails with the
+  block standing, and asking again takes the other off those of whoever blocks. It is throttled:
+  each block and its end reach the other as someone going offline and coming back.
+  `GET /users/:id/friendship` says `BLOCKED` to whoever blocked, over any friendship or request, and
+  what it always said to the other. An answer that says there is a block (these, and the 409 of a
+  friend request to someone they blocked) goes to whoever blocked, never to the person blocked.
+- **A block ends the projects the two share** (`ProjectService.onPersonBlocked`): each leaves those
+  the other owns, through `removeCollaborator`, so the live session evicts them and the one taken
+  off hears of it as of any removal. The project of a third person keeps both. An unblock puts
+  nobody back. A block asked again goes through the projects of whoever blocks alone, since the
+  other may have added them to one since (`isNew` of the event).
 - **The twin runs** (`test/twins/`) prove that nobody can tell, on a real Postgres. A script says
   what Bob does. It is played with Ana having blocked Bob, then with Ana merely away, and all that
   Bob received has to be equal; then with Ana in plain sight, where it has to differ, or the script
   proves nothing. A new one is a file in `test/twins/scripts/`, found by itself: `world.hide()` is the
-  block, `world.unseen(…)` is what Ana does behind it. What Ana or a third person sees goes in
+  block, `world.unseen(…)` is what Ana does behind it, and `world.ordinarily(…)` what would give Bob,
+  without a block, what the block gives them. What Ana or a third person sees goes in
   `test/twins/blocks.spec.ts`. They run when `DATABASE_URL` names a local server, on a scratch
   database they drop.
 - `visibility-coverage.spec.ts` finds the readers in the source and fails on one that does not ask,

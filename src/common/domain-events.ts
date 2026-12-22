@@ -18,11 +18,15 @@ export const PERSON_BLOCKED = 'person.blocked';
 /**
  * Someone blocks another, whether or not the other already blocked them. `SIGHT_CHANGED` is silent
  * then, so what hangs on it alone would tell whoever blocks back that they were blocked.
+ *
+ * It is sent again when they ask for a block that stands (`isNew` is false), for what failed the
+ * first time to be done. Whoever is blocked may have acted since: nothing they would see is redone.
  */
 export class PersonBlockedEvent {
   constructor(
     readonly blockerId: string,
     readonly blockedId: string,
+    readonly isNew: boolean,
   ) {}
 }
 

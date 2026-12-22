@@ -44,6 +44,7 @@ import { ANALYTICS_THROTTLERS } from './routes/analytics/analytics-throttler.gua
 import { AnalyticsTimelineService } from './routes/analytics/analytics-timeline.service';
 import { UserAnalyticsController } from './routes/analytics/user-analytics.controller';
 import { UserAnalyticsService } from './routes/analytics/user-analytics.service';
+import { BlocksController } from './routes/blocks/blocks.controller';
 import {
   CollectionsController,
   UserCollectionsController,
@@ -92,6 +93,7 @@ import { EdgeService } from './routes/s3/edge.service';
 import { S3Service } from './routes/s3/s3.service';
 import { UserModule } from './routes/user/user.module';
 import { WorkSessionModule } from './routes/work-session/work-session.module';
+import { BlocksService } from './visibility/blocks.service';
 import { WebRTCModule } from './webrtc/webrtc.module';
 
 const nullProvider = (token: InjectionToken): Provider => ({
@@ -121,6 +123,7 @@ const nullProvider = (token: InjectionToken): Provider => ({
     NotificationsController,
     FriendsController,
     UserFriendshipController,
+    BlocksController,
     PresenceController,
     UserPresenceController,
     HubFeedController,
@@ -162,6 +165,7 @@ const nullProvider = (token: InjectionToken): Provider => ({
     nullProvider(ProjectCommentService),
     nullProvider(NotificationsService),
     nullProvider(FriendsService),
+    nullProvider(BlocksService),
     nullProvider(PresenceService),
     nullProvider(HubFeedService),
     nullProvider(CollectionsService),

@@ -12,6 +12,7 @@ import { PrismaModule } from './prisma/prisma.module';
 import { AdminModule } from './routes/admin/admin.module';
 import { AiModule } from './routes/ai/ai.module';
 import { AnalyticsModule } from './routes/analytics/analytics.module';
+import { BlocksModule } from './routes/blocks/blocks.module';
 import { CollectionsModule } from './routes/collections/collections.module';
 import { FeaturesModule } from './routes/features/features.module';
 import { FriendsModule } from './routes/friends/friends.module';
@@ -45,6 +46,7 @@ import { WebRTCModule } from './webrtc/webrtc.module';
     ProjectCommentModule,
     NotificationsModule,
     FriendsModule,
+    BlocksModule,
     PresenceModule,
     CollectionsModule,
     RecommendationsModule,
