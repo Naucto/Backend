@@ -495,11 +495,15 @@ export class HubService {
     `;
   }
 
-  /** Totals over every published game the user owns. */
+  /**
+   * Totals over every published game the user owns, of those the viewer is shown: they stand over
+   * the shelves of a profile, which leave out the games of someone the viewer blocked.
+   */
   async fetchUserTotals(
+    viewerId: string | null,
     userId: string,
   ): Promise<{ gameCount: number; totalPlays: number; totalLikes: number }> {
-    const where: Prisma.ProjectWhereInput = { ...PUBLISHED, userId };
+    const where: Prisma.ProjectWhereInput = { ...publishedFor(viewerId), userId };
     const [gameCount, sums] = await this.prisma.$transaction([
       this.prisma.project.count({ where }),
       this.prisma.project.aggregate({ where, _sum: { viewCount: true, likes: true } }),

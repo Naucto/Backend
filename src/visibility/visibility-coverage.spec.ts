@@ -64,7 +64,6 @@ const DOES_NOT_ASK: Record<string, string[]> = {
     'PresenceService.derive',
   ],
   'opens a profile by its address, which a block leaves reachable: it is where one unblocks': [
-    'HubService.fetchUserTotals',
     'UserService.findPublicProfile',
     'UserService.findPublicProfileByUsername',
   ],

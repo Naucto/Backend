@@ -463,7 +463,8 @@ another (`UserBlock`), and whoever is blocked must not be able to tell.
   `PERSON_BLOCKED`, sent for every one, or blocking back would tell someone they were blocked.
 - **Games and collections** are lists of the people who made them: `publishedFor(viewerId)`
   (`publishedForSql` in a raw query, `src/routes/project/project-select.ts`) is "on the hub" for one
-  reader, without the games of a creator they do not see. A game stays when the person only works on
+  reader, without the games of a creator they do not see. The totals of a profile
+  (`fetchUserTotals`) count what its shelf lists to that reader. A game stays when the person only works on
   it. The snapshot of the hub is everyone's and is never changed: `HubFeedService.dayFor` copies it
   for a reader something is hidden from. What is opened by its address stays open (a game, a
   collection, a profile, where one unblocks), and what the reader did (a like, a place in a

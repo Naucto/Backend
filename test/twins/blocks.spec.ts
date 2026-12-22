@@ -819,6 +819,41 @@ describeWithDatabase('a block', () => {
     expect((await ana.get(`/users/${bob.id}/presence`)).status).toBe(404);
   });
 
+  it('counts on the profile the games its shelf lists, for whoever blocked the person alone', async () => {
+    const game = await world.game(bob, 'Breakout');
+    await world.prisma.project.update({ where: { id: game }, data: { viewCount: 412, likes: 28 } });
+    const totals = async (reader: Person | null): Promise<number[][]> =>
+      Promise.all(
+        [`/users/public/${bob.id}/profile`, '/users/public/username/bob/profile'].map(
+          async (path) => {
+            const { body } = reader
+              ? await reader.get(path)
+              : await request(app().nest.getHttpServer()).get(path).set('Connection', 'close');
+            const { gameCount, totalPlays, totalLikes } = (
+              body as { data: { gameCount: number; totalPlays: number; totalLikes: number } }
+            ).data;
+            return [gameCount, totalPlays, totalLikes];
+          },
+        ),
+      );
+    const all = [1, 412, 28];
+    expect(await totals(ana)).toEqual([all, all]);
+
+    await world.hide();
+
+    expect(await totals(ana)).toEqual([
+      [0, 0, 0],
+      [0, 0, 0],
+    ]);
+    expect((await ana.get(`/users/public/${bob.id}/published-games`)).body).toEqual([]);
+    for (const reader of [bob, cleo, null]) {
+      expect(await totals(reader)).toEqual([all, all]);
+    }
+
+    await world.reveal();
+    expect(await totals(ana)).toEqual([all, all]);
+  });
+
   it('stops what each played from reaching the other, what they played before included', async () => {
     const [byA, byB] = [await world.game(cleo, 'Asteroids'), await world.game(cleo, 'Breakout')];
     const played = (userId: string, releaseId: string): object => ({
