@@ -12,6 +12,8 @@ import {
   isUniqueViolation,
   PrismaService,
 } from '../../prisma/prisma.service';
+import { VisibilityService } from '../../visibility/visibility.service';
+import { visibleTo } from '../../visibility/visible-to';
 import { SyncedGameTableWebRTCServer } from '../../webrtc/server/webrtc.server.synced-game-table';
 import {
   isSyncedGameTableTicketPayload,
@@ -30,7 +32,7 @@ import { GameSessionConnectionResponseDto } from './dto/game-session-connection.
 import { JOIN_CODE_LENGTH, SESSION_LIST_MAX } from './dto/game-session-limits';
 import { SessionRosterResponseDto } from './dto/session-roster.dto';
 import { UpdateGameSessionDto } from './dto/update-game-session.dto';
-import { canJoin, isListedTo, SESSION_AUDIENCE } from './game-session-access';
+import { canJoin, isListedTo, SESSION_AUDIENCE, sessionsReachableBy } from './game-session-access';
 import {
   MultiplayerForbiddenError,
   MultiplayerGameSessionNotFoundError,
@@ -67,6 +69,12 @@ const SESSION_RELATIONS = {
 export type GameSessionEx = Prisma.GameSessionGetPayload<{
   include: typeof SESSION_RELATIONS;
 }>;
+
+/** A session as one person is shown it: `otherUsers` leaves out whoever they may not see. */
+export type SeenGameSession = GameSessionEx & {
+  /** Seats taken, the host's included and those of players left unnamed. */
+  seatsTaken: number;
+};
 
 const HOSTED_SESSION_SELECT = {
   sessionId: true,
@@ -125,6 +133,7 @@ export class MultiplayerService {
     private readonly _notifications: NotificationsService,
     private readonly _accounting: MultiplayerAccountingService,
     private readonly _eventEmitter: EventEmitter2,
+    private readonly _visibility: VisibilityService,
   ) {
     this._syncServer = new SyncedGameTableWebRTCServer(
       _webrtcService,
@@ -200,13 +209,15 @@ export class MultiplayerService {
   /**
    * Open sessions the caller may see, the latest first, narrowed to those whose title or game name
    * contains `search`: one game's when a project is named, else the latest across the games on
-   * the hub, without the rooms an editor opened to test. A withheld game lists none.
+   * the hub, without the rooms an editor opened to test. A withheld game lists none. A host the
+   * caller may not see lists none to them, not even one the caller has a seat in: it would say
+   * that the host is still there.
    */
   async list(
     projectId: string | undefined,
     userId: string,
     search?: string,
-  ): Promise<GameSessionEx[]> {
+  ): Promise<SeenGameSession[]> {
     const term = search?.trim();
     const contains = { contains: term ?? '', mode: 'insensitive' } as const;
 
@@ -215,6 +226,7 @@ export class MultiplayerService {
       orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
       where: {
         endedAt: null,
+        host: visibleTo(userId, 'activity'),
         ...(projectId === undefined
           ? { project: PUBLISHED }
           : { projectId, project: { hiddenAt: null } }),
@@ -239,16 +251,17 @@ export class MultiplayerService {
       }),
     );
     if (projectId !== undefined) {
-      return listed;
+      return this._asSeenBy(userId, listed);
     }
 
     const editorTests = await this._accounting.editorTests(
       listed.map((session) => session.sessionId),
     );
 
-    return listed
-      .filter((session) => !editorTests.has(session.sessionId))
-      .slice(0, SESSION_LIST_MAX);
+    return this._asSeenBy(
+      userId,
+      listed.filter((session) => !editorTests.has(session.sessionId)).slice(0, SESSION_LIST_MAX),
+    );
   }
 
   // Live connected-player count (host + slaves) from the WebRTC room, so the
@@ -263,8 +276,8 @@ export class MultiplayerService {
   }
 
   /** A session as someone who may see it does: its members, whoever it is listed to, and whoever holds its join code. */
-  async get(sessionId: string, userId: string, joinCode?: string): Promise<GameSessionEx> {
-    const session = await this._findSessionOrThrow(sessionId);
+  async get(sessionId: string, userId: string, joinCode?: string): Promise<SeenGameSession> {
+    const session = await this._findSessionOrThrow(sessionId, userId);
 
     const visible =
       this._isMember(session, userId) ||
@@ -278,12 +291,14 @@ export class MultiplayerService {
         }),
       });
 
+    const [seen] = visible ? await this._asSeenBy(userId, [session]) : [];
+
     // Not-found rather than forbidden, so a known UUID does not confirm that a hidden session exists.
-    if (!visible) {
+    if (!seen) {
       throw new MultiplayerGameSessionNotFoundError(`No game session found for UUID ${sessionId}`);
     }
 
-    return session;
+    return seen;
   }
 
   /** The live session the user hosts, the latest when there are several. */
@@ -337,7 +352,7 @@ export class MultiplayerService {
 
   /** Notifies the invitee that the host invited them to the session. */
   async invite(sessionId: string, hostId: string, inviteeId: string): Promise<void> {
-    const session = await this._findSessionOrThrow(sessionId);
+    const session = await this._findSessionOrThrow(sessionId, hostId);
 
     this._assertHost(session, hostId);
 
@@ -345,8 +360,10 @@ export class MultiplayerService {
       return;
     }
 
+    // Working on the same game is a tie that outlives a block, and an invitation from someone who
+    // blocked the invitee would say that they are there.
     const invitee = await this._prismaService.user.findUnique({
-      where: { id: inviteeId },
+      where: { id: inviteeId, AND: visibleTo(hostId, 'person') },
       select: { deletedAt: true },
     });
 
@@ -391,7 +408,7 @@ export class MultiplayerService {
   }
 
   async update(sessionId: string, userId: string, dto: UpdateGameSessionDto): Promise<GameSession> {
-    const session = await this._findSessionOrThrow(sessionId);
+    const session = await this._findSessionOrThrow(sessionId, userId);
 
     this._assertHost(session, userId);
 
@@ -433,7 +450,7 @@ export class MultiplayerService {
   }
 
   async delete(sessionId: string, userId: string): Promise<void> {
-    const session = await this._findSessionOrThrow(sessionId);
+    const session = await this._findSessionOrThrow(sessionId, userId);
 
     this._assertHost(session, userId);
 
@@ -528,7 +545,7 @@ export class MultiplayerService {
     joinCode?: string,
     editorTest = false,
   ): Promise<GameSessionConnectionResponseDto> {
-    const session = await this._findSessionOrThrow(sessionId);
+    const session = await this._findSessionOrThrow(sessionId, userId);
 
     if (this._isMember(session, userId)) {
       // Membership outlives a connection, so a member who comes back is handed a new one for the seat they already hold.
@@ -550,10 +567,13 @@ export class MultiplayerService {
     }
 
     const joiner = {
+      // The friendship as the joiner knows it. Whether they may see the host is asked above and
+      // again with the seat, where a no reads as an ended session: asked here, a block falling in
+      // between would answer someone who still has the host in their list that they are no friend.
       isHostFriend: await this._friendsService.areFriends({
         viewerId: userId,
         personId: session.hostId,
-        sight: 'activity',
+        sight: 'person',
       }),
       holdsCode: joinCode !== undefined && joinCode === session.joinCode,
     };
@@ -577,7 +597,7 @@ export class MultiplayerService {
     editorTest = false,
   ): Promise<GameSessionConnectionResponseDto> {
     const session = await this._prismaService.gameSession.findFirst({
-      where: { joinCode, endedAt: null },
+      where: { joinCode, endedAt: null, AND: sessionsReachableBy(userId) },
     });
 
     if (!session) {
@@ -595,7 +615,7 @@ export class MultiplayerService {
     userId: string,
     ticket?: string,
   ): Promise<GameSessionConnectionResponseDto> {
-    const session = await this._findSessionOrThrow(sessionId);
+    const session = await this._findSessionOrThrow(sessionId, userId);
     const accountRole = this._roleOf(session, userId);
     const previous = ticket === undefined ? null : this._replacedTicket(ticket, session.sessionId);
 
@@ -612,7 +632,7 @@ export class MultiplayerService {
   }
 
   async leave(sessionId: string, userId: string): Promise<void> {
-    const session = await this._findSessionOrThrow(sessionId);
+    const session = await this._findSessionOrThrow(sessionId, userId);
 
     if (session.hostId === userId) {
       throw new MultiplayerUserNotInSessionError(
@@ -633,6 +653,10 @@ export class MultiplayerService {
   /**
    * Re-checks the capacity and takes the seat in one Serializable transaction: a read then a write
    * would let two joiners both see the last seat free. Taking a seat already held is a no-op.
+   *
+   * It also asks again whether the session is there for the joiner, whom the host may have blocked
+   * since it was found. A block that lands during the transaction itself does not stop it: the
+   * joiner then sat down just before, in a session that runs to its end.
    */
   private async _claimSeat(sessionId: string, userId: string): Promise<void> {
     await this._retry(
@@ -640,7 +664,7 @@ export class MultiplayerService {
         this._prismaService.$transaction(
           async (tx) => {
             const fresh = await tx.gameSession.findUnique({
-              where: { sessionId },
+              where: { sessionId, AND: sessionsReachableBy(userId) },
               include: { otherUsers: { select: { id: true } } },
             });
 
@@ -681,10 +705,32 @@ export class MultiplayerService {
     }
   }
 
-  private async _findSessionOrThrow(sessionId: string): Promise<GameSessionEx> {
-    // Ended sessions are treated as gone for every membership/host operation.
+  /**
+   * Leaves unnamed the players the viewer may not see, still counted. At their own table a host
+   * goes on seeing everyone: a player hidden from them can only have sat down before that, and
+   * must not lose their name in front of them.
+   */
+  private async _asSeenBy(viewerId: string, sessions: GameSessionEx[]): Promise<SeenGameSession[]> {
+    const others = sessions
+      .filter((session) => session.hostId !== viewerId)
+      .flatMap((session) => session.otherUsers.map((player) => player.id))
+      .filter((playerId) => playerId !== viewerId);
+    const visible = await this._visibility.visibleAmong(viewerId, [...new Set(others)], 'activity');
+
+    return sessions.map((session) => ({
+      ...session,
+      otherUsers: session.otherUsers.filter(
+        ({ id }) => session.hostId === viewerId || id === viewerId || visible.has(id),
+      ),
+      seatsTaken: session.otherUsers.length + 1,
+    }));
+  }
+
+  private async _findSessionOrThrow(sessionId: string, userId: string): Promise<GameSessionEx> {
+    // Ended sessions are treated as gone for every membership/host operation, and so are those the
+    // caller may not know of: any other answer would tell one from the other.
     const session = await this._prismaService.gameSession.findFirst({
-      where: { sessionId, endedAt: null },
+      where: { sessionId, endedAt: null, AND: sessionsReachableBy(userId) },
       include: SESSION_RELATIONS,
     });
 

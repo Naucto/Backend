@@ -83,6 +83,7 @@ const DOES_NOT_ASK: Record<string, string[]> = {
     'WorkSessionService.requireSession',
     'WorkSessionService.sweepAbandoned',
   ],
+  'hands on what another reader was answered, which asks': ['MultiplayerService.roster'],
   "runs a session, or changes the caller's own": [
     'MultiplayerAccountingService.classifyAtFirstConnection',
     'MultiplayerService._applyHostPolicy',
@@ -118,15 +119,8 @@ const STILL_TO_ASK: Record<string, string[]> = {
     'ProjectService.notify',
     'ProjectService.removeCollaborator',
   ],
-  'multiplayer sessions': [
-    'MultiplayerService._claimSeat',
-    'MultiplayerService._findSessionOrThrow',
-    'MultiplayerService.get',
+  'an invitation to a session, which still lands in the bell of whoever blocked': [
     'MultiplayerService.invite',
-    'MultiplayerService.join',
-    'MultiplayerService.joinByCode',
-    'MultiplayerService.list',
-    'MultiplayerService.roster',
   ],
 };
 

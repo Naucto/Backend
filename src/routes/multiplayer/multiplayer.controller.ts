@@ -27,7 +27,7 @@ import { JoinGameSessionDto } from './dto/join-game-session.dto';
 import { RefreshTicketDto } from './dto/refresh-ticket.dto';
 import { SessionRosterResponseDto } from './dto/session-roster.dto';
 import { UpdateGameSessionDto } from './dto/update-game-session.dto';
-import { GameSessionEx, MultiplayerService } from './multiplayer.service';
+import { MultiplayerService, SeenGameSession } from './multiplayer.service';
 import { MultiplayerExceptionFilter } from './multiplayer-exception.filter';
 
 @ApiTags('game-sessions')
@@ -197,7 +197,7 @@ export class MultiplayerController {
     return this._multiplayerService.refreshTicket(sessionId, req.user.id, dto.ticket);
   }
 
-  private _toResponse(session: GameSessionEx): GameSessionResponseDto {
+  private _toResponse(session: SeenGameSession): GameSessionResponseDto {
     const dto = new GameSessionResponseDto();
 
     dto.sessionUuid = session.sessionId;
@@ -214,8 +214,7 @@ export class MultiplayerController {
     // Prefer the live connected count (includes editor self-joins); fall back to
     // persisted membership when no WebRTC room is up.
     dto.playerCount =
-      this._multiplayerService.connectedPlayerCount(session.sessionId) ||
-      session.otherUsers.length + 1;
+      this._multiplayerService.connectedPlayerCount(session.sessionId) || session.seatsTaken;
     dto.startedAt = session.startedAt;
     dto.roster = [session.host, ...session.otherUsers]
       .slice(0, SESSION_ROSTER_PREVIEW)

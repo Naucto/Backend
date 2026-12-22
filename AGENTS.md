@@ -434,6 +434,11 @@ another (`UserBlock`), and whoever is blocked must not be able to tell.
   lately, and goes both ways. `FriendsService.areFriends` and `friendIdsOf` ask for it too: a block
   leaves the friendship in place, so "are they friends" has two answers.
 - The rule only takes people away. What is for friends still asks for the friendship.
+- A game session is what its host does: whoever may not see the host is answered as if it had
+  ended. A list asks `visibleTo` of the host. An id or a code goes through `sessionsReachableBy`,
+  which also lets in whoever already has a seat, since a session both are in runs to its end. A
+  player the viewer may not see is left unnamed and still counted, except to the host, who sees
+  everyone at their own table.
 - Never test a block yourself, and never answer that there is one: whoever is blocked gets what they
   would get if the other were offline, silent or gone.
 - **Comments** are left out for whoever blocked their author, and for nobody else. A thread the

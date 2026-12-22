@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { AuthModule } from '../../auth/auth.module';
 import { NotificationsModule } from '../../notifications/notifications.module';
 import { PrismaModule } from '../../prisma/prisma.module';
+import { VisibilityModule } from '../../visibility/visibility.module';
 import { WebRTCModule } from '../../webrtc/webrtc.module';
 import { FriendsModule } from '../friends/friends.module';
 import { ProjectModule } from '../project/project.module';
@@ -20,6 +21,7 @@ import { MultiplayerAccountingService } from './multiplayer-accounting.service';
     FriendsModule,
     NotificationsModule,
     ReportsModule,
+    VisibilityModule,
   ],
   controllers: [MultiplayerController],
   providers: [MultiplayerService, MultiplayerAccountingService],

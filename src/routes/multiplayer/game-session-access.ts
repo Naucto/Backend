@@ -1,4 +1,6 @@
-import { GameSessionVisibility } from '@prisma/client';
+import { GameSessionVisibility, Prisma } from '@prisma/client';
+
+import { visibleTo } from '../../visibility/visible-to';
 
 /** Who, outside a session, it is open to. */
 export type SessionAudience = 'everyone' | 'host-friends' | 'code-holders';
@@ -9,6 +11,20 @@ export const SESSION_AUDIENCE: Record<GameSessionVisibility, SessionAudience> = 
   [GameSessionVisibility.FRIENDS_ONLY]: 'host-friends',
   [GameSessionVisibility.INVITE_CODE]: 'code-holders',
 };
+
+/**
+ * The sessions that are there for someone at all: a session is something its host does, so one whose
+ * host they may not see has ended as far as they can tell. Whoever holds a seat keeps it, since a
+ * session two people are in outlives a block between them.
+ *
+ * For a session reached by its id or its code. A list asks `visibleTo` of the host instead: showing
+ * someone a session they still have a seat in would say that its host is there.
+ */
+export function sessionsReachableBy(userId: string): Prisma.GameSessionWhereInput {
+  return {
+    OR: [{ host: visibleTo(userId, 'activity') }, { otherUsers: { some: { id: userId } } }],
+  };
+}
 
 /**
  * Whether a session is listed to a viewer. A code-only session never is, not even to its members: it

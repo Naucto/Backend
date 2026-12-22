@@ -7,6 +7,7 @@ import { WebSocket } from 'ws';
 
 import { compareIds } from '../../src/common/ids';
 import { PRESENCE_RESYNC_AFTER_MS, PresenceService } from '../../src/presence/presence.service';
+import { MultiplayerService } from '../../src/routes/multiplayer/multiplayer.service';
 import { BlocksService } from '../../src/visibility/blocks.service';
 import { TwinApp } from './twin-app';
 
@@ -14,7 +15,8 @@ import { TwinApp } from './twin-app';
  * What stands between Ana and Bob once Ana hides:
  *
  * - `blocked`: Ana blocked Bob, and goes on doing things.
- * - `away`: Ana closed every tab, and does nothing more. What Bob may take the first for.
+ * - `away`: Ana closed every tab, which ends the sessions they host, and does nothing more. What Bob
+ *   may take the first for.
  * - `visible`: nothing, and Ana goes on doing things. What Bob would receive if nothing hid Ana.
  */
 export type TwinMode = 'blocked' | 'away' | 'visible';
@@ -209,12 +211,24 @@ export class TwinWorld {
     return id;
   }
 
+  /** What the room server does once a host is gone. No tab here holds a room for it to notice. */
+  private async endSessionsOf(host: Person): Promise<void> {
+    const hosted = await this.prisma.gameSession.findMany({
+      where: { hostId: host.id, endedAt: null },
+      select: { sessionId: true },
+    });
+    for (const { sessionId } of hosted) {
+      await this.service(MultiplayerService).endSession(sessionId);
+    }
+  }
+
   /** Ana leaves Bob's sight, each world in its way. */
   async hide(): Promise<void> {
     if (this.mode === 'blocked') {
       await this.service(BlocksService).block(this.ana.id, this.bob.id);
     } else if (this.mode === 'away') {
       await this.ana.disconnect();
+      await this.endSessionsOf(this.ana);
     }
     await this.settle();
   }
