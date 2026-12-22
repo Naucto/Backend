@@ -16,6 +16,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { Test, TestingModule } from '@nestjs/testing';
+import { Prisma } from '@prisma/client';
 import { Response } from 'express';
 import { Readable, Writable } from 'stream';
 import request from 'supertest';
@@ -29,6 +30,7 @@ import { ACCOUNT_SUSPENDED } from '../../auth/access/suspension';
 import { ProjectCollaboratorGuard, ProjectCreatorGuard } from '../../auth/guards/project.guard';
 import { JwtStrategy } from '../../auth/strategies/jwt.strategy';
 import { PrismaService } from '../../prisma/prisma.service';
+import { VisibilityService } from '../../visibility/visibility.service';
 import { AnalyticsFactService } from '../analytics/analytics-fact.service';
 import { EdgeService } from '../s3/edge.service';
 import { S3DownloadException, S3ObjectNotFoundException } from '../s3/s3.error';
@@ -130,6 +132,12 @@ describe('project controllers', () => {
         : { id: where.id, collaborators: [], creator: { id: uuidOf(8) } },
     );
 
+    // A project of theirs, any project by its id alone, and none on the hub or withheld.
+    prisma.project.count.mockImplementation(
+      async ({ where }: { where: Prisma.ProjectWhereInput }) =>
+        (where.collaborators ? where.id === OWN_PROJECT : Object.keys(where).length === 1) ? 1 : 0,
+    );
+
     module = await Test.createTestingModule({
       controllers: CONTROLLERS,
       providers: [
@@ -137,6 +145,7 @@ describe('project controllers', () => {
         ProjectContentService,
         HubService,
         ShareService,
+        VisibilityService,
         { provide: PrismaService, useValue: prisma },
         { provide: S3Service, useValue: s3 },
         { provide: EdgeService, useValue: edge },
@@ -247,10 +256,17 @@ describe('project controllers', () => {
       const count = jest.spyOn(hubService, 'countPublishedGames').mockResolvedValue(0);
       const unknown = '1y' as ReleaseWindow;
 
-      await hubController.getPaginatedReleases(undefined, undefined, undefined, undefined, unknown);
+      await hubController.getPaginatedReleases(
+        { user: null } as Parameters<HubController['getPaginatedReleases']>[0],
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        unknown,
+      );
       await hubController.countReleasedProjects(undefined, undefined, unknown);
 
-      expect(fetchPage.mock.calls[0]![2]).toEqual({});
+      expect(fetchPage.mock.calls[0]![3]).toEqual({});
       expect(count).toHaveBeenCalledWith({});
     });
 

@@ -8,6 +8,7 @@ import { CollectionVisibility, Prisma } from '@prisma/client';
 
 import { pageWindow } from '../../common/page-window';
 import { PrismaService } from '../../prisma/prisma.service';
+import { worksOn } from '../../visibility/works-on';
 import { HubService } from '../project/hub.service';
 import { toHubGame } from '../project/hub-fields';
 import { ProjectHiddenException } from '../project/project.error';
@@ -149,7 +150,7 @@ export class CollectionsService {
       orderBy: ITEM_ORDER,
     });
     const listed = items.map((item) => item.projectId);
-    const games = (await this.hubService.fetchReleasesByIds(listed)).map(toHubGame);
+    const games = (await this.hubService.fetchReleasesByIds(viewer, listed)).map(toHubGame);
     const onHub = new Set(games.map((game) => game.id));
 
     return {
@@ -160,7 +161,7 @@ export class CollectionsService {
   }
 
   /** Each collection with the first games of it on the hub, and how many of them there are. */
-  private async toPreviews(rows: CollectionRow[]): Promise<CollectionPreviewDto[]> {
+  private async toPreviews(viewer: Viewer, rows: CollectionRow[]): Promise<CollectionPreviewDto[]> {
     if (rows.length === 0) {
       return [];
     }
@@ -178,7 +179,7 @@ export class CollectionsService {
     }
 
     const shown = (id: string): string[] => (held.get(id) ?? []).slice(0, COLLECTION_PREVIEW_GAMES);
-    const releases = await this.hubService.fetchReleasesByIds([
+    const releases = await this.hubService.fetchReleasesByIds(viewer, [
       ...new Set(rows.flatMap((row) => shown(row.id))),
     ]);
     const games = new Map(releases.map((release) => [release.id, toHubGame(release)]));
@@ -242,7 +243,7 @@ export class CollectionsService {
           id: projectId,
           ...RELEASED,
           hiddenAt: { not: null },
-          collaborators: { some: { id: userId } },
+          ...worksOn(userId),
         },
       });
 
@@ -318,6 +319,7 @@ export class CollectionsService {
   /** A person's own collections, newest first, each saying whether it lists `projectId`. */
   async listMine(userId: string, projectId?: string): Promise<MyCollectionDto[]> {
     const previews = await this.toPreviews(
+      userId,
       await this.prisma.collection.findMany({
         where: { ownerId: userId },
         include: WITH_OWNER,
@@ -341,8 +343,9 @@ export class CollectionsService {
   }
 
   /** What a profile shows of a person's collections: the public ones, empty ones included. */
-  async listPublicOf(ownerId: string): Promise<CollectionPreviewDto[]> {
+  async listPublicOf(viewer: Viewer, ownerId: string): Promise<CollectionPreviewDto[]> {
     return this.toPreviews(
+      viewer,
       await this.prisma.collection.findMany({
         where: { ...STANDING, ownerId, visibility: CollectionVisibility.PUBLIC },
         include: WITH_OWNER,
@@ -352,17 +355,20 @@ export class CollectionsService {
   }
 
   /** The collections of the public list among `ids`, in the order given. */
-  async listedByIds(ids: string[]): Promise<CollectionPreviewDto[]> {
+  async listedByIds(viewer: Viewer, ids: string[]): Promise<CollectionPreviewDto[]> {
     const rows = await this.prisma.collection.findMany({
       where: { id: { in: ids }, ...LISTED },
       include: WITH_OWNER,
     });
     const byId = new Map(rows.map((row) => [row.id, row]));
 
-    return this.toPreviews(ids.flatMap((id) => byId.get(id) ?? []));
+    return this.toPreviews(
+      viewer,
+      ids.flatMap((id) => byId.get(id) ?? []),
+    );
   }
 
-  async listPublic(query: CollectionsQueryDto): Promise<CollectionsPageDto> {
+  async listPublic(viewer: Viewer, query: CollectionsQueryDto): Promise<CollectionsPageDto> {
     const window = pageWindow(query.page, query.limit, COLLECTIONS_PAGE_SIZE);
     const term = query.search?.trim();
     const [total, page] = await Promise.all([
@@ -380,7 +386,10 @@ export class CollectionsService {
     ]);
 
     return {
-      collections: await this.listedByIds(page.map((row) => row.id)),
+      collections: await this.listedByIds(
+        viewer,
+        page.map((row) => row.id),
+      ),
       total,
       page: window.page,
       limit: window.limit,

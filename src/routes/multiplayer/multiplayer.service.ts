@@ -160,7 +160,7 @@ export class MultiplayerService {
     if (
       !project.publishedAt &&
       project.creator.id !== userId &&
-      !project.collaborators.some((collaborator) => collaborator.id === userId)
+      !(await this._projectService.isWorkedOnBy(project.id, userId))
     ) {
       throw new MultiplayerForbiddenError('Only its collaborators can host an unpublished project');
     }

@@ -195,7 +195,7 @@ describe('collections routes', () => {
       .query({ page: 2, limit: 12, sort: 'games' })
       .expect(HttpStatus.OK);
 
-    expect(collections.listPublic).toHaveBeenCalledWith({ page: 2, limit: 12, sort: 'games' });
+    expect(collections.listPublic).toHaveBeenCalledWith(null, { page: 2, limit: 12, sort: 'games' });
   });
 
   it('reads the search term off the query, trimmed', async () => {
@@ -204,7 +204,7 @@ describe('collections routes', () => {
 
     await http().get('/collections').query({ search: '  Couch  ' }).expect(HttpStatus.OK);
 
-    expect(collections.listPublic).toHaveBeenCalledWith({ search: 'Couch' });
+    expect(collections.listPublic).toHaveBeenCalledWith(null, { search: 'Couch' });
   });
 
   it('refuses a search term beyond the cap', async () => {
@@ -247,6 +247,6 @@ describe('collections routes', () => {
       .get(`/users/public/${uuidOf(3)}/collections`)
       .expect(HttpStatus.OK);
 
-    expect(collections.listPublicOf).toHaveBeenCalledWith(uuidOf(3));
+    expect(collections.listPublicOf).toHaveBeenCalledWith(null, uuidOf(3));
   });
 });

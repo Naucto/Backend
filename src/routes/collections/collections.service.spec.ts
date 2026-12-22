@@ -8,6 +8,7 @@ import { aProject } from '../../../test/project-mocks';
 import { uuidOf, uuidsOf as games } from '../../../test/uuid';
 import { compareIds } from '../../common/ids';
 import { PrismaService } from '../../prisma/prisma.service';
+import { worksOn } from '../../visibility/works-on';
 import { HubService } from '../project/hub.service';
 import { ProjectHiddenException } from '../project/project.error';
 import { ReleaseProject } from '../project/project-select';
@@ -258,7 +259,7 @@ describe('CollectionsService', () => {
     prisma.$transaction.mockImplementation((operations: Promise<unknown>[]) =>
       Promise.all(operations),
     );
-    hubService.fetchReleasesByIds.mockImplementation(async (ids: string[]) =>
+    hubService.fetchReleasesByIds.mockImplementation(async (_viewer: string | null, ids: string[]) =>
       ids.filter((id) => onHub.has(id)).map(release),
     );
 
@@ -297,7 +298,7 @@ describe('CollectionsService', () => {
 
     it('lists to its owner every collection of theirs, to a profile only the public ones', async () => {
       const mine = await service.listMine(OWNER);
-      const shown = await service.listPublicOf(OWNER);
+      const shown = await service.listPublicOf(null, OWNER);
 
       expect(mine.map((one) => one.visibility).sort()).toEqual(['PRIVATE', 'PUBLIC', 'UNLISTED']);
       expect(shown.map((one) => one.id)).toEqual([PUBLIC_ID]);
@@ -306,8 +307,8 @@ describe('CollectionsService', () => {
     it('keeps an unlisted and a private one out of the public list and off the hub', async () => {
       prisma.$queryRaw.mockResolvedValue([{ id: PUBLIC_ID }]);
 
-      const page = await service.listPublic({});
-      const drawn = await service.listedByIds([PRIVATE_ID, UNLISTED_ID, PUBLIC_ID]);
+      const page = await service.listPublic(null, {});
+      const drawn = await service.listedByIds(null, [PRIVATE_ID, UNLISTED_ID, PUBLIC_ID]);
       const candidates = await service.listedWithGames();
 
       expect(page).toMatchObject({ total: 1, page: 1, limit: 24 });
@@ -435,7 +436,7 @@ describe('CollectionsService', () => {
           id: uuidOf(9),
           publishedAt: { not: null },
           hiddenAt: { not: null },
-          collaborators: { some: { id: OWNER } },
+          ...worksOn(OWNER),
         },
       });
     });
@@ -538,7 +539,7 @@ describe('CollectionsService', () => {
     });
 
     it('is left out of a preview and of its count', async () => {
-      const [preview] = await service.listPublicOf(OWNER);
+      const [preview] = await service.listPublicOf(null, OWNER);
 
       expect(preview?.games.map((game) => game.id)).toEqual(games(3, 2));
       expect(preview?.gameCount).toBe(2);
@@ -555,10 +556,10 @@ describe('CollectionsService', () => {
     it('takes a public collection out of the public list when it was its last game', async () => {
       add('lonely', 'PUBLIC', games(1));
 
-      await expect(service.listedByIds(['lonely', PUBLIC_ID])).resolves.toEqual([
+      await expect(service.listedByIds(null, ['lonely', PUBLIC_ID])).resolves.toEqual([
         expect.objectContaining({ id: PUBLIC_ID }),
       ]);
-      await expect(service.listPublicOf(OWNER)).resolves.toHaveLength(2);
+      await expect(service.listPublicOf(null, OWNER)).resolves.toHaveLength(2);
     });
   });
 
@@ -599,20 +600,20 @@ describe('CollectionsService', () => {
       add('standing', 'PUBLIC', games(6));
       prisma.$queryRaw.mockResolvedValue([{ id: 'standing' }]);
 
-      const page = await service.listPublic({});
+      const page = await service.listPublic(null, {});
 
       expect(page).toMatchObject({ total: 1 });
       expect(page.collections.map((one) => one.id)).toEqual(['standing']);
       expect((prisma.$queryRaw.mock.lastCall?.[0] as string[]).join('')).toContain(
         '"Collection"."hiddenAt" IS NULL',
       );
-      await expect(service.listedByIds([PUBLIC_ID, 'standing'])).resolves.toEqual([
+      await expect(service.listedByIds(null, [PUBLIC_ID, 'standing'])).resolves.toEqual([
         expect.objectContaining({ id: 'standing' }),
       ]);
       await expect(service.listedWithGames()).resolves.toEqual([
         { id: 'standing', ownerId: OWNER, games: games(6) },
       ]);
-      expect((await service.listPublicOf(OWNER)).map((one) => one.id)).toEqual(['standing']);
+      expect((await service.listPublicOf(null, OWNER)).map((one) => one.id)).toEqual(['standing']);
     });
 
     it('stays among the collections of its owner, saying since when it is withheld', async () => {
@@ -670,7 +671,7 @@ describe('CollectionsService', () => {
       await expect(service.update(PUBLIC_ID, OWNER, { title: 'Clean' })).resolves.toMatchObject({
         title: 'Clean',
       });
-      await expect(service.listedByIds([PUBLIC_ID])).resolves.toHaveLength(1);
+      await expect(service.listedByIds(null, [PUBLIC_ID])).resolves.toHaveLength(1);
     });
   });
 
@@ -678,7 +679,7 @@ describe('CollectionsService', () => {
     it('show the first eight games and count them all', async () => {
       add('big', 'PUBLIC', games(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), OTHER);
 
-      const [preview] = await service.listPublicOf(OTHER);
+      const [preview] = await service.listPublicOf(null, OTHER);
 
       expect(preview?.games.map((game) => game.id)).toEqual(games(1, 2, 3, 4, 5, 6, 7, 8));
       expect(preview?.gameCount).toBe(10);
@@ -721,7 +722,7 @@ describe('CollectionsService', () => {
 
     /** The count is the part the mocked tables evaluate; the ranked page is checked on its SQL. */
     const totalFor = async (search: string): Promise<number> =>
-      (await service.listPublic({ search })).total;
+      (await service.listPublic(null, { search })).total;
 
     beforeEach(() => {
       rows.clear();
@@ -744,7 +745,7 @@ describe('CollectionsService', () => {
     it('counts a wildcard of LIKE as the text it is, as the ranked page reads it', async () => {
       titled('plain', 'Couch');
 
-      await service.listPublic({ search: '50%_\\' });
+      await service.listPublic(null, { search: '50%_\\' });
       const { where } = prisma.collection.count.mock.lastCall?.[0] as {
         where: { OR: { title: { contains: string } }[] };
       };
@@ -768,7 +769,7 @@ describe('CollectionsService', () => {
 
     it('searches the ranked page by the same term, as text and never as a pattern', async () => {
       titled('one', '100% fun');
-      await service.listPublic({ search: '100%' });
+      await service.listPublic(null, { search: '100%' });
 
       const [, ...spliced] = prisma.$queryRaw.mock.lastCall as [unknown, ...Partial<Prisma.Sql>[]];
       const search = spliced.find((value) => value.sql?.includes('strpos'));
@@ -780,8 +781,8 @@ describe('CollectionsService', () => {
     it('lists as before when the term is blank or missing', async () => {
       titled('one', 'Anything');
 
-      expect((await service.listPublic({ search: '   ' })).total).toBe(1);
-      expect((await service.listPublic({})).total).toBe(1);
+      expect((await service.listPublic(null, { search: '   ' })).total).toBe(1);
+      expect((await service.listPublic(null, {})).total).toBe(1);
       const [, ...spliced] = prisma.$queryRaw.mock.lastCall as [unknown, ...Partial<Prisma.Sql>[]];
       expect(spliced.some((value) => value.sql?.includes('strpos'))).toBe(false);
     });
@@ -801,7 +802,7 @@ describe('CollectionsService', () => {
     });
 
     it('answers the page in the order the query ranked it', async () => {
-      const page = await service.listPublic({ page: 2, limit: 2 });
+      const page = await service.listPublic(null, { page: 2, limit: 2 });
 
       expect(page.collections.map((one) => one.id)).toEqual(['other', PUBLIC_ID]);
       expect(page).toMatchObject({ total: 2, page: 2, limit: 2 });
@@ -809,18 +810,18 @@ describe('CollectionsService', () => {
     });
 
     it('ranks by the plays of the games inside unless asked otherwise', async () => {
-      await service.listPublic({});
+      await service.listPublic(null, {});
       expect(orderOf()).toContain('SUM("Project"."viewCount") DESC');
 
-      await service.listPublic({ sort: 'recent' });
+      await service.listPublic(null, { sort: 'recent' });
       expect(orderOf()).toContain('"Collection"."createdAt" DESC');
 
-      await service.listPublic({ sort: 'games' });
+      await service.listPublic(null, { sort: 'games' });
       expect(orderOf()).toContain('COUNT(*) DESC');
     });
 
     it('reads only the games on the hub, by the shared test', async () => {
-      await service.listPublic({});
+      await service.listPublic(null, {});
 
       expect(orderOf()).toContain('"Project"."publishedAt" IS NOT NULL');
     });

@@ -56,8 +56,11 @@ export class CollectionsController {
   @Get()
   @ApiOperation({ summary: 'The public collections holding a game, a page at a time' })
   @ApiResponse({ status: HttpStatus.OK, type: CollectionsPageDto })
-  async list(@Query() query: CollectionsQueryDto): Promise<CollectionsPageDto> {
-    return this.collections.listPublic(query);
+  async list(
+    @Req() req: RequestWithOptionalUser,
+    @Query() query: CollectionsQueryDto,
+  ): Promise<CollectionsPageDto> {
+    return this.collections.listPublic(req.user?.id ?? null, query);
   }
 
   @Post()
@@ -216,7 +219,10 @@ export class UserCollectionsController {
   @ApiOperation({ summary: "A user's public collections" })
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'User ID' })
   @ApiResponse({ status: HttpStatus.OK, type: [CollectionPreviewDto] })
-  async publicOf(@Param('id', ParseIdPipe) id: string): Promise<CollectionPreviewDto[]> {
-    return this.collections.listPublicOf(id);
+  async publicOf(
+    @Req() req: RequestWithOptionalUser,
+    @Param('id', ParseIdPipe) id: string,
+  ): Promise<CollectionPreviewDto[]> {
+    return this.collections.listPublicOf(req.user?.id ?? null, id);
   }
 }

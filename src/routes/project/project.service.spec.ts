@@ -12,6 +12,7 @@ import { pngOf } from '../../../test/image-headers';
 import { draft, ProjectMocks, released } from '../../../test/project-mocks';
 import { uuidOf } from '../../../test/uuid';
 import { PROJECT_CHANGED, ProjectChangedEvent } from '../../common/domain-events';
+import { worksOn } from '../../visibility/works-on';
 import { COVER_SHAPE_CODE, CoverShapeException, ProjectHiddenException } from './project.error';
 import { ProjectService } from './project.service';
 import { COLLABORATOR_SELECT, CREATOR_SELECT } from './project-select';
@@ -46,11 +47,7 @@ describe('ProjectService', () => {
   describe('findAll', () => {
     it('should return paginated projects for a given user', async () => {
       const userId = uuidOf(1);
-      const where = {
-        collaborators: {
-          some: { id: userId },
-        },
-      };
+      const where = worksOn(userId);
 
       prismaMock.project.count.mockResolvedValue(2);
       prismaMock.project.findMany.mockResolvedValue([draft, released]);

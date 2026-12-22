@@ -451,6 +451,11 @@ another (`UserBlock`), and whoever is blocked must not be able to tell.
 - **A notification says who caused it** (`actorId`, `null` for the site and its staff), and
   `NotificationsService` leaves out of a bell whatever someone its owner does not see caused. A
   sender never checks: it does the same work and gets the same answer.
+- **Who works on a project** (`src/visibility/works-on.ts`): whoever is blocked may still add the
+  person who blocked them, who is written as a collaborator like any other. `worksOn(userId)` is
+  what that person has of it, which is nothing while the block stands: no project in their lists,
+  no way in, no game on their profile. Those who work on the project see them there, and nobody
+  else does (`creditedTo`). Never filter projects by `collaborators` yourself.
 - `BlocksService` is the only writer. Blocking tells each of two friends, once, that the other is
   offline if they saw them online, and nothing otherwise; unblocking, that they are back
   (`SIGHT_CHANGED`). `FRIENDSHIP_CHANGED` is not for that.

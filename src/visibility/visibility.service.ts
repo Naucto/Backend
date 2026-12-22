@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import { PrismaService } from '../prisma/prisma.service';
-import { hidingActivityOf, Look, Sight, visibleTo } from './visible-to';
+import { hidingActivityOf, hidingAnyOf, Look, Pair, Sight, visibleTo } from './visible-to';
 
 /**
  * The rule of `visibleTo`, for a reader that already holds the ids. One that is about to query
@@ -52,5 +52,19 @@ export class VisibilityService {
         createdAt,
       ]),
     );
+  }
+
+  /** Those of the pairs whose viewer does not see the person, in one query whatever their number. */
+  async hiddenAmong(pairs: Pair[]): Promise<Pair[]> {
+    if (pairs.length === 0) {
+      return [];
+    }
+
+    const blocks = await this.prisma.userBlock.findMany({
+      where: hidingAnyOf(pairs),
+      select: { blockerId: true, blockedId: true },
+    });
+
+    return blocks.map(({ blockerId, blockedId }) => ({ viewerId: blockerId, personId: blockedId }));
   }
 }

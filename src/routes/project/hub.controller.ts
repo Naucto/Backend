@@ -21,6 +21,7 @@ import {
 import { Request } from 'express';
 
 import { Public, RequiresAuth } from '../../auth/access/access.decorators';
+import { RequestWithOptionalUser } from '../../auth/auth.types';
 import { UserDto } from '../../auth/dto/user.dto';
 import { ImageUrlResponseDto } from './dto/image-url-response.dto';
 import { LikeResponseDto } from './dto/like-response.dto';
@@ -105,6 +106,7 @@ export class HubController {
     type: PaginatedProjectsResponseDto,
   })
   async getPaginatedReleases(
+    @Req() req: RequestWithOptionalUser,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
     @Query('search') search?: string,
@@ -113,6 +115,7 @@ export class HubController {
     @Query('sort') sort?: ReleaseSort,
   ): Promise<PaginatedProjectsResponseDto> {
     return this.hubService.fetchPublishedGamesPaginated(
+      req.user?.id ?? null,
       parseOptionalInt(page),
       parseOptionalInt(limit),
       this.buildPublishedProjectFilters(search, tags, releaseWindow),
@@ -197,8 +200,11 @@ export class HubController {
     description: 'Project release metadata',
     type: ProjectExResponseDto,
   })
-  async getRelease(@ProjectId() id: string): Promise<ProjectExResponseDto> {
-    return this.hubService.fetchRelease(id);
+  async getRelease(
+    @Req() req: RequestWithOptionalUser,
+    @ProjectId() id: string,
+  ): Promise<ProjectExResponseDto> {
+    return this.hubService.fetchRelease(req.user?.id ?? null, id);
   }
 
   @Post('releases/:id/like')
