@@ -254,9 +254,16 @@ const filesMatching = (pattern: RegExp): string[] =>
 export const filesNamingBlocks = (): string[] =>
   filesMatching(/\buserBlock\b|\bblocksMade\b|\bblocksReceived\b|"UserBlock"/);
 
-/** Files of `src/` that ask for the projects someone was added to. */
-export const filesFilteringByMember = (): string[] =>
-  filesMatching(/\bcollaborators:\s*\{\s*some\b/);
+const MEMBER_TEST = /\bcollaborators(:\s*\{\s*some\b|\??\.(some|find|includes)\()/;
+
+/** Every method and function of `src/` that looks for one person among those added to a project. */
+export const lookupsOfMember = (): string[] =>
+  globSync('**/*.ts', { cwd: SOURCE_ROOT })
+    .filter((file) => !file.endsWith('.spec.ts'))
+    .flatMap((file) => parse(file).units)
+    .filter((unit) => MEMBER_TEST.test(unit.body.getText()))
+    .map((unit) => unit.name)
+    .sort();
 
 /** Files of `src/`, beyond the service that writes blocks and its module, that could make or lift one. */
 export const callersOfBlocks = (): string[] =>

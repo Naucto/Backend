@@ -1,7 +1,7 @@
 import {
   callersOfBlocks,
-  filesFilteringByMember,
   filesNamingBlocks,
+  lookupsOfMember,
   PersonReader,
   personReaders,
 } from '../../test/person-readers';
@@ -170,12 +170,16 @@ describe('who sees whom', () => {
 
   // Someone they blocked may have added them: only `worksOn` says which projects are theirs.
   it('decides what a person works on, wherever it is asked', () => {
-    expect(filesFilteringByMember()).toEqual([
-      // Whom a host may invite, who is told of it or not by their bell.
-      'routes/multiplayer/multiplayer.service.ts',
+    expect(lookupsOfMember()).toEqual([
+      // Whom a host may invite: their bell decides whether they hear of it.
+      'MultiplayerService.invite',
+      // Whether someone was added, said to the owner who adds or removes them.
+      'ProjectService.addCollaborator',
+      'ProjectService.removeCollaborator',
       // Shuts someone out of every room, which gives them nothing.
-      'routes/work-session/work-session.service.ts',
-      'visibility/works-on.ts',
+      'WorkSessionService.evictEverywhere',
+      'creditedTo',
+      'worksOn',
     ]);
   });
 
