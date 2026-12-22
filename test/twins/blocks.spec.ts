@@ -1,3 +1,5 @@
+import request from 'supertest';
+
 import { AccountDeletionService } from '../../src/routes/user/account-deletion.service';
 import { BlocksService } from '../../src/visibility/blocks.service';
 import { describeWithDatabase, useTwinApp } from './twin-app';
@@ -101,6 +103,148 @@ describeWithDatabase('a block', () => {
     expect((await ana.get('/friends/requests')).body).toMatchObject([{ mutuals: 1 }]);
     expect(await online(ana)).toEqual([cleo.id]);
     expect((await ana.get(`/users/${bob.id}/presence`)).status).toBe(404);
+  });
+
+  describe('and the comments of a game', () => {
+    interface Entry {
+      id: string;
+      content: string;
+      deleted: boolean;
+      removedBy?: string;
+      replies: Entry[];
+    }
+    interface Thread {
+      total: number;
+      comments: Entry[];
+    }
+
+    let game: string;
+    /** Every thread of the game, oldest first. Nobody signed in reads it when `reader` is null. */
+    const read = async (reader: Person | null, query = ''): Promise<Thread> => {
+      const path = `/projects/${game}/comments?sort=oldest${query}`;
+      const answer = reader
+        ? await reader.get(path)
+        : await request(app().nest.getHttpServer()).get(path).set('Connection', 'close');
+      expect(answer.status).toBe(200);
+      return answer.body as Thread;
+    };
+    const say = async (person: Person, content: string, under?: string): Promise<string> => {
+      const path = `/projects/${game}/comments${under ? `/${under}/reply` : ''}`;
+      const { status, body } = await person.post(path, { content });
+      expect(status).toBe(201);
+      return (body as Entry).id;
+    };
+    const words = ({ comments }: Thread): unknown[] =>
+      comments.map(({ content, replies }) => [content, replies.map((reply) => reply.content)]);
+
+    beforeEach(async () => {
+      game = await world.game(ana, 'Asteroids');
+    });
+
+    it('leaves out what the person wrote, for whoever blocked them alone', async () => {
+      await say(bob, 'bob alone');
+      const cleos = await say(cleo, 'cleo');
+      await say(bob, 'bob to cleo', cleos);
+      await say(ana, 'ana to cleo', cleos);
+      const everything = await read(null);
+      expect(everything.total).toBe(2);
+
+      await world.hide();
+
+      const seen = await read(ana);
+      expect(words(seen)).toEqual([['cleo', ['ana to cleo']]]);
+      expect(seen.total).toBe(1);
+      for (const reader of [bob, cleo, null]) {
+        expect(await read(reader)).toEqual(everything);
+      }
+
+      await world.reveal();
+      expect(await read(ana)).toEqual(everything);
+    });
+
+    it('keeps the words of the others under a thread of theirs, which reads as deleted', async () => {
+      const bobs = await say(bob, 'bob');
+      await say(cleo, 'cleo to bob', bobs);
+      await say(bob, 'bob again', bobs);
+      await say(ana, 'ana to bob', bobs);
+
+      await world.hide();
+
+      const seen = await read(ana);
+      expect(seen).toMatchObject({ total: 1, comments: [{ id: bobs, deleted: true }] });
+      expect(words(seen)).toEqual([['', ['cleo to bob', 'ana to bob']]]);
+      expect(seen.comments[0]).not.toHaveProperty('removedBy');
+    });
+
+    it('drops a deleted thread that only the person had answered', async () => {
+      const cleos = await say(cleo, 'cleo');
+      await say(bob, 'bob to cleo', cleos);
+      await cleo.delete(`/projects/${game}/comments/${cleos}`);
+      expect((await read(ana)).total).toBe(1);
+
+      await world.hide();
+
+      expect(await read(ana)).toMatchObject({ total: 0, comments: [] });
+      expect((await read(cleo)).total).toBe(1);
+    });
+
+    it('keeps the pages full', async () => {
+      for (const content of ['one', 'two', 'three']) {
+        await say(bob, `bob ${content}`);
+        await say(cleo, `cleo ${content}`);
+      }
+
+      await world.hide();
+
+      const pages = [await read(ana, '&limit=2'), await read(ana, '&limit=2&page=2')];
+      expect(pages.map(words)).toEqual([
+        [
+          ['cleo one', []],
+          ['cleo two', []],
+        ],
+        [['cleo three', []]],
+      ]);
+      expect(pages.map(({ total }) => total)).toEqual([3, 3]);
+    });
+
+    it('refuses a reply to them as a reply to a deleted comment', async () => {
+      const bobs = await say(bob, 'bob');
+      const deleted = await say(cleo, 'cleo');
+      await say(cleo, 'cleo to cleo', deleted);
+      await cleo.delete(`/projects/${game}/comments/${deleted}`);
+
+      await world.hide();
+
+      const reply = async (id: string): Promise<unknown> => {
+        const { status, body } = await ana.post(`/projects/${game}/comments/${id}/reply`, {
+          content: 'ana',
+        });
+        return { status, body };
+      };
+      expect(await reply(bobs)).toMatchObject({ status: 403 });
+      expect(await reply(bobs)).toEqual(await reply(deleted));
+      expect(words(await read(bob))).toContainEqual(['bob', []]);
+    });
+
+    it('leaves whoever blocked the right to delete them on their own game', async () => {
+      const bobs = await say(bob, 'bob');
+      await world.hide();
+
+      expect((await ana.delete(`/projects/${game}/comments/${bobs}`)).status).toBe(204);
+      expect((await read(bob)).total).toBe(0);
+    });
+
+    it('leaves whoever blocked the right to report what they saw before', async () => {
+      const bobs = await say(bob, 'bob');
+      await world.hide();
+
+      const flag = await ana.post('/moderation/flags', {
+        targetType: 'COMMENT',
+        targetId: bobs,
+        reason: 'HARASSMENT',
+      });
+      expect(flag.status).toBe(201);
+    });
   });
 
   it('leaves no trace of a request between the two in the status', async () => {
