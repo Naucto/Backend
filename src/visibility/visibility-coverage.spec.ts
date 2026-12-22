@@ -58,26 +58,35 @@ const DOES_NOT_ASK: Record<string, string[]> = {
   'derives what one person is doing; who is told is decided where it is sent': [
     'MultiplayerService.hostedSession',
     'PresenceService.building',
+    'PresenceService.declared',
     'PresenceService.derive',
   ],
   'opens a profile by its address, which a block leaves reachable: it is where one unblocks': [
+    'HubService.fetchUserTotals',
     'UserService.findPublicProfile',
     'UserService.findPublicProfileByUsername',
   ],
-  'signs a game or a collection, which every reader is shown alike': [
-    'CollectionsService.create',
-    'CollectionsService.listMine',
-    'CollectionsService.listPublicOf',
-    'CollectionsService.listedByIds',
+  'opens a game or a collection by its address, or acts on it, which a block leaves possible': [
     'CollectionsService.requireReadable',
     'CollectionsService.update',
     'HubService.fork',
+    'HubService.requirePublished',
+    'PublishedReleasesService.isPublished',
+  ],
+  "lists the reader's own, and hands what others made to one that asks": [
+    'CollectionsService.create',
+    'CollectionsService.listMine',
+  ],
+  'shows an account what is recorded about it, and to no other but staff': [
     'UserAnalyticsService.playedGames',
   ],
-  'counts for everyone alike, naming nobody': [
+  'works something out for everyone alike, or under the condition its caller gives it': [
     'HubService.discussedIds',
     'HubSnapshotService.readCandidates',
     'HubSnapshotService.readSignals',
+    'PublishStateRepair.run',
+    'PublishedReleasesService.reload',
+    'ShareService.gamesSitemap',
   ],
   'shows a project to those who work on it, each other included': [
     'ProjectContentService.import',
@@ -138,7 +147,7 @@ describe('who sees whom', () => {
   const isStaff = (reader: PersonReader): boolean =>
     STAFF_FILES.some((path) => reader.file.startsWith(path));
 
-  it('is asked by every reader of people, friendships, presence, sessions and comments', () => {
+  it('is asked by every reader of people, friendships, presence, sessions, comments and games', () => {
     const known = new Set([...listed(DOES_NOT_ASK), ...listed(STILL_TO_ASK)]);
     const silent = readers.filter(
       (reader) => !reader.asks && !isStaff(reader) && !known.has(reader.name),

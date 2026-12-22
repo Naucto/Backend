@@ -10,7 +10,7 @@ import { worksOn } from '../../visibility/works-on';
 import { PROJECT_NAME_MAX_LENGTH } from './dto/project-field-limits';
 import { HubService } from './hub.service';
 import { ProjectHiddenException } from './project.error';
-import { COLLABORATOR_SELECT, CREATOR_SELECT } from './project-select';
+import { COLLABORATOR_SELECT, CREATOR_SELECT, PUBLISHED } from './project-select';
 
 describe('HubService', () => {
   let service: HubService;
@@ -239,7 +239,7 @@ describe('HubService', () => {
       await expect(service.fetchRelease(null, uuidOf(1))).rejects.toBeInstanceOf(NotFoundException);
       expect(prismaMock.project.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { id: { in: [uuidOf(1)] }, publishedAt: { not: null }, hiddenAt: null },
+          where: { id: uuidOf(1), publishedAt: { not: null }, hiddenAt: null },
         }),
       );
     });
@@ -785,12 +785,7 @@ describe('HubService', () => {
 
       expect(prismaMock.project.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: {
-            publishedAt: { not: null },
-            hiddenAt: null,
-            userId: { not: uuidOf(7) },
-            ...worksOn(uuidOf(7)),
-          },
+          where: { AND: [PUBLISHED, { userId: { not: uuidOf(7) }, ...worksOn(uuidOf(7)) }] },
         }),
       );
     });
@@ -803,10 +798,7 @@ describe('HubService', () => {
       expect(prismaMock.project.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: {
-            publishedAt: { not: null },
-            hiddenAt: null,
-            userId: { not: uuidOf(7) },
-            forkedFrom: { userId: uuidOf(7) },
+            AND: [PUBLISHED, { userId: { not: uuidOf(7) }, forkedFrom: { userId: uuidOf(7) } }],
           },
         }),
       );

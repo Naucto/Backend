@@ -13,6 +13,7 @@ export type PersonRead =
   | 'presence'
   | 'sessions'
   | 'comments'
+  | 'games'
   | 'notifications';
 
 export interface PersonReader {
@@ -27,6 +28,12 @@ export interface PersonReader {
 /** The rule, and the methods that hand its answer on because their caller has to say what it shows. */
 const WAYS_TO_ASK = new Set([
   'visibleTo',
+  'visibleToSql',
+  'publishedFor',
+  'publishedForSql',
+  'buildPublishedGamesWhere',
+  'listedFor',
+  'ownedInSightOf',
   'visibleAmong',
   'canSee',
   'areFriends',
@@ -64,6 +71,9 @@ const PERSON_RELATIONS = new Set(
     .filter((field) => field.type === Prisma.ModelName.User)
     .map((field) => field.name),
 );
+
+/** The tests of "on the hub": a list of games is one of their creators. */
+const ON_THE_HUB = new Set(['PUBLISHED', 'PUBLISHED_SQL']);
 
 const NOTIFIES = new Set(['createNotification', 'notifyBestEffort']);
 const PRESENCE_READS = new Set(['get', 'countsByKind']);
@@ -165,6 +175,9 @@ function readsOf(unit: Unit, selects: Set<string>, notifiers: Set<string>): Set<
     if (takesPerson(node) || (ts.isIdentifier(node) && selects.has(node.text))) {
       reads.add('people');
     }
+    if (ts.isIdentifier(node) && ON_THE_HUB.has(node.text)) {
+      reads.add('games');
+    }
     if (ts.isTaggedTemplateExpression(node) && TABLES_IN_SQL.test(node.template.getText())) {
       reads.add('people');
     }
@@ -213,7 +226,7 @@ function asksTheRule(unit: Unit): boolean {
 }
 
 /**
- * Every method and function of `src/` that reads people, what they do or what they wrote, or that
+ * Every method and function of `src/` that reads people, what they do, wrote or published, or that
  * puts something in someone's bell. It reads the source and follows no call: a method that hands
  * on what another one read is not listed, the one that read it is.
  */
