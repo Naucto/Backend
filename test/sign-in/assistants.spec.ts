@@ -69,6 +69,15 @@ describeWithDatabase('disconnecting every assistant', () => {
       .expect(200);
   });
 
+  it('hands tokens once for a code exchanged twice at the same moment', async () => {
+    const deviceCode = await approved(await account());
+
+    const responses = await Promise.all([exchange(deviceCode), exchange(deviceCode)]);
+
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 400]);
+    await expect(app().prisma.aiGrant.count()).resolves.toBe(1);
+  });
+
   it("touches nobody else's, and has nothing to say when there is none", async () => {
     const eve = await account({ email: 'eve@example.com', username: 'eve' });
     const theirs = await connected(eve);

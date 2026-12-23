@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 
 import { uuidOf } from '../../../test/uuid';
+import { AuthService } from '../../auth/auth.service';
 import { AiService } from '../../routes/ai/ai.service';
 import { ProjectContentService } from '../../routes/project/project-content.service';
 import { WorkSessionService } from '../../routes/work-session/work-session.service';
@@ -11,6 +12,7 @@ describe('TasksService', () => {
 
   const workSessions = { sweepAbandoned: jest.fn() };
   const ai = { deleteExpiredDeviceCodes: jest.fn() };
+  const auth = { deleteExpiredSessions: jest.fn() };
   const contentServiceMock = {
     findProjectsWithoutContentSize: jest.fn(),
     recomputeContentSize: jest.fn(),
@@ -22,6 +24,7 @@ describe('TasksService', () => {
         TasksService,
         { provide: WorkSessionService, useValue: workSessions },
         { provide: AiService, useValue: ai },
+        { provide: AuthService, useValue: auth },
         {
           provide: ProjectContentService,
           useValue: contentServiceMock,
@@ -37,12 +40,15 @@ describe('TasksService', () => {
     expect(service).toBeDefined();
   });
 
-  it('deletes the assistant connection codes that expired by now', async () => {
+  it.each([
+    ['assistant connection codes', 'deleteExpiredAiDeviceCodes', ai.deleteExpiredDeviceCodes],
+    ['sessions', 'deleteExpiredSessions', auth.deleteExpiredSessions],
+  ] as const)('deletes the %s that expired by now', async (_what, sweep, deleted) => {
     const before = Date.now();
 
-    await service.deleteExpiredAiDeviceCodes();
+    await service[sweep]();
 
-    const [now] = ai.deleteExpiredDeviceCodes.mock.calls[0] as [Date];
+    const [now] = deleted.mock.calls[0] as [Date];
     expect(now.getTime()).toBeGreaterThanOrEqual(before);
     expect(now.getTime()).toBeLessThanOrEqual(Date.now());
   });

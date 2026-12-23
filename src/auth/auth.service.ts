@@ -134,12 +134,6 @@ export class AuthService {
       jwtid: uuidv4(),
     });
 
-    // Nothing else takes them away: a device is signed in until it is signed out, and one that is
-    // simply put aside never comes back to renew its own.
-    await db.refreshToken.deleteMany({
-      where: { userId: user.id, expiresAt: { lte: new Date() } },
-    });
-
     const { id: sid } = await db.refreshToken.create({
       data: {
         ...(session.id === undefined ? {} : { id: session.id }),
@@ -302,6 +296,22 @@ export class AuthService {
   }
 
   /**
+   * Ends the session a request came from, or refuses the request when that session ended while it
+   * was on its way: a device signed out meanwhile stays out, and one whose session another tab
+   * replaced is answered as one to renew.
+   */
+  private async endOwn(
+    userId: string,
+    sessionId: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<void> {
+    const { count } = await tx.refreshToken.deleteMany({ where: { id: sessionId, userId } });
+    if (count === 0) {
+      throw new UnauthorizedException('This session has ended');
+    }
+  }
+
+  /**
    * A new session for whoever proves the account they are signed in to is theirs, in place of the
    * one they ask from: left open, it would outlive this device signing out. Never the same one
    * again, whose earlier access tokens would come to pass for proven with it.
@@ -316,7 +326,7 @@ export class AuthService {
       this.prisma.$transaction(async (tx) => {
         const account = await this.linkedAccounts.prove(userId, evidence, tx);
         if (sessionId !== undefined) {
-          await tx.refreshToken.deleteMany({ where: { id: sessionId, userId } });
+          await this.endOwn(userId, sessionId, tx);
         }
         return this.generateTokens(account, { authenticatedAt: new Date() }, tx);
       }),
@@ -407,11 +417,25 @@ export class AuthService {
   async signOut(userId: string, sessionId: string | undefined): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
       await holdAccount({ id: userId }, tx);
-      await tx.refreshToken.deleteMany({
-        where: { userId, ...(sessionId === undefined ? {} : { id: sessionId }) },
-      });
+      if (sessionId === undefined) {
+        await tx.refreshToken.deleteMany({ where: { userId } });
+      } else {
+        await this.endOwn(userId, sessionId, tx);
+      }
     });
     this.eventEmitter.emit(SESSIONS_ENDED, new SessionsEndedEvent(userId));
+  }
+
+  /**
+   * Sessions of devices put aside, which never come back to renew or sign out. They open nothing by
+   * then. One that a sign-out or a reset is taking away is left to it: waiting for it here, on
+   * several accounts at once, could have the two wait for each other.
+   */
+  async deleteExpiredSessions(now: Date): Promise<number> {
+    return this.prisma.$executeRaw`
+      DELETE FROM "RefreshToken" WHERE "id" IN (
+        SELECT "id" FROM "RefreshToken" WHERE "expiresAt" < ${now} FOR UPDATE SKIP LOCKED
+      )`;
   }
 
   /**

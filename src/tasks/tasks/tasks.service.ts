@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 
+import { AuthService } from '../../auth/auth.service';
 import { AiService } from '../../routes/ai/ai.service';
 import { ProjectContentService } from '../../routes/project/project-content.service';
 import { WorkSessionService } from '../../routes/work-session/work-session.service';
@@ -21,6 +22,7 @@ export class TasksService {
 
   constructor(
     private readonly ai: AiService,
+    private readonly auth: AuthService,
     private readonly contentService: ProjectContentService,
     private readonly workSessions: WorkSessionService,
   ) {}
@@ -34,6 +36,11 @@ export class TasksService {
   @Cron(CronExpression.EVERY_HOUR)
   async deleteExpiredAiDeviceCodes(): Promise<void> {
     await this.ai.deleteExpiredDeviceCodes(new Date());
+  }
+
+  @Cron(CronExpression.EVERY_HOUR)
+  async deleteExpiredSessions(): Promise<void> {
+    await this.auth.deleteExpiredSessions(new Date());
   }
 
   /**

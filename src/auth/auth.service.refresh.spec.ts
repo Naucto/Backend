@@ -30,7 +30,6 @@ interface StoredToken {
 interface TokenWhere {
   id?: string;
   userId?: string;
-  expiresAt?: { lte: Date };
 }
 
 /** The refresh-token table, with the unique column the real one has. */
@@ -58,8 +57,7 @@ class TokenStore {
       const kept = this.rows.filter(
         (row) =>
           (where.id !== undefined && row.id !== where.id) ||
-          (where.userId !== undefined && row.userId !== where.userId) ||
-          (where.expiresAt !== undefined && row.expiresAt > where.expiresAt.lte),
+          (where.userId !== undefined && row.userId !== where.userId),
       );
       const count = this.rows.length - kept.length;
       this.rows = kept;

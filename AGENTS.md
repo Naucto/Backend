@@ -287,7 +287,9 @@ out**. Nothing about devices is recorded or listed.
 - **Whatever ends sessions emits `SESSIONS_ENDED`** once it has committed: the notifications sockets
   those sessions held close. A game table and a work session go by their own ticket and room, and
   stay until the page leaves them.
-- An account's expired sessions go when it opens or renews one. There is no ceiling: the check is by
+- A proof and a sign-out answer 401 when the session they come from ended on their way: a device
+  signed out meanwhile stays out, and one whose session another tab replaced renews and asks again.
+- Expired sessions are swept hourly. There is no ceiling: the check is by
   key, whatever their number, and one would sign out a device nobody signed out.
 
 **WebSocket servers:** three `WebRTCServer`s run next to the HTTP API, each on its own port
