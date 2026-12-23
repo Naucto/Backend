@@ -1,11 +1,12 @@
 import { NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Test } from '@nestjs/testing';
-import { Prisma } from '@prisma/client';
+import { Prisma, User } from '@prisma/client';
 
 import { uuidOf } from '../../../test/uuid';
 import { RecentAuthentication } from '../../auth/access/recent-authentication';
 import { USER } from '../../auth/access/roles';
+import { holdAccount } from '../../auth/hold-account';
 import {
   ACTIVITY_CHANGED,
   ActivityChangedEvent,
@@ -22,6 +23,10 @@ import { AccountDeletionService, USER_RELATION_FATES } from './account-deletion.
 import { ProfileAssetService } from './profile-asset.service';
 
 const OWNER = { by: 'self', sessionId: uuidOf(9) } as const;
+
+jest.mock('../../auth/hold-account', () => ({ holdAccount: jest.fn() }));
+/** What the erasure reads of the account once it holds it. */
+const held = jest.mocked(holdAccount);
 
 describe('AccountDeletionService', () => {
   let service: AccountDeletionService;
@@ -60,6 +65,7 @@ describe('AccountDeletionService', () => {
       typeof operations === 'function' ? operations(prisma) : Promise.resolve([]),
     );
     prisma.user.findUnique.mockResolvedValue({ id: uuidOf(7), password: null, deletedAt: null });
+    held.mockImplementation(async () => (await prisma.user.findUnique()) as User);
     prisma.project.findMany.mockResolvedValue([]);
     prisma.friendship.findMany.mockResolvedValue([]);
     prisma.workSession.findMany.mockResolvedValue([]);
@@ -93,13 +99,27 @@ describe('AccountDeletionService', () => {
     );
   });
 
-  // Before it, a sign-in under way could still write one on the account being erased.
-  it('takes the outside accounts linked to it once the account itself is gone', async () => {
+  // The order everybody takes them in: another one would have two requests wait for each other.
+  it('holds the account after the analytics locks and before the rows a sign-in writes', async () => {
     await service.deleteAccount(uuidOf(7), false, OWNER);
 
-    expect(prisma.user.update.mock.invocationCallOrder[0]).toBeLessThan(
-      prisma.linkedAccount.deleteMany.mock.invocationCallOrder[0]!,
+    const orderOf = (mock: jest.Mock): number => mock.mock.invocationCallOrder[0]!;
+    expect(held).toHaveBeenCalledWith({ id: uuidOf(7) }, prisma);
+    expect(orderOf(analyticsErasure.eraseWithin)).toBeLessThan(orderOf(held));
+    for (const table of ['refreshToken', 'emailToken', 'linkedAccount'] as const) {
+      expect(orderOf(held)).toBeLessThan(orderOf(prisma[table].deleteMany));
+    }
+  });
+
+  it('erases nothing when what allowed it ended meanwhile', async () => {
+    recentAuthentication.requireOrPassword
+      .mockResolvedValueOnce(new Date())
+      .mockRejectedValueOnce(new UnauthorizedException());
+
+    await expect(service.deleteAccount(uuidOf(7), false, OWNER)).rejects.toBeInstanceOf(
+      UnauthorizedException,
     );
+    expect(prisma.user.update).not.toHaveBeenCalled();
   });
 
   it('runs what a caller records alongside last, on the same transaction', async () => {
@@ -148,7 +168,7 @@ describe('AccountDeletionService', () => {
       UnauthorizedException,
     );
 
-    expect(recentAuthentication.requireOrPassword).toHaveBeenCalledWith(account, requester);
+    expect(recentAuthentication.requireOrPassword).toHaveBeenCalledWith(account, requester, prisma);
     expect(prisma.project.findMany).not.toHaveBeenCalled();
     expect(prisma.user.update).not.toHaveBeenCalled();
   });

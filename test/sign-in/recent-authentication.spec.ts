@@ -135,23 +135,50 @@ describeWithDatabase('proving again who one is', () => {
       await changesNothing(user, theirs);
     });
 
-    it('goes on in the one the password was changed from', async () => {
-      await account();
+    it('is refused in the one the password was changed from, and goes on in the one answered', async () => {
+      const user = await account();
       const own = bearerOf(await signedIn());
-      await changePassword(own).expect(200);
+      const changed = await changePassword(own).expect(200);
 
-      await changePassword(own, { newPassword: 'Yet-another-7' }).expect(200);
+      expect(changed.body).toEqual({
+        success: true,
+        access_token: expect.any(String),
+        recent_for: expect.any(Number),
+      });
+      await changesNothing(user, own);
+      await changePassword(bearerOf(changed), { newPassword: 'Yet-another-7' }).expect(200);
     });
 
-    it('goes on once renewed, with the access token from before as with the new one', async () => {
+    // It could change nothing, and the owner proving who they are must not change that.
+    it('stays refused to a token that was too old when the owner changed the password from its session', async () => {
+      const user = await account();
+      const opened = await signedIn();
+      await app().prisma.refreshToken.updateMany({
+        data: { authenticatedAt: new Date(Date.now() - 40 * 60_000) },
+      });
+      const stolen = bearerOf(opened);
+      await changesNothing(user, stolen);
+
+      await changePassword(stolen, { currentPassword: PASSWORD }).expect(200);
+
+      await changesNothing(user, stolen);
+    });
+
+    it('goes on once renewed, with the access token from before', async () => {
       await account();
       const opened = await signedIn();
-      const renewed = await http()
-        .post('/auth/refresh')
-        .set('Cookie', refreshCookieOf(opened))
-        .expect(201);
+      await http().post('/auth/refresh').set('Cookie', refreshCookieOf(opened)).expect(201);
 
       await changePassword(bearerOf(opened)).expect(200);
+    });
+
+    it('goes on once renewed, with the new access token', async () => {
+      await account();
+      const renewed = await http()
+        .post('/auth/refresh')
+        .set('Cookie', refreshCookieOf(await signedIn()))
+        .expect(201);
+
       await changePassword(bearerOf(renewed)).expect(200);
     });
 

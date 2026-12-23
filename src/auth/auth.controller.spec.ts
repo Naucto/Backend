@@ -156,8 +156,9 @@ describe('AuthController', () => {
 
   it('should hand the caller a fresh refresh cookie after a password change', async () => {
     (authService.changePassword as jest.Mock).mockResolvedValue({
-      access_token: 'unused',
+      access_token: 'access-after-change',
       refresh_token: 'refresh-after-change',
+      recent_for: 900,
     });
 
     const sessionId = uuidOf(9);
@@ -179,7 +180,11 @@ describe('AuthController', () => {
     const [cookieName, cookieValue] = (mockRes.cookie as jest.Mock).mock.calls[0];
     expect(cookieName).toBe('refresh_token');
     expect(decryptRefreshToken(cookieValue)).toBe('refresh-after-change');
-    expect(result).toEqual({ success: true });
+    expect(result).toEqual({
+      success: true,
+      access_token: 'access-after-change',
+      recent_for: 900,
+    });
   });
 
   it('should revoke every session for the user and clear the refresh cookie', async () => {
