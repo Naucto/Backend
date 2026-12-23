@@ -230,9 +230,11 @@ don't re-implement.
 - **Proving the address of an unconfirmed account throws out whoever set it up**: a vouched-for
   sign-in and a password reset both drop its sessions, its outside accounts and its old password.
   The confirmation mail names the outside account that confirming would let in.
-- What a sign-in reads of an account is read with its row held (`hold`), so a deletion, a reset or
-  another sign-in cannot change it in between. Two first sign-ins at once meet on a unique key, and
-  the loser decides again.
+- What a sign-in reads of an account is read with its row held (`holdAccount`), so a deletion, a
+  reset or another sign-in cannot change it in between. **Whatever opens a session holds the account
+  first**, a password and a renewal included, or it would outlive a reset that commits beside it.
+  Two first sign-ins at once meet on a unique key, and the loser decides again.
+  `test/sign-in/held-account.spec.ts` puts requests in the orders this is for.
 - `test/sign-in/` plays every branch over HTTP on a real Postgres, as the twin runs do.
 
 **WebSocket servers:** three `WebRTCServer`s run next to the HTTP API, each on its own port

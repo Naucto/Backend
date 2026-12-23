@@ -17,6 +17,7 @@ import { AuthResponseDto } from './dto/auth-response.dto';
 import { RegisterResponseDto } from './dto/email-flows.dto';
 import { UserDto } from './dto/user.dto';
 import { EmailTokenService } from './email-token.service';
+import { holdAccount } from './hold-account';
 import { LinkedAccountsService } from './linked-accounts.service';
 import { GithubAuthService } from './providers/github-auth.service';
 import { GoogleAuthService, GoogleCredential } from './providers/google-auth.service';
@@ -70,9 +71,13 @@ export class AuthService {
     return timespanToMs(authLifetimes().refreshToken);
   }
 
+  /**
+   * Called with the account held (`holdAccount`), or just written: a reset, a sign-out or a deletion
+   * ends the sessions it finds, and one being opened beside it would outlive it.
+   */
   private async generateTokens(
     user: { id: string; email: string },
-    db: Prisma.TransactionClient = this.prisma,
+    db: Prisma.TransactionClient,
   ): Promise<AuthResponseDto> {
     const payload: JwtPayload = { sub: user.id, email: user.email };
     const lifetimes = authLifetimes();
@@ -99,14 +104,6 @@ export class AuthService {
     return { access_token, refresh_token };
   }
 
-  private replaceSessions(user: { id: string; email: string }): Promise<AuthResponseDto> {
-    return this.prisma.$transaction(async (tx) => {
-      await tx.refreshToken.deleteMany({ where: { userId: user.id } });
-
-      return this.generateTokens(user, tx);
-    });
-  }
-
   async validateUser(email: string, password: string): Promise<UserDto> {
     return this.checkPassword(email, password);
   }
@@ -129,14 +126,23 @@ export class AuthService {
   }
 
   async login(email: string, password: string): Promise<AuthResponseDto> {
-    const user = await this.checkPassword(email, password);
-    // Only once the password is right, so the answer tells nobody else whether the address is
-    // confirmed.
-    if (user.emailVerifiedAt === null) {
-      throw emailNotVerified();
-    }
+    const checked = await this.checkPassword(email, password);
 
-    return this.replaceSessions(user);
+    return this.prisma.$transaction(async (tx) => {
+      const user = await holdAccount({ id: checked.id }, tx);
+      // The password may have been changed since it was checked, by the owner whose old one leaked.
+      if (!user || user.password !== checked.password) {
+        throw new UnauthorizedException('Invalid email or password');
+      }
+      // Only once the password is right, so the answer tells nobody else whether the address is
+      // confirmed.
+      if (user.emailVerifiedAt === null) {
+        throw emailNotVerified();
+      }
+      await tx.refreshToken.deleteMany({ where: { userId: user.id } });
+
+      return this.generateTokens(user, tx);
+    });
   }
 
   /** Creates the account unconfirmed and mails the link that confirms it; nobody is signed in. */
@@ -204,7 +210,7 @@ export class AuthService {
       select: {
         id: true,
         expiresAt: true,
-        user: { select: { id: true, email: true } },
+        userId: true,
       },
     });
 
@@ -218,22 +224,26 @@ export class AuthService {
     }
 
     return this.prisma.$transaction(async (tx) => {
+      const user = await holdAccount({ id: storedToken.userId }, tx);
       // Two requests may present the same token at once; only the one that removes the row
       // may be issued its replacement.
       const { count } = await tx.refreshToken.deleteMany({
         where: { id: storedToken.id },
       });
-      if (count === 0) {
+      if (!user || count === 0) {
         throw new UnauthorizedException('Refresh token not recognized');
       }
 
-      return this.generateTokens(storedToken.user, tx);
+      return this.generateTokens(user, tx);
     });
   }
 
   /** Ends every session of the user: each tab or device holding a refresh token is signed out. */
   async revokeAllRefreshTokens(userId: string): Promise<void> {
-    await this.prisma.refreshToken.deleteMany({ where: { userId } });
+    await this.prisma.$transaction(async (tx) => {
+      await holdAccount({ id: userId }, tx);
+      await tx.refreshToken.deleteMany({ where: { userId } });
+    });
   }
 
   /**
@@ -245,23 +255,22 @@ export class AuthService {
     newPassword: string,
     currentPassword?: string,
   ): Promise<AuthResponseDto> {
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
-
-    if (!user) {
-      throw new UnauthorizedException('User not found');
-    }
-
-    if (user.password) {
-      if (!currentPassword) {
-        throw new BadRequestException('Current password is required');
-      }
-      const valid = await bcrypt.compare(currentPassword, user.password);
-      if (!valid) {
-        throw new UnauthorizedException('Current password is incorrect');
-      }
-    }
-
     return this.prisma.$transaction(async (tx) => {
+      const user = await holdAccount({ id: userId }, tx);
+      if (!user) {
+        throw new UnauthorizedException('User not found');
+      }
+
+      if (user.password) {
+        if (!currentPassword) {
+          throw new BadRequestException('Current password is required');
+        }
+        const valid = await bcrypt.compare(currentPassword, user.password);
+        if (!valid) {
+          throw new UnauthorizedException('Current password is incorrect');
+        }
+      }
+
       await this.userService.updatePassword(userId, newPassword, tx);
       await tx.refreshToken.deleteMany({ where: { userId: user.id } });
 

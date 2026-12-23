@@ -43,7 +43,9 @@ describe('MailRenderer', () => {
       outside: { provider: 'Microsoft', label: '<i>eve@example.com</i>' },
     });
 
-    expect(mail.text).toContain('the Microsoft account <i>eve@example.com</i> can sign in');
+    expect(mail.text).toContain(
+      'Only confirm if you just signed in with Microsoft: the Microsoft account <i>eve@example.com</i> can then sign in',
+    );
     expect(mail.html).not.toContain('<i>');
   });
 

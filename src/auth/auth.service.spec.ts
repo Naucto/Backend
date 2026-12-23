@@ -17,6 +17,7 @@ import { USER } from './access/roles';
 import { AccountMailService } from './account-mail.service';
 import { AuthService } from './auth.service';
 import { EmailTokenService } from './email-token.service';
+import { holdAccount } from './hold-account';
 import { LinkedAccountsService } from './linked-accounts.service';
 import { GithubAuthService } from './providers/github-auth.service';
 import { GoogleAuthService } from './providers/google-auth.service';
@@ -94,6 +95,10 @@ function makePrisma(refreshTokenOverrides: Partial<RefreshTokenMock> = {}): Pris
     user: { findUnique: jest.fn(), update: jest.fn() },
   };
 }
+
+jest.mock('./hold-account', () => ({ holdAccount: jest.fn() }));
+/** What the transaction reads of the account once it holds it. */
+const held = jest.mocked(holdAccount);
 
 describe('AuthService', () => {
   let authService: AuthService;
@@ -206,6 +211,7 @@ describe('AuthService', () => {
     it('should return access token if credentials are valid', async () => {
       const mockUser = userRow();
       userService.findByEmail.mockResolvedValue(mockUser);
+      held.mockResolvedValue(mockUser);
 
       const result = await authService.login('test@example.com', 'password');
       expect(result).toEqual({
@@ -221,6 +227,7 @@ describe('AuthService', () => {
     it("should replace the user's sessions with the new one inside a single transaction", async () => {
       const mockUser = userRow({ id: uuidOf(3) });
       userService.findByEmail.mockResolvedValue(mockUser);
+      held.mockResolvedValue(mockUser);
 
       await authService.login('test@example.com', 'password');
 
@@ -235,6 +242,7 @@ describe('AuthService', () => {
 
     it('should refuse an account whose address is not confirmed, once the password is right', async () => {
       userService.findByEmail.mockResolvedValue(userRow({ emailVerifiedAt: null }));
+      held.mockResolvedValue(userRow({ emailVerifiedAt: null }));
 
       await expect(authService.login('test@example.com', 'password')).rejects.toThrow(
         ForbiddenException,
@@ -421,10 +429,12 @@ describe('AuthService', () => {
   });
 
   describe('refreshToken', () => {
+    beforeEach(() => held.mockResolvedValue(userRow({ email: 'user@example.com' })));
+
     const storedToken = (expiresAt: Date): object => ({
       id: uuidOf(1),
       expiresAt,
-      user: { id: uuidOf(1), email: 'user@example.com' },
+      userId: uuidOf(1),
     });
 
     it('should throw UnauthorizedException if the token fails verification', async () => {
@@ -501,7 +511,8 @@ describe('AuthService', () => {
     it('should delete every refresh token of the user, and of nobody else', async () => {
       await authService.revokeAllRefreshTokens(uuidOf(7));
 
-      expect(prismaService.refreshToken.deleteMany).toHaveBeenCalledWith({
+      expect(held).toHaveBeenCalledWith({ id: uuidOf(7) }, prismaService.tx);
+      expect(prismaService.tx.refreshToken.deleteMany).toHaveBeenCalledWith({
         where: { userId: uuidOf(7) },
       });
     });
@@ -509,7 +520,7 @@ describe('AuthService', () => {
 
   describe('changePassword', () => {
     it('should refuse when the account is gone', async () => {
-      prismaService.user.findUnique.mockResolvedValue(null);
+      held.mockResolvedValue(null);
 
       await expect(authService.changePassword(uuidOf(1), 'new-password-1')).rejects.toThrow(
         UnauthorizedException,
@@ -518,7 +529,7 @@ describe('AuthService', () => {
     });
 
     it('should require the current password of an account that has one', async () => {
-      prismaService.user.findUnique.mockResolvedValue(userRow());
+      held.mockResolvedValue(userRow());
 
       await expect(authService.changePassword(uuidOf(1), 'new-password-1')).rejects.toThrow(
         BadRequestException,
@@ -527,7 +538,7 @@ describe('AuthService', () => {
     });
 
     it('should refuse a current password that is wrong', async () => {
-      prismaService.user.findUnique.mockResolvedValue(userRow());
+      held.mockResolvedValue(userRow());
       (bcrypt.compare as jest.Mock).mockResolvedValue(false);
 
       await expect(
@@ -538,7 +549,7 @@ describe('AuthService', () => {
     });
 
     it('should let an account without a password set one, asking for no current password', async () => {
-      prismaService.user.findUnique.mockResolvedValue(userRow({ password: null }));
+      held.mockResolvedValue(userRow({ password: null }));
 
       await authService.changePassword(uuidOf(1), 'new-password-1');
 
@@ -551,7 +562,7 @@ describe('AuthService', () => {
     });
 
     it('should end every session opened under the old password and hand the caller a new one', async () => {
-      prismaService.user.findUnique.mockResolvedValue(userRow());
+      held.mockResolvedValue(userRow());
 
       await expect(
         authService.changePassword(uuidOf(1), 'new-password-1', 'the-password'),
