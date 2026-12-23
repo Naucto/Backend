@@ -18,6 +18,7 @@ import { USER } from './access/roles';
 import { AccountMailService } from './account-mail.service';
 import { AuthService, ProviderCredential } from './auth.service';
 import { EmailTokenService } from './email-token.service';
+import { holdAccount } from './hold-account';
 import { LinkedAccountsService } from './linked-accounts.service';
 import { GithubAuthService } from './providers/github-auth.service';
 import { GoogleAuthService } from './providers/google-auth.service';
@@ -95,6 +96,10 @@ function makePrisma(refreshTokenOverrides: Partial<RefreshTokenMock> = {}): Pris
     user: { findUnique: jest.fn(), update: jest.fn() },
   };
 }
+
+jest.mock('./hold-account', () => ({ holdAccount: jest.fn() }));
+/** What the transaction reads of the account once it holds it. */
+const held = jest.mocked(holdAccount);
 
 describe('AuthService', () => {
   let authService: AuthService;
@@ -212,6 +217,7 @@ describe('AuthService', () => {
     it('should return access token if credentials are valid', async () => {
       const mockUser = userRow();
       userService.findByEmail.mockResolvedValue(mockUser);
+      held.mockResolvedValue(mockUser);
 
       const result = await authService.login('test@example.com', 'password');
       expect(result).toMatchObject({
@@ -219,7 +225,7 @@ describe('AuthService', () => {
         refresh_token: 'token123',
       });
       expect(jwtService.sign).toHaveBeenCalledWith(
-        { sub: mockUser.id, email: mockUser.email, auth_time: expect.any(Number) },
+        { sub: mockUser.id, email: mockUser.email, sid: uuidOf(1) },
         expect.any(Object),
       );
     });
@@ -227,12 +233,16 @@ describe('AuthService', () => {
     it("should replace the user's sessions with the new one inside a single transaction", async () => {
       const mockUser = userRow({ id: uuidOf(3) });
       userService.findByEmail.mockResolvedValue(mockUser);
+      held.mockResolvedValue(mockUser);
 
       await authService.login('test@example.com', 'password');
 
       const { deleteMany, create } = prismaService.tx.refreshToken;
       expect(deleteMany).toHaveBeenCalledWith({ where: { userId: uuidOf(3) } });
-      expect(create).toHaveBeenCalledWith({ data: expect.objectContaining({ userId: uuidOf(3) }) });
+      expect(create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ userId: uuidOf(3) }),
+        select: { id: true },
+      });
       expect(deleteMany.mock.invocationCallOrder[0]).toBeLessThan(
         create.mock.invocationCallOrder[0] ?? 0,
       );
@@ -241,6 +251,7 @@ describe('AuthService', () => {
 
     it('should refuse an account whose address is not confirmed, once the password is right', async () => {
       userService.findByEmail.mockResolvedValue(userRow({ emailVerifiedAt: null }));
+      held.mockResolvedValue(userRow({ emailVerifiedAt: null }));
 
       await expect(authService.login('test@example.com', 'password')).rejects.toThrow(
         ForbiddenException,
@@ -385,6 +396,7 @@ describe('AuthService', () => {
         );
         expect(prismaService.tx.refreshToken.create).toHaveBeenCalledWith({
           data: expect.objectContaining({ userId: uuidOf(4) }),
+          select: { id: true },
         });
       },
     );
@@ -429,11 +441,13 @@ describe('AuthService', () => {
   });
 
   describe('refreshToken', () => {
+    beforeEach(() => held.mockResolvedValue(userRow({ email: 'user@example.com' })));
+
     const storedToken = (expiresAt: Date): object => ({
       id: uuidOf(1),
       expiresAt,
       authenticatedAt: null,
-      user: { id: uuidOf(1), email: 'user@example.com' },
+      userId: uuidOf(1),
     });
 
     it('should throw UnauthorizedException if the token fails verification', async () => {
@@ -489,6 +503,7 @@ describe('AuthService', () => {
       expect(prisma.tx.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { id: uuidOf(1) } });
       expect(prisma.tx.refreshToken.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ userId: uuidOf(1) }),
+        select: { id: true },
       });
       expect(prisma.refreshToken.create).not.toHaveBeenCalled();
     });
@@ -510,7 +525,8 @@ describe('AuthService', () => {
     it('should delete every refresh token of the user, and of nobody else', async () => {
       await authService.revokeAllRefreshTokens(uuidOf(7));
 
-      expect(prismaService.refreshToken.deleteMany).toHaveBeenCalledWith({
+      expect(held).toHaveBeenCalledWith({ id: uuidOf(7) }, prismaService.tx);
+      expect(prismaService.tx.refreshToken.deleteMany).toHaveBeenCalledWith({
         where: { userId: uuidOf(7) },
       });
     });
@@ -518,35 +534,39 @@ describe('AuthService', () => {
 
   describe('changePassword', () => {
     it('should refuse when the account is gone', async () => {
-      prismaService.user.findUnique.mockResolvedValue(null);
+      held.mockResolvedValue(null);
 
-      await expect(
-        authService.changePassword(uuidOf(1), 'new-password-1', { authenticatedAt: null }),
-      ).rejects.toThrow(UnauthorizedException);
+      await expect(authService.changePassword(uuidOf(1), 'new-password-1', {})).rejects.toThrow(
+        UnauthorizedException,
+      );
       expect(userService.updatePassword).not.toHaveBeenCalled();
     });
 
     it('should change nothing for whoever does not show they are still there', async () => {
       const user = userRow();
-      prismaService.user.findUnique.mockResolvedValue(user);
+      held.mockResolvedValue(user);
       recentAuthentication.requireOrPassword.mockRejectedValue(new UnauthorizedException());
-      const credentials = { password: 'not-the-password', authenticatedAt: new Date() };
+      const credentials = { password: 'not-the-password', sessionId: uuidOf(9) };
 
       await expect(
         authService.changePassword(uuidOf(1), 'new-password-1', credentials),
       ).rejects.toThrow(UnauthorizedException);
 
-      expect(recentAuthentication.requireOrPassword).toHaveBeenCalledWith(user, credentials);
+      expect(recentAuthentication.requireOrPassword).toHaveBeenCalledWith(
+        user,
+        credentials,
+        prismaService.tx,
+      );
       expect(userService.updatePassword).not.toHaveBeenCalled();
     });
 
     it('should end every session opened under the old password and hand the caller a new one', async () => {
-      prismaService.user.findUnique.mockResolvedValue(userRow());
+      held.mockResolvedValue(userRow());
       const authenticatedAt = new Date(Date.now() - 5 * 60_000);
       recentAuthentication.requireOrPassword.mockResolvedValue(authenticatedAt);
 
       await expect(
-        authService.changePassword(uuidOf(1), 'new-password-1', { authenticatedAt }),
+        authService.changePassword(uuidOf(1), 'new-password-1', { sessionId: uuidOf(9) }),
       ).resolves.toMatchObject({ access_token: 'token123', refresh_token: 'token123' });
 
       const { deleteMany, create } = prismaService.tx.refreshToken;
@@ -558,7 +578,8 @@ describe('AuthService', () => {
       expect(deleteMany).toHaveBeenCalledWith({ where: { userId: uuidOf(1) } });
       // The proof keeps its age: a change made late in it does not make the session younger.
       expect(create).toHaveBeenCalledWith({
-        data: expect.objectContaining({ userId: uuidOf(1), authenticatedAt }),
+        data: expect.objectContaining({ id: uuidOf(9), userId: uuidOf(1), authenticatedAt }),
+        select: { id: true },
       });
       expect(prismaService.refreshToken.deleteMany).not.toHaveBeenCalled();
     });

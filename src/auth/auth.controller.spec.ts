@@ -160,10 +160,10 @@ describe('AuthController', () => {
       refresh_token: 'refresh-after-change',
     });
 
-    const authenticatedAt = new Date();
+    const sessionId = uuidOf(9);
     const mockReq = {
       user: { id: uuidOf(7) },
-      authInfo: { authenticatedAt },
+      authInfo: { sessionId },
     } as unknown as RequestWithUser;
     const mockRes: Partial<Response> = { cookie: jest.fn() };
     const result = await controller.changePassword(
@@ -174,7 +174,7 @@ describe('AuthController', () => {
 
     expect(authService.changePassword).toHaveBeenCalledWith(uuidOf(7), 'new-password-1', {
       password: 'old-password',
-      authenticatedAt,
+      sessionId,
     });
     const [cookieName, cookieValue] = (mockRes.cookie as jest.Mock).mock.calls[0];
     expect(cookieName).toBe('refresh_token');

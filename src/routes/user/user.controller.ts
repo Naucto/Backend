@@ -195,7 +195,7 @@ export class UserController {
       {
         by: 'self',
         password: dto.password,
-        authenticatedAt: req.authInfo.authenticatedAt,
+        sessionId: req.authInfo.sessionId,
       },
     );
     res.clearCookie(REFRESH_COOKIE_NAME, refreshCookieOptions());

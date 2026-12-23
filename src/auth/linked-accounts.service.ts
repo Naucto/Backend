@@ -9,6 +9,7 @@ import { UserService } from '../routes/user/user.service';
 import { proofRefused } from './auth.error';
 import { OutsideAccount } from './auth.types';
 import { HANDLE_FORBIDDEN_RUN, HANDLE_MAX, HANDLE_MIN } from './handle-policy';
+import { holdAccount } from './hold-account';
 
 /** Random characters appended, after an underscore, to a minted handle someone already holds. */
 const HANDLE_SUFFIX_RANDOM_LENGTH = 5;
@@ -32,31 +33,19 @@ const keyOf = ({
 export class LinkedAccountsService {
   constructor(private readonly userService: UserService) {}
 
-  /**
-   * The account as it stands once nobody else can change it, until the transaction ends. What a
-   * sign-in reads of an account decides who gets in, so it may not be read before a reset, a
-   * deletion or another sign-in that is changing it has committed.
-   */
-  private async hold(
-    where: { id: string } | { email: string },
-    tx: Prisma.TransactionClient,
-  ): Promise<User | null> {
-    const found = await tx.user.findUnique({ where, select: { id: true } });
-    if (!found) {
-      return null;
-    }
-    await tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${found.id}::uuid FOR UPDATE`;
-    return tx.user.findFirst({ where: { ...where, deletedAt: null } });
-  }
-
   private async linkedTo(
     outside: OutsideAccount,
     tx: Prisma.TransactionClient,
   ): Promise<User | null> {
     const where = { provider_subject: keyOf(outside) };
     const link = await tx.linkedAccount.findUnique({ where, select: { userId: true } });
-    const account = link && (await this.hold({ id: link.userId }, tx));
+    if (!link) {
+      return null;
+    }
+    const account = await holdAccount({ id: link.userId }, tx);
     if (!account) {
+      // Left behind by an account since erased, it would keep this one from ever signing in again.
+      await tx.linkedAccount.deleteMany({ where: { ...keyOf(outside), userId: link.userId } });
       return null;
     }
     // Counted again now that the account is held: the link may have gone with a reset meanwhile.
@@ -121,7 +110,7 @@ export class LinkedAccountsService {
       throw new UnauthorizedException('This account has no address to sign up with');
     }
 
-    let account = await this.hold({ email }, tx);
+    let account = await holdAccount({ email }, tx);
     if (!account) {
       account = await this.userService.createOAuthUser(
         {
@@ -180,7 +169,7 @@ export class LinkedAccountsService {
    * link, as `accountFor` does.
    */
   async prove(userId: string, evidence: Evidence, tx: Prisma.TransactionClient): Promise<User> {
-    const account = await this.hold({ id: userId }, tx);
+    const account = await holdAccount({ id: userId }, tx);
     if (!account || !(await this.opens(evidence, account, tx))) {
       throw proofRefused();
     }

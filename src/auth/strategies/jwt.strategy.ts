@@ -40,8 +40,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       account,
       {
         staff: payload.scope === STAFF_SCOPE,
-        authenticatedAt:
-          payload.auth_time === undefined ? null : new Date(payload.auth_time * 1000),
+        sessionId: isUUID(payload.sid) ? payload.sid : undefined,
       },
     ];
   }

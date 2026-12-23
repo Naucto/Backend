@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsNotEmpty, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsNotEmpty, IsString, MinLength, ValidateIf } from 'class-validator';
 
 import { PasswordStrength } from '../../common/decorators/password-strength';
 import { violation } from '../../common/validation/violation';
@@ -11,8 +11,8 @@ export class ChangePasswordDto {
       'Current password, for a session that last authenticated too long ago; refused when wrong',
     required: false,
   })
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
-  @IsOptional()
   currentPassword?: string;
 
   @ApiProperty({

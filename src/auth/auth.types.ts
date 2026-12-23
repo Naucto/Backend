@@ -12,15 +12,15 @@ export interface JwtPayload {
   sub: string;
   email: string;
   scope?: typeof STAFF_SCOPE;
-  /** When its holder last proved who they are, in seconds since the epoch. */
-  auth_time?: number;
+  /** The session it was issued for: the id of its refresh token, which a renewal keeps. */
+  sid?: string;
 }
 
 /** What a verified access token says beyond whose it is. Reaches a guard as `request.authInfo`. */
 export interface TokenInfo {
   staff: boolean;
-  /** Null when the token does not say, which counts as long ago. */
-  authenticatedAt: Date | null;
+  /** The session it was issued for, open or not; undefined on a token that does not say. */
+  sessionId?: string | undefined;
   /** The grant of the assistant that sent it, on the routes an assistant calls. */
   assistantGrant?: AssistantGrant;
 }

@@ -75,18 +75,16 @@ describe('JwtStrategy', () => {
     expect(staff).toMatchObject({ staff: true });
   });
 
-  it('says when its holder last proved who they are, and nothing for a token that does not', async () => {
+  it('names the session it was issued for, and none for a token that does not', async () => {
     userService.findOne.mockResolvedValue({ id: uuidOf(1), deletedAt: null });
+    const sessionOf = async (sid?: string): Promise<string | undefined> => {
+      const payload = { sub: uuidOf(1), email: 'a@b.c', ...(sid === undefined ? {} : { sid }) };
+      return (await strategy.validate(payload))[1].sessionId;
+    };
 
-    const [, dated] = await strategy.validate({
-      sub: uuidOf(1),
-      email: 'a@b.c',
-      auth_time: Date.parse('2026-12-23T14:10:00Z') / 1000,
-    });
-    const [, undated] = await strategy.validate({ sub: uuidOf(1), email: 'a@b.c' });
-
-    expect(dated.authenticatedAt).toEqual(new Date('2026-12-23T14:10:00Z'));
-    expect(undated.authenticatedAt).toBeNull();
+    await expect(sessionOf(uuidOf(9))).resolves.toBe(uuidOf(9));
+    await expect(sessionOf()).resolves.toBeUndefined();
+    await expect(sessionOf('not-an-id')).resolves.toBeUndefined();
   });
 
   it('answers 401, not 404, when the token outlives its account', async () => {

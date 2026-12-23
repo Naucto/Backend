@@ -395,7 +395,7 @@ export class AuthController {
   ): Promise<{ success: boolean }> {
     const { refresh_token } = await this.authService.changePassword(req.user.id, dto.newPassword, {
       password: dto.currentPassword,
-      authenticatedAt: req.authInfo.authenticatedAt,
+      sessionId: req.authInfo.sessionId,
     });
 
     this.setRefreshCookie(res, refresh_token);

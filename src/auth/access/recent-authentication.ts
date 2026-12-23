@@ -1,4 +1,5 @@
 import { HttpStatus, Injectable, UnauthorizedException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 
 import { CodedException } from '../../common/coded.exception';
@@ -19,8 +20,8 @@ export function recentFor(authenticatedAt: Date | null): number {
 
 /** What a request for a sensitive change shows of who makes it. */
 export interface Credentials {
-  /** When its session last proved who it is; null for one opened before that was recorded. */
-  authenticatedAt: Date | null;
+  /** The session its access token names. The token outlives it: only its row says it is open. */
+  sessionId?: string | undefined;
   /** The current password, when the request carries it. */
   password?: string | undefined;
 }
@@ -33,11 +34,27 @@ export interface Credentials {
 export class RecentAuthentication {
   constructor(private readonly prisma: PrismaService) {}
 
-  async require(userId: string, authenticatedAt: Date | null): Promise<void> {
-    if (recentFor(authenticatedAt) > 0) {
-      return;
+  /**
+   * When the person last proved who they are, in a session that is still open: a reset, a sign-out
+   * or a password changed elsewhere ends it, whatever its access token still opens.
+   */
+  async require(
+    userId: string,
+    sessionId: string | undefined,
+    db: Prisma.TransactionClient = this.prisma,
+  ): Promise<Date> {
+    const session =
+      sessionId === undefined
+        ? null
+        : await db.refreshToken.findFirst({
+            where: { id: sessionId, userId, expiresAt: { gt: new Date() } },
+            select: { authenticatedAt: true },
+          });
+    if (session?.authenticatedAt && recentFor(session.authenticatedAt) > 0) {
+      return session.authenticatedAt;
     }
-    const account = await this.prisma.user.findUniqueOrThrow({
+
+    const account = await db.user.findUniqueOrThrow({
       where: { id: userId },
       select: SIGN_IN_METHODS_SELECT,
     });
@@ -51,15 +68,15 @@ export class RecentAuthentication {
 
   /**
    * The same for a change whose request may carry the current password instead. A wrong one is
-   * refused however recent the session is. Answers when the person last proved who they are.
+   * refused however recent the session is.
    */
   async requireOrPassword(
     account: { id: string; password: string | null },
-    { authenticatedAt, password }: Credentials,
-  ): Promise<Date | null> {
+    { sessionId, password }: Credentials,
+    db: Prisma.TransactionClient = this.prisma,
+  ): Promise<Date> {
     if (account.password === null || password === undefined) {
-      await this.require(account.id, authenticatedAt);
-      return authenticatedAt;
+      return this.require(account.id, sessionId, db);
     }
     if (!(await bcrypt.compare(password, account.password))) {
       throw new UnauthorizedException('Current password is incorrect');
