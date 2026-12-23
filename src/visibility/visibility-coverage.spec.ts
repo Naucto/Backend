@@ -28,6 +28,7 @@ const DOES_NOT_ASK: Record<string, string[]> = {
       'NotificationsService.isActiveUser',
       'NotificationsService.mailNotification',
       'ProjectCreatorGuard.canActivate',
+      'RecentAuthentication.require',
       'UserService.findAll',
       'UserService.findByEmail',
       'UserService.findOne',

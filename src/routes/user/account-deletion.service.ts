@@ -1,9 +1,9 @@
-import { Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
-import * as bcrypt from 'bcryptjs';
 import { randomBytes } from 'crypto';
 
+import { Credentials, RecentAuthentication } from '../../auth/access/recent-authentication';
 import { USER } from '../../auth/access/roles';
 import { holdAccount } from '../../auth/hold-account';
 import {
@@ -75,11 +75,10 @@ export const USER_RELATION_FATES: Record<UserRelation, 'deleted' | 'unlinked' | 
   };
 
 /**
- * Who asks for the deletion. The account's owner proves it with the password when the account has
- * one, so a stolen access token is not enough; an administrator acting on someone else's account
- * has no password to give.
+ * Who asks for the deletion. The account's owner shows that they are still there, so a stolen
+ * access token is not enough; an administrator acting on someone else's account cannot.
  */
-export type DeletionRequester = { by: 'self'; password?: string | undefined } | { by: 'admin' };
+export type DeletionRequester = ({ by: 'self' } & Credentials) | { by: 'admin' };
 
 // Soft-deletes an account: the User row stays (so comments, likes and kept
 // published games keep a valid author) but every identifying field is
@@ -97,19 +96,16 @@ export class AccountDeletionService {
     private readonly eventEmitter: EventEmitter2,
     private readonly s3Service: S3Service,
     private readonly moderationLog: ModerationLogService,
+    private readonly recentAuthentication: RecentAuthentication,
   ) {}
 
   private async requireProof(
-    account: { password: string | null },
+    account: { id: string; password: string | null },
     requester: DeletionRequester,
+    db: Prisma.TransactionClient,
   ): Promise<void> {
-    if (
-      requester.by === 'self' &&
-      account.password &&
-      (requester.password === undefined ||
-        !(await bcrypt.compare(requester.password, account.password)))
-    ) {
-      throw new UnauthorizedException('Incorrect password');
+    if (requester.by === 'self') {
+      await this.recentAuthentication.requireOrPassword(account, requester, db);
     }
   }
 
@@ -129,7 +125,7 @@ export class AccountDeletionService {
     }
 
     // Before anything goes, and again in the transaction that erases the account.
-    await this.requireProof(user, requester);
+    await this.requireProof(user, requester, this.prisma);
 
     await this.removeOwnedProjects(userId, removePublishedGames);
     await this.purgeAndAnonymise(userId, requester, alongside);
@@ -186,8 +182,8 @@ export class AccountDeletionService {
       if (!account) {
         throw new NotFoundException('User not found');
       }
-      // A reset may have ended, while the projects went, what allowed this.
-      await this.requireProof(account, requester);
+      // A reset or a sign-out may have ended, while the projects went, what allowed this.
+      await this.requireProof(account, requester, tx);
       await tx.refreshToken.deleteMany({ where: { userId } });
       const friendships = await tx.friendship.findMany({
         where: { OR: [{ userAId: userId }, { userBId: userId }] },

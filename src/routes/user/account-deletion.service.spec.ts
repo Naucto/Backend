@@ -2,9 +2,9 @@ import { NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Test } from '@nestjs/testing';
 import { Prisma, User } from '@prisma/client';
-import * as bcrypt from 'bcryptjs';
 
 import { uuidOf } from '../../../test/uuid';
+import { RecentAuthentication } from '../../auth/access/recent-authentication';
 import { USER } from '../../auth/access/roles';
 import { holdAccount } from '../../auth/hold-account';
 import {
@@ -22,7 +22,7 @@ import { S3Service } from '../s3/s3.service';
 import { AccountDeletionService, USER_RELATION_FATES } from './account-deletion.service';
 import { ProfileAssetService } from './profile-asset.service';
 
-jest.mock('bcryptjs', () => ({ compare: jest.fn() }));
+const OWNER = { by: 'self', sessionId: uuidOf(9) } as const;
 
 jest.mock('../../auth/hold-account', () => ({ holdAccount: jest.fn() }));
 /** What the erasure reads of the account once it holds it. */
@@ -55,6 +55,7 @@ describe('AccountDeletionService', () => {
   const s3Service = { deleteFile: jest.fn() };
   const eventEmitter = { emit: jest.fn() };
   const moderationLog = { scrubAccount: jest.fn() };
+  const recentAuthentication = { requireOrPassword: jest.fn() };
 
   beforeEach(async () => {
     jest.resetAllMocks();
@@ -82,6 +83,7 @@ describe('AccountDeletionService', () => {
         { provide: EdgeService, useValue: {} },
         { provide: EventEmitter2, useValue: eventEmitter },
         { provide: ModerationLogService, useValue: moderationLog },
+        { provide: RecentAuthentication, useValue: recentAuthentication },
       ],
     }).compile();
 
@@ -89,7 +91,7 @@ describe('AccountDeletionService', () => {
   });
 
   it('takes what the moderation record kept of the person, in the transaction that erases them', async () => {
-    await service.deleteAccount(uuidOf(7), false, { by: 'self' });
+    await service.deleteAccount(uuidOf(7), false, OWNER);
 
     expect(moderationLog.scrubAccount).toHaveBeenCalledWith(prisma, uuidOf(7));
     expect(prisma.user.update.mock.invocationCallOrder[0]).toBeLessThan(
@@ -99,7 +101,7 @@ describe('AccountDeletionService', () => {
 
   // The order everybody takes them in: another one would have two requests wait for each other.
   it('holds the account after the analytics locks and before the rows a sign-in writes', async () => {
-    await service.deleteAccount(uuidOf(7), false, { by: 'self' });
+    await service.deleteAccount(uuidOf(7), false, OWNER);
 
     const orderOf = (mock: jest.Mock): number => mock.mock.invocationCallOrder[0]!;
     expect(held).toHaveBeenCalledWith({ id: uuidOf(7) }, prisma);
@@ -109,15 +111,14 @@ describe('AccountDeletionService', () => {
     }
   });
 
-  it('erases nothing when the password that allowed it changed meanwhile', async () => {
-    const account = { id: uuidOf(7), password: 'hash', deletedAt: null };
-    prisma.user.findUnique.mockResolvedValue(account);
-    held.mockResolvedValue({ ...account, password: 'reset' } as User);
-    (bcrypt.compare as jest.Mock).mockImplementation(async (_given, hash) => hash === 'hash');
+  it('erases nothing when what allowed it ended meanwhile', async () => {
+    recentAuthentication.requireOrPassword
+      .mockResolvedValueOnce(new Date())
+      .mockRejectedValueOnce(new UnauthorizedException());
 
-    await expect(
-      service.deleteAccount(uuidOf(7), false, { by: 'self', password: 'right' }),
-    ).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(service.deleteAccount(uuidOf(7), false, OWNER)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
     expect(prisma.user.update).not.toHaveBeenCalled();
   });
 
@@ -143,7 +144,7 @@ describe('AccountDeletionService', () => {
 
   it('404s for an unknown or already deleted user', async () => {
     prisma.user.findUnique.mockResolvedValueOnce(null);
-    await expect(service.deleteAccount(uuidOf(7), false, { by: 'self' })).rejects.toBeInstanceOf(
+    await expect(service.deleteAccount(uuidOf(7), false, OWNER)).rejects.toBeInstanceOf(
       NotFoundException,
     );
 
@@ -152,40 +153,35 @@ describe('AccountDeletionService', () => {
       password: null,
       deletedAt: new Date(),
     });
-    await expect(service.deleteAccount(uuidOf(7), false, { by: 'self' })).rejects.toBeInstanceOf(
+    await expect(service.deleteAccount(uuidOf(7), false, OWNER)).rejects.toBeInstanceOf(
       NotFoundException,
     );
   });
 
-  it('asks a password account for its password, and refuses a wrong one', async () => {
-    prisma.user.findUnique.mockResolvedValue({ id: uuidOf(7), password: 'hash', deletedAt: null });
-    (bcrypt.compare as jest.Mock).mockResolvedValue(false);
+  it('asks the owner to show they are still there, and touches nothing when they do not', async () => {
+    const account = { id: uuidOf(7), password: 'hash', deletedAt: null };
+    prisma.user.findUnique.mockResolvedValue(account);
+    recentAuthentication.requireOrPassword.mockRejectedValue(new UnauthorizedException());
 
-    await expect(service.deleteAccount(uuidOf(7), false, { by: 'self' })).rejects.toBeInstanceOf(
+    const requester = { ...OWNER, password: 'wrong' };
+    await expect(service.deleteAccount(uuidOf(7), true, requester)).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
-    await expect(
-      service.deleteAccount(uuidOf(7), false, { by: 'self', password: 'wrong' }),
-    ).rejects.toBeInstanceOf(UnauthorizedException);
-    expect(prisma.user.update).not.toHaveBeenCalled();
 
-    (bcrypt.compare as jest.Mock).mockResolvedValue(true);
-    await expect(
-      service.deleteAccount(uuidOf(7), false, { by: 'self', password: 'right' }),
-    ).resolves.toBeUndefined();
+    expect(recentAuthentication.requireOrPassword).toHaveBeenCalledWith(account, requester, prisma);
+    expect(prisma.project.findMany).not.toHaveBeenCalled();
+    expect(prisma.user.update).not.toHaveBeenCalled();
   });
 
-  it('lets an administrator delete a password account without its password', async () => {
-    prisma.user.findUnique.mockResolvedValue({ id: uuidOf(7), password: 'hash', deletedAt: null });
-
+  it('asks nothing of an administrator', async () => {
     await expect(service.deleteAccount(uuidOf(7), false, { by: 'admin' })).resolves.toBeUndefined();
-    expect(bcrypt.compare).not.toHaveBeenCalled();
+    expect(recentAuthentication.requireOrPassword).not.toHaveBeenCalled();
   });
 
   it('removes drafts and withheld games, keeping published games by default', async () => {
     prisma.project.findMany.mockResolvedValue([{ id: uuidOf(1) }, { id: uuidOf(2) }]);
 
-    await service.deleteAccount(uuidOf(7), false, { by: 'self' });
+    await service.deleteAccount(uuidOf(7), false, OWNER);
 
     expect(prisma.project.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -200,7 +196,7 @@ describe('AccountDeletionService', () => {
   it('removes published games too when asked', async () => {
     prisma.project.findMany.mockResolvedValue([{ id: uuidOf(3) }]);
 
-    await service.deleteAccount(uuidOf(7), true, { by: 'self' });
+    await service.deleteAccount(uuidOf(7), true, OWNER);
 
     expect(prisma.project.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { userId: uuidOf(7) } }),
@@ -209,7 +205,7 @@ describe('AccountDeletionService', () => {
   });
 
   it('purges tokens, friends, notifications, ends hosted sessions and anonymises', async () => {
-    await service.deleteAccount(uuidOf(7), false, { by: 'self' });
+    await service.deleteAccount(uuidOf(7), false, OWNER);
 
     expect(prisma.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: uuidOf(7) } });
     expect(prisma.emailToken.deleteMany).toHaveBeenCalledWith({ where: { userId: uuidOf(7) } });
@@ -258,7 +254,7 @@ describe('AccountDeletionService', () => {
       { users: [{ id: uuidOf(7) }, { id: uuidOf(4) }] },
     ]);
 
-    await service.deleteAccount(uuidOf(7), false, { by: 'self' });
+    await service.deleteAccount(uuidOf(7), false, OWNER);
 
     expect(eventEmitter.emit.mock.calls).toEqual([
       [FRIENDSHIP_CHANGED, new FriendshipChangedEvent(uuidOf(7), uuidOf(3))],
@@ -269,7 +265,7 @@ describe('AccountDeletionService', () => {
   });
 
   it('erases analytics in the transaction that marks the account deleted, before marking it', async () => {
-    await service.deleteAccount(uuidOf(7), false, { by: 'self' });
+    await service.deleteAccount(uuidOf(7), false, OWNER);
 
     expect(analyticsErasure.eraseWithin).toHaveBeenCalledWith(prisma, uuidOf(7));
     expect(analyticsErasure.eraseWithin.mock.invocationCallOrder[0]).toBeLessThan(
@@ -280,7 +276,7 @@ describe('AccountDeletionService', () => {
   it('deletes profile assets and tolerates S3 failures', async () => {
     s3Service.deleteFile.mockRejectedValueOnce(new Error('nope'));
 
-    await expect(service.deleteAccount(uuidOf(7), false, { by: 'self' })).resolves.toBeUndefined();
+    await expect(service.deleteAccount(uuidOf(7), false, OWNER)).resolves.toBeUndefined();
 
     expect(s3Service.deleteFile).toHaveBeenCalledWith({ key: `users/${uuidOf(7)}/profile` });
     expect(s3Service.deleteFile).toHaveBeenCalledWith({ key: `users/${uuidOf(7)}/background` });
@@ -295,7 +291,7 @@ describe('AccountDeletionService', () => {
       key.includes(`/${uuidOf(4)}/`) ? Promise.reject(new Error('denied')) : Promise.resolve(),
     );
 
-    await service.deleteAccount(uuidOf(7), false, { by: 'self' });
+    await service.deleteAccount(uuidOf(7), false, OWNER);
 
     expect(s3Service.deleteFile).toHaveBeenCalledWith({
       key: `reports/${uuidOf(4)}/screenshot.png`,

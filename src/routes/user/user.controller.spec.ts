@@ -337,8 +337,9 @@ describe('UserController', () => {
       accountDeletion.deleteAccount.mockResolvedValue(undefined);
       const res = { clearCookie: jest.fn() } as any;
 
+      const sessionId = uuidOf(9);
       await controller.deleteMe(
-        { user: { id: uuidOf(7) } } as any,
+        { user: { id: uuidOf(7) }, authInfo: { sessionId } } as any,
         { confirmation: 'DELETE', removePublishedGames: true },
         res,
       );
@@ -346,6 +347,7 @@ describe('UserController', () => {
       expect(accountDeletion.deleteAccount).toHaveBeenCalledWith(uuidOf(7), true, {
         by: 'self',
         password: undefined,
+        sessionId,
       });
       expect(res.clearCookie).toHaveBeenCalledWith(
         'refresh_token',
@@ -358,7 +360,11 @@ describe('UserController', () => {
       const res = { clearCookie: jest.fn() } as any;
 
       await expect(
-        controller.deleteMe({ user: { id: uuidOf(7) } } as any, { confirmation: 'DELETE' }, res),
+        controller.deleteMe(
+          { user: { id: uuidOf(7) }, authInfo: {} } as any,
+          { confirmation: 'DELETE' },
+          res,
+        ),
       ).rejects.toThrow('boom');
       expect(res.clearCookie).not.toHaveBeenCalled();
     });

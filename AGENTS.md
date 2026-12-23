@@ -239,6 +239,25 @@ don't re-implement.
   `test/sign-in/held-account.spec.ts` puts requests in the orders this is for.
 - `test/sign-in/` plays every branch over HTTP on a real Postgres, as the twin runs do.
 
+**Who is there now** (`src/auth/access/recent-authentication.ts`): a session outlives the person at
+the keyboard, so a sensitive change asks who they are again.
+
+- `RefreshToken.authenticatedAt` is when the holder of a session last proved who they are, by a
+  password, a provider or a mailed link. A renewal carries it over. A session that does not say
+  counts as too old.
+- An access token names its session (`sid`, the id of the refresh token, which a renewal keeps), and
+  the session has to be open still: a token outlives by up to an hour the reset, the sign-out or the
+  password change that ended it, and may read meanwhile, never make a sensitive change. A password
+  change therefore answers the token of the new session it opens. A refresh token works once: a
+  renewal matches the token as well as the id.
+- Past fifteen minutes the change answers 403 `REAUTHENTICATION_REQUIRED` with what the account can
+  prove itself with (`signInMethodsOf`). Never a 401, which a client reads as a session to renew.
+  Every answer with an access token says how long is left (`recent_for`).
+- `POST /auth/reauthenticate` takes the proof and answers a new session. The evidence has to open
+  the account signed in to: what opens another one is refused (`PROOF_REFUSED`), never followed.
+- A request to change the password or delete the account may carry the current password instead
+  (`requireOrPassword`). A wrong one is refused however recent the session is.
+
 **WebSocket servers:** three `WebRTCServer`s run next to the HTTP API, each on its own port
 (sequential from `BACKEND_WEBRTC_PORT_BASE`, default 10000) and with a stable public name
 (`WEBRTC_SERVER_NAMES`): `collab` (Yjs collaboration, `WorkSessionService`), `game` (multiplayer

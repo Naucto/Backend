@@ -5,6 +5,7 @@ import { PassportModule } from '@nestjs/passport';
 import { getEnv, getOptionalEnv } from '../config/env';
 import { MailModule } from '../mail/mail.module';
 import { UserModule } from '../routes/user/user.module';
+import { RecentAuthenticationModule } from './access/recent-authentication.module';
 import { AccountMailService } from './account-mail.service';
 import { AssistantTokens } from './assistant/assistant-tokens';
 import { AuthController } from './auth.controller';
@@ -21,6 +22,7 @@ import { JwtStrategy } from './strategies/jwt.strategy';
   imports: [
     UserModule,
     MailModule,
+    RecentAuthenticationModule,
     PassportModule.register({}),
     JwtModule.registerAsync({
       useFactory: () => {

@@ -71,8 +71,20 @@ describe('JwtStrategy', () => {
       scope: STAFF_SCOPE,
     });
 
-    expect(site).toEqual({ staff: false });
-    expect(staff).toEqual({ staff: true });
+    expect(site).toMatchObject({ staff: false });
+    expect(staff).toMatchObject({ staff: true });
+  });
+
+  it('names the session it was issued for, and none for a token that does not', async () => {
+    userService.findOne.mockResolvedValue({ id: uuidOf(1), deletedAt: null });
+    const sessionOf = async (sid?: string): Promise<string | undefined> => {
+      const payload = { sub: uuidOf(1), email: 'a@b.c', ...(sid === undefined ? {} : { sid }) };
+      return (await strategy.validate(payload))[1].sessionId;
+    };
+
+    await expect(sessionOf(uuidOf(9))).resolves.toBe(uuidOf(9));
+    await expect(sessionOf()).resolves.toBeUndefined();
+    await expect(sessionOf('not-an-id')).resolves.toBeUndefined();
   });
 
   it('answers 401, not 404, when the token outlives its account', async () => {

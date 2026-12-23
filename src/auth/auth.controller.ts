@@ -28,11 +28,20 @@ import {
 } from '../common/validation/error-response.dto';
 import { CreateUserDto } from '../routes/user/dto/create-user.dto';
 import { AllowedWhileSuspended, Public, RequiresAuth } from './access/access.decorators';
-import { AuthService } from './auth.service';
+import { AuthService, Proof } from './auth.service';
 import { RequestWithUser } from './auth.types';
 import { REFRESH_COOKIE_NAME, refreshCookieOptions } from './auth.utils';
-import { AuthErrorResponseDto, UnconfirmedSignInDto } from './dto/auth-error-response.dto';
-import { AccessTokenResponseDto, AuthResponseDto } from './dto/auth-response.dto';
+import {
+  AuthErrorResponseDto,
+  ProofRefusedDto,
+  REAUTHENTICATION_REQUIRED_RESPONSE,
+  UnconfirmedSignInDto,
+} from './dto/auth-error-response.dto';
+import {
+  AccessTokenResponseDto,
+  AuthResponseDto,
+  PasswordChangedDto,
+} from './dto/auth-response.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import {
   EmailAddressDto,
@@ -42,6 +51,7 @@ import {
 } from './dto/email-flows.dto';
 import { GithubLoginDto, GoogleCodeDto, LoginDto, MicrosoftLoginDto } from './dto/login.dto';
 import { PasswordPolicyDto } from './dto/password-policy.dto';
+import { ProofDto, ReauthenticateDto } from './dto/proof.dto';
 import { PASSWORD_POLICY } from './password-policy';
 import { decryptRefreshToken, encryptRefreshToken } from './refresh-cookie.crypto';
 
@@ -57,6 +67,20 @@ const TOO_MANY_REQUESTS_RESPONSE = {
   status: HttpStatus.TOO_MANY_REQUESTS,
   description: 'Too many requests',
 };
+
+/** Validation lets exactly one of the fields through. */
+function proofOf({ password, google, github, microsoft }: ProofDto): Proof {
+  if (google) {
+    return { provider: 'google', credential: google };
+  }
+  if (github) {
+    return { provider: 'github', credential: github.code };
+  }
+  if (microsoft) {
+    return { provider: 'microsoft', credential: microsoft.token };
+  }
+  return { password: password ?? '' };
+}
 
 @ApiTags('auth')
 @ApiExtraModels(AuthErrorResponseDto, ValidationErrorResponseDto)
@@ -74,7 +98,7 @@ export class AuthController {
   /** Hands a freshly minted pair out: the refresh token as a cookie, the access token in the body. */
   private issue(res: Response, pair: AuthResponseDto): AccessTokenResponseDto {
     this.setRefreshCookie(res, pair.refresh_token);
-    return { access_token: pair.access_token };
+    return { access_token: pair.access_token, recent_for: pair.recent_for };
   }
 
   @Public()
@@ -240,10 +264,7 @@ export class AuthController {
   ): Promise<AccessTokenResponseDto> {
     return this.issue(
       res,
-      await this.authService.loginWithProvider('google', {
-        code: dto.code,
-        codeVerifier: dto.codeVerifier,
-      }),
+      await this.authService.loginWithProvider({ provider: 'google', credential: dto }),
     );
   }
 
@@ -264,7 +285,13 @@ export class AuthController {
     @Body() githubLoginDto: GithubLoginDto,
     @Res({ passthrough: true }) res: Response,
   ): Promise<AccessTokenResponseDto> {
-    return this.issue(res, await this.authService.loginWithProvider('github', githubLoginDto.code));
+    return this.issue(
+      res,
+      await this.authService.loginWithProvider({
+        provider: 'github',
+        credential: githubLoginDto.code,
+      }),
+    );
   }
 
   @Public()
@@ -289,7 +316,10 @@ export class AuthController {
   ): Promise<AccessTokenResponseDto> {
     return this.issue(
       res,
-      await this.authService.loginWithProvider('microsoft', microsoftLoginDto.token),
+      await this.authService.loginWithProvider({
+        provider: 'microsoft',
+        credential: microsoftLoginDto.token,
+      }),
     );
   }
 
@@ -324,33 +354,59 @@ export class AuthController {
     return this.issue(res, await this.authService.refreshToken(refresh_token));
   }
 
+  @Post('reauthenticate')
+  @AllowedWhileSuspended()
+  @RequiresAuth()
+  @UseGuards(ThrottlerGuard)
+  @Throttle(THROTTLE_SETTINGS)
+  @ApiResponse(TOO_MANY_REQUESTS_RESPONSE)
+  @ApiOperation({
+    summary: 'Prove that the account signed in to is yours, for a change that asks for it',
+    description:
+      'Takes the password, or a sign-in through a provider this account is linked to. The access token it answers allows those changes for `recent_for` seconds.',
+  })
+  @ApiBody({ type: ReauthenticateDto })
+  @ApiResponse({ status: 201, description: 'Proven', type: AccessTokenResponseDto })
+  @ApiResponse({
+    status: 403,
+    description: 'Wrong password, or an outside account of somebody else (code PROOF_REFUSED)',
+    type: ProofRefusedDto,
+  })
+  async reauthenticate(
+    @Body() dto: ReauthenticateDto,
+    @Req() req: RequestWithUser,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<AccessTokenResponseDto> {
+    return this.issue(res, await this.authService.reauthenticate(req.user.id, proofOf(dto.proof)));
+  }
+
   @Patch('password')
   @AllowedWhileSuspended()
   @RequiresAuth()
   @ApiOperation({
-    summary: 'Change password, OAuth users can set one without providing a current password',
+    summary: 'Change the password, or set one on an account that has none',
+    description:
+      'Asks for a recent authentication, or for the current password in its place. Ends every session, and opens the one it answers.',
   })
   @ApiBody({ type: ChangePasswordDto })
-  @ApiResponse({ status: 200, description: 'Password updated successfully' })
   @ApiResponse({
-    status: 400,
-    description: 'Current password required for non-OAuth accounts',
+    status: 200,
+    description: 'Password changed; the access token it was asked with names a session that ended',
+    type: PasswordChangedDto,
   })
   @ApiResponse({ status: 401, description: 'Current password incorrect' })
+  @ApiResponse(REAUTHENTICATION_REQUIRED_RESPONSE)
   async changePassword(
     @Body() dto: ChangePasswordDto,
     @Req() req: RequestWithUser,
     @Res({ passthrough: true }) res: Response,
-  ): Promise<{ success: boolean }> {
-    const { refresh_token } = await this.authService.changePassword(
-      req.user.id,
-      dto.newPassword,
-      dto.currentPassword,
-    );
+  ): Promise<PasswordChangedDto> {
+    const pair = await this.authService.changePassword(req.user.id, dto.newPassword, {
+      password: dto.currentPassword,
+      sessionId: req.authInfo.sessionId,
+    });
 
-    this.setRefreshCookie(res, refresh_token);
-
-    return { success: true };
+    return { success: true, ...this.issue(res, pair) };
   }
 
   /**

@@ -1,16 +1,21 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { Prisma, User } from '@prisma/client';
+import * as bcrypt from 'bcryptjs';
 import { isEmail } from 'class-validator';
 import { randomUUID } from 'crypto';
 
 import { normalizeEmail } from '../common/email-address';
 import { UserService } from '../routes/user/user.service';
+import { proofRefused } from './auth.error';
 import { OutsideAccount } from './auth.types';
 import { HANDLE_FORBIDDEN_RUN, HANDLE_MAX, HANDLE_MIN } from './handle-policy';
 import { holdAccount } from './hold-account';
 
 /** Random characters appended, after an underscore, to a minted handle someone already holds. */
 const HANDLE_SUFFIX_RANDOM_LENGTH = 5;
+
+/** What somebody showed to say an account is theirs, once a provider has answered for its part. */
+export type Evidence = { password: string } | OutsideAccount;
 
 const keyOf = ({
   provider,
@@ -124,6 +129,50 @@ export class LinkedAccountsService {
     }
     await this.link(account.id, outside, tx);
 
+    return account;
+  }
+
+  /**
+   * Whether it opens the account. An outside account linked to nobody does when signing in with it
+   * would link it to this account by itself, and is then linked the same way.
+   */
+  private async opens(
+    evidence: Evidence,
+    account: User,
+    tx: Prisma.TransactionClient,
+  ): Promise<boolean> {
+    if ('password' in evidence) {
+      return account.password !== null && bcrypt.compare(evidence.password, account.password);
+    }
+    const link = await tx.linkedAccount.findUnique({
+      where: { provider_subject: keyOf(evidence) },
+      select: { userId: true },
+    });
+    if (link) {
+      return link.userId === account.id;
+    }
+    if (
+      !evidence.vouched ||
+      account.emailVerifiedAt === null ||
+      evidence.email === null ||
+      normalizeEmail(evidence.email) !== account.email
+    ) {
+      return false;
+    }
+    await this.link(account.id, evidence, tx);
+    return true;
+  }
+
+  /**
+   * The account, held until the transaction ends, once the evidence shows that it is theirs. Never
+   * another one: what opens somebody else's account proves nothing here. May lose a race for the
+   * link, as `accountFor` does.
+   */
+  async prove(userId: string, evidence: Evidence, tx: Prisma.TransactionClient): Promise<User> {
+    const account = await holdAccount({ id: userId }, tx);
+    if (!account || !(await this.opens(evidence, account, tx))) {
+      throw proofRefused();
+    }
     return account;
   }
 }

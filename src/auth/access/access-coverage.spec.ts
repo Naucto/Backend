@@ -9,6 +9,7 @@ const KEPT_WHILE_SUSPENDED = [
   'AnalyticsIngestController.link',
   'AuthController.changePassword',
   'AuthController.logout',
+  'AuthController.reauthenticate',
   'MultiplayerController.leave',
   'NotificationsController.markAllAsRead',
   'NotificationsController.markAsRead',

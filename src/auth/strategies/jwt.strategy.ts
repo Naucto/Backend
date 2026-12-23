@@ -36,6 +36,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     const account = await accountOf(this.userService, payload.sub);
 
-    return [account, { staff: payload.scope === STAFF_SCOPE }];
+    return [
+      account,
+      {
+        staff: payload.scope === STAFF_SCOPE,
+        sessionId: isUUID(payload.sid) ? payload.sid : undefined,
+      },
+    ];
   }
 }

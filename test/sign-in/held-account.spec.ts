@@ -183,6 +183,72 @@ describeWithDatabase('an account that changes while somebody signs in to it', ()
       await expect(app().prisma.refreshToken.count()).resolves.toBe(0);
     });
 
+    describe('while a renewal gives its row another token', () => {
+      const RENEWAL = [
+        `SELECT 1 FROM "User" WHERE id = $1 FOR UPDATE`,
+        `UPDATE "RefreshToken" SET token = 'renewed' WHERE "userId" = $1`,
+      ];
+      const tokens = async (): Promise<string[]> =>
+        (await app().prisma.refreshToken.findMany()).map((row) => row.token);
+
+      it('does not renew it again with the token that is spent', async () => {
+        const user = await account();
+        const { cookie } = await open();
+
+        const response = await askedDuring(RENEWAL, user, () =>
+          http().post('/auth/refresh').set('Cookie', cookie),
+        );
+
+        expect(response.status).toBe(401);
+        await expect(tokens()).resolves.toEqual(['renewed']);
+      });
+
+      it('ends the renewed one with a password change', async () => {
+        const user = await account();
+        const { bearer } = await open();
+
+        const response = await askedDuring(RENEWAL, user, () =>
+          http()
+            .patch('/auth/password')
+            .set('Authorization', bearer)
+            .send({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD }),
+        );
+
+        expect(response.status).toBe(200);
+        await expect(tokens()).resolves.toEqual([expect.not.stringMatching('renewed')]);
+      });
+
+      it('leaves the token of before nothing once a password change took its place', async () => {
+        const user = await account();
+        const { cookie } = await open();
+
+        const response = await askedDuring(
+          [
+            `SELECT 1 FROM "User" WHERE id = $1 FOR UPDATE`,
+            `DELETE FROM "RefreshToken" WHERE "userId" = $1`,
+            `INSERT INTO "RefreshToken" ("userId", token, "expiresAt") VALUES ($1, 'changed', now() + interval '7 days')`,
+          ],
+          user,
+          () => http().post('/auth/refresh').set('Cookie', cookie),
+        );
+
+        expect(response.status).toBe(401);
+        await expect(tokens()).resolves.toEqual(['changed']);
+      });
+
+      it('answers one of two given at the same moment', async () => {
+        await account();
+        const { cookie } = await open();
+
+        const responses = await Promise.all(
+          [1, 2].map(() => http().post('/auth/refresh').set('Cookie', cookie)),
+        );
+
+        expect(responses.map((response) => response.status).sort()).toEqual([201, 401]);
+        await expect(tokens()).resolves.toHaveLength(1);
+      });
+    });
+
     it('does not let the password a reset was replacing choose the next one', async () => {
       const user = await account();
       const { bearer } = await open();
@@ -195,6 +261,23 @@ describeWithDatabase('an account that changes while somebody signs in to it', ()
       );
 
       expect(response.status).toBe(401);
+      await expect(
+        app().prisma.user.findUniqueOrThrow({ where: { id: user.id } }),
+      ).resolves.toMatchObject({ password: 'reset' });
+    });
+
+    it('does not let it change the password without the current one, on its way out', async () => {
+      const user = await account();
+      const { bearer } = await open();
+
+      const response = await askedDuring(RESET, user, () =>
+        http()
+          .patch('/auth/password')
+          .set('Authorization', bearer)
+          .send({ newPassword: NEW_PASSWORD }),
+      );
+
+      expect(response.status).toBe(403);
       await expect(
         app().prisma.user.findUniqueOrThrow({ where: { id: user.id } }),
       ).resolves.toMatchObject({ password: 'reset' });
