@@ -6,7 +6,13 @@ import { AccountMailService } from './account-mail.service';
 import { EmailTokenService } from './email-token.service';
 
 describe('AccountMailService', () => {
-  const user = { id: uuidOf(3), email: 'ada@example.com', username: 'ada', nickname: null };
+  const user = {
+    id: uuidOf(3),
+    email: 'ada@example.com',
+    username: 'ada',
+    nickname: null,
+    password: 'hash',
+  };
   const rendered = { subject: 'subject', html: '<p>html</p>', text: 'text' };
 
   let tokens: { issue: jest.Mock };
@@ -56,6 +62,20 @@ describe('AccountMailService', () => {
       expect(mail.sendInBackground).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    ['hash', true],
+    [null, false],
+  ])('should tell whether there is a password to reset (%p)', async (password, hasPassword) => {
+    tokens.issue.mockResolvedValue('the-token');
+
+    await service.sendPasswordReset({ ...user, password });
+
+    expect(renderer.resetPassword).toHaveBeenCalledWith(
+      'en',
+      expect.objectContaining({ hasPassword }),
+    );
+  });
 
   it('should name the outside account the address was signed up with, which confirming lets in', async () => {
     tokens.issue.mockResolvedValue('the-token');

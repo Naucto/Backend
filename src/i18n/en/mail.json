@@ -26,6 +26,16 @@
     "expiry": "This link works once and expires in {minutes} minutes. Every device signed in to your account is signed out when the password changes.",
     "ignore": "If you didn’t ask for this, you can ignore this email: your password stays as it is."
   },
+  "setPassword": {
+    "subject": "Set a password",
+    "preheader": "Choose a password for your Naucto account.",
+    "tag": "Security",
+    "heading": "Set a password",
+    "intro": "Hi {name}, someone asked to set a password for your account, which has none yet. Choose one with the button below.",
+    "action": "Choose a password",
+    "expiry": "This link works once and expires in {minutes} minutes. Every device signed in to your account is signed out when the password is set.",
+    "ignore": "If you didn’t ask for this, you can ignore this email: nothing changes on your account."
+  },
   "linkedAccount": {
     "tag": "Security",
     "linked": "{provider} was linked to your account",
