@@ -3,9 +3,11 @@ import {
   ApiBearerAuth,
   ApiExtension,
   ApiForbiddenResponse,
+  ApiResponse,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 
+import { REAUTHENTICATION_REQUIRED_RESPONSE } from '../dto/auth-error-response.dto';
 import { RoleName, USER } from './roles';
 
 export const ACCESS_KEY = 'access';
@@ -32,6 +34,20 @@ export const ALLOWED_WHILE_SUSPENDED_KEY = 'allowedWhileSuspended';
  */
 export const AllowedWhileSuspended = (): MethodDecorator =>
   SetMetadata(ALLOWED_WHILE_SUSPENDED_KEY, true);
+
+export const REQUIRES_RECENT_AUTH_KEY = 'requiresRecentAuth';
+
+/**
+ * For a write that would hurt in the hands of whoever finds a session left open: refused once the
+ * person last proved who they are too long ago, with the code REAUTHENTICATION_REQUIRED. Beside
+ * `@RequiresAuth()`. Where only part of a route is sensitive, its service asks
+ * `RecentAuthentication` itself.
+ */
+export const RequiresRecentAuth = (): MethodDecorator =>
+  applyDecorators(
+    SetMetadata(REQUIRES_RECENT_AUTH_KEY, true),
+    ApiResponse(REAUTHENTICATION_REQUIRED_RESPONSE),
+  );
 
 /** The 401 a staff route answers a token that did not come from the staff sign-in. */
 export const STAFF_SESSION_REQUIRED = 'STAFF_SESSION_REQUIRED';

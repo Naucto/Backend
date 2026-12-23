@@ -7,6 +7,7 @@ import type {
   ProofRefusedDto,
   UnconfirmedSignInDto,
 } from './dto/auth-error-response.dto';
+import type { LastSignInMethodDto, LinkedElsewhereDto } from './dto/linked-account.dto';
 
 /** Raised when a lifetime does not read as a time span such as `15m` or `7d`. */
 export class BadTimeSpanError extends Error {
@@ -79,6 +80,22 @@ export function pendingLinkExpired(): CodedException {
     HttpStatus.GONE,
     'PENDING_LINK_EXPIRED' satisfies PendingLinkExpiredDto['code'],
     'This took too long, sign in again',
+  );
+}
+
+export function linkedElsewhere(): CodedException {
+  return new CodedException(
+    HttpStatus.CONFLICT,
+    'LINKED_ELSEWHERE' satisfies LinkedElsewhereDto['code'],
+    'This account is already linked to another Naucto account',
+  );
+}
+
+export function lastSignInMethod(): CodedException {
+  return new CodedException(
+    HttpStatus.CONFLICT,
+    'LAST_SIGN_IN_METHOD' satisfies LastSignInMethodDto['code'],
+    'This is the only way to sign in to your account',
   );
 }
 

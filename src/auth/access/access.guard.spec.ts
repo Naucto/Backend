@@ -16,6 +16,7 @@ import request from 'supertest';
 
 import { withEnv } from '../../../test/env';
 import { uuidOf } from '../../../test/uuid';
+import { PrismaService } from '../../prisma/prisma.service';
 import { UserService } from '../../routes/user/user.service';
 import { AssistantTokens } from '../assistant/assistant-tokens';
 import { STAFF_SCOPE } from '../auth.types';
@@ -25,11 +26,13 @@ import {
   Public,
   RequiresAssistant,
   RequiresAuth,
+  RequiresRecentAuth,
   RequiresRole,
   RequiresStaffSession,
   STAFF_SESSION_REQUIRED,
 } from './access.decorators';
 import { AccessGuard } from './access.guard';
+import { RecentAuthentication } from './recent-authentication';
 import { ADMIN, MODERATOR, RoleName, USER, VIEWER } from './roles';
 import { ACCOUNT_SUSPENDED } from './suspension';
 
@@ -93,6 +96,10 @@ class ProbeController {
   @Post('leave')
   leave(): void {}
 
+  @RequiresRecentAuth()
+  @Post('sensitive')
+  sensitive(): void {}
+
   @Public()
   @Post('public-write')
   publicWrite(): void {}
@@ -135,6 +142,8 @@ class BareController {
 }
 
 describe('AccessGuard', () => {
+  /** What the session a token names is found to be. */
+  let session: { authenticatedAt: Date | null } | null = null;
   let app: INestApplication;
   const userService = {
     findOne: jest.fn(async (id: string) => {
@@ -166,6 +175,14 @@ describe('AccessGuard', () => {
       providers: [
         JwtStrategy,
         { provide: UserService, useValue: userService },
+        RecentAuthentication,
+        {
+          provide: PrismaService,
+          useValue: {
+            refreshToken: { findFirst: async () => session },
+            user: { findUniqueOrThrow: async () => ({ password: 'hash', linkedAccounts: [] }) },
+          },
+        },
         { provide: APP_GUARD, useClass: AccessGuard },
         {
           provide: AssistantTokens,
@@ -243,6 +260,51 @@ describe('AccessGuard', () => {
         .set('Authorization', tokenFor(DELETED_USER));
 
       expect(response.status).toBe(HttpStatus.UNAUTHORIZED);
+    });
+  });
+
+  describe('a route requiring a recent authentication', () => {
+    const change = async (userId: string): Promise<request.Response> => {
+      const token = new JwtService({ secret: SECRET }).sign({
+        sub: userId,
+        email: 'someone@example.com',
+        sid: uuidOf(99),
+      });
+      return request(app.getHttpServer())
+        .post('/probe/sensitive')
+        .set('Authorization', `Bearer ${token}`);
+    };
+    const minutesAgo = (minutes: number): Date => new Date(Date.now() - minutes * 60_000);
+
+    it('lets through whoever proved who they are less than fifteen minutes ago', async () => {
+      session = { authenticatedAt: minutesAgo(14) };
+
+      expect((await change(PLAIN_USER)).status).toBe(HttpStatus.CREATED);
+    });
+
+    it.each([
+      ['whoever did longer ago', () => ({ authenticatedAt: minutesAgo(16) })],
+      ['a session that ended', () => null],
+    ])('asks again of %s, without a 401', async (_case, found) => {
+      session = found();
+
+      const response = await change(PLAIN_USER);
+
+      expect(response.status).toBe(HttpStatus.FORBIDDEN);
+      expect(response.body).toMatchObject({
+        code: 'REAUTHENTICATION_REQUIRED',
+        methods: ['password'],
+      });
+    });
+
+    it('refuses a suspended account for being suspended, not for being away', async () => {
+      session = null;
+
+      expect((await change(SUSPENDED_USER)).body).toMatchObject({ code: ACCOUNT_SUSPENDED });
+    });
+
+    it('refuses an anonymous caller', async () => {
+      await request(app.getHttpServer()).post('/probe/sensitive').expect(HttpStatus.UNAUTHORIZED);
     });
   });
 

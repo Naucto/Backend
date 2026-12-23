@@ -38,6 +38,9 @@ export type I18nTranslations = {
             "linked": string;
             "linkedIntro": string;
             "linkedNotYou": string;
+            "unlinked": string;
+            "unlinkedIntro": string;
+            "unlinkedNotYou": string;
             "action": string;
         };
         "notification": {

@@ -23,6 +23,7 @@ const DOES_NOT_ASK: Record<string, string[]> = {
       'AnalyticsSamplerService.sample',
       'AuthService.resetPassword',
       'BlocksService.block',
+      'LinkedAccountsService.listOf',
       'LinkedAccountsService.mintHandle',
       'NotificationsController.sendTestNotification',
       'NotificationsService.isActiveUser',

@@ -6,6 +6,7 @@ import { renderLayout } from './layout';
 const DATE_LOCALES: Record<MailLocale, string> = { en: 'en-GB' };
 
 export interface LinkedAccountParams {
+  change: 'linked' | 'unlinked';
   name: string;
   provider: string;
   /** The address or the login of the outside account. */
@@ -16,7 +17,7 @@ export interface LinkedAccountParams {
 
 export function renderLinkedAccount(
   translator: MailTranslator,
-  { name, provider, label, at, settingsUrl }: LinkedAccountParams,
+  { change, name, provider, label, at, settingsUrl }: LinkedAccountParams,
 ): RenderedMail {
   const { locale, t } = translator;
   const date = new Intl.DateTimeFormat(DATE_LOCALES[locale], {
@@ -24,14 +25,14 @@ export function renderLinkedAccount(
     timeStyle: 'short',
     timeZone: 'UTC',
   }).format(at);
-  const intro = t('linkedAccount.linkedIntro', { name, label, date });
+  const intro = t(`linkedAccount.${change}Intro`, { name, label, date });
 
   return renderLayout(translator, {
-    subject: t('linkedAccount.linked', { provider }),
+    subject: t(`linkedAccount.${change}`, { provider }),
     preheader: intro,
     tag: t('linkedAccount.tag'),
-    heading: t('linkedAccount.linked', { provider }),
-    paragraphs: [intro, t('linkedAccount.linkedNotYou')],
+    heading: t(`linkedAccount.${change}`, { provider }),
+    paragraphs: [intro, t(`linkedAccount.${change}NotYou`)],
     action: { label: t('linkedAccount.action'), url: settingsUrl, backup: false },
     notes: [],
   });

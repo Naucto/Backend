@@ -1,15 +1,24 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { LinkedAccount, Prisma, User } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { isEmail } from 'class-validator';
 import { randomBytes, randomUUID } from 'crypto';
 
 import { normalizeEmail } from '../common/email-address';
+import { PrismaService } from '../prisma/prisma.service';
 import { UserService } from '../routes/user/user.service';
 import { accountSuspended, currentSuspension } from './access/suspension';
+import { AccountMailService } from './account-mail.service';
 import { hashToken } from './assistant/assistant-tokens';
-import { LinkOffer, pendingLinkExpired, proofRefused } from './auth.error';
+import {
+  lastSignInMethod,
+  linkedElsewhere,
+  LinkOffer,
+  pendingLinkExpired,
+  proofRefused,
+} from './auth.error';
 import { OutsideAccount } from './auth.types';
+import { LinkedAccountDto, SignInMethodsDto } from './dto/linked-account.dto';
 import { HANDLE_FORBIDDEN_RUN, HANDLE_MAX, HANDLE_MIN } from './handle-policy';
 import { holdAccount } from './hold-account';
 import { signInMethodsOf } from './sign-in-methods';
@@ -32,6 +41,33 @@ export interface CompletedLink {
   link: LinkedAccount | null;
 }
 
+/** An outside account linked on request; `made` is false when it already was. */
+export interface AddedLink {
+  link: LinkedAccount;
+  made: boolean;
+}
+
+export const toLinkedAccountDto = ({
+  id,
+  provider,
+  label,
+  createdAt,
+}: LinkedAccount): LinkedAccountDto => ({ id, provider, label, createdAt });
+
+/** The last way in is not taken away: nothing would open the account again but a mailed reset. */
+const canUnlinkFrom = (account: { password: string | null }, links: LinkedAccount[]): boolean =>
+  account.password !== null || links.length > 1;
+
+/**
+ * Whether the outside account links to this one without anybody asking: its provider vouches for
+ * the address they share, and the person never unlinked anything.
+ */
+const linksByItself = (outside: OutsideAccount, account: User): boolean =>
+  outside.vouched &&
+  account.linksByAddress &&
+  outside.email !== null &&
+  normalizeEmail(outside.email) === account.email;
+
 const PENDING_LINK_LIFETIME_MS = 10 * 60 * 1000;
 const PENDING_LINK_BYTES = 32;
 
@@ -52,7 +88,11 @@ const keyOf = ({
  */
 @Injectable()
 export class LinkedAccountsService {
-  constructor(private readonly userService: UserService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly userService: UserService,
+    private readonly accountMail: AccountMailService,
+  ) {}
 
   private async linkedTo(
     outside: OutsideAccount,
@@ -152,8 +192,9 @@ export class LinkedAccountsService {
 
   /**
    * The account the outside one signs in to, linked to it by the time this returns, and created
-   * when there is none. An address nobody vouches for opens no account that exists: it is offered
-   * to be linked, to whoever proves the account is theirs. One whose address is still to be confirmed is returned as it is: it is the
+   * when there is none. An address nobody vouches for opens no account that exists, nor does any
+   * address once the person unlinked something: linking is offered, to whoever proves the account
+   * is theirs. One whose address is still to be confirmed is returned as it is: it is the
    * caller's to refuse. May lose a race for the link, the address or the handle to another sign-in,
    * which is a unique violation: run again, it finds what the winner wrote.
    */
@@ -180,10 +221,10 @@ export class LinkedAccountsService {
         },
         tx,
       );
-    } else if (!outside.vouched) {
-      return { offer: await this.offer(outside, account, tx) };
-    } else if (account.emailVerifiedAt === null) {
+    } else if (outside.vouched && account.emailVerifiedAt === null) {
       account = await this.claim(account, tx);
+    } else if (!linksByItself(outside, account)) {
+      return { offer: await this.offer(outside, account, tx) };
     }
     await this.link(account.id, outside, tx);
 
@@ -209,12 +250,7 @@ export class LinkedAccountsService {
     if (link) {
       return link.userId === account.id;
     }
-    if (
-      !evidence.vouched ||
-      account.emailVerifiedAt === null ||
-      evidence.email === null ||
-      normalizeEmail(evidence.email) !== account.email
-    ) {
+    if (account.emailVerifiedAt === null || !linksByItself(evidence, account)) {
       return false;
     }
     await this.link(account.id, evidence, tx);
@@ -266,5 +302,71 @@ export class LinkedAccountsService {
       throw pendingLinkExpired();
     }
     return { account, link: await this.link(account.id, pending, tx) };
+  }
+
+  /**
+   * Links the outside account to this one, held by the caller, whatever its address. One that opens
+   * another account is refused: it would stop opening it. May lose a race for the link, as
+   * `accountFor` does.
+   */
+  async add(
+    userId: string,
+    outside: OutsideAccount,
+    tx: Prisma.TransactionClient,
+  ): Promise<AddedLink> {
+    const existing = await tx.linkedAccount.findUnique({
+      where: { provider_subject: keyOf(outside) },
+    });
+    if (existing && existing.userId !== userId) {
+      throw linkedElsewhere();
+    }
+    return { link: existing ?? (await this.link(userId, outside, tx)), made: !existing };
+  }
+
+  private async linksOf(userId: string, db: Prisma.TransactionClient): Promise<LinkedAccount[]> {
+    return db.linkedAccount.findMany({
+      where: { userId },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  async listOf(userId: string): Promise<SignInMethodsDto> {
+    const [account, links] = await Promise.all([
+      this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { password: true } }),
+      this.linksOf(userId, this.prisma),
+    ]);
+    return {
+      hasPassword: account.password !== null,
+      canUnlink: canUnlinkFrom(account, links),
+      links: links.map(toLinkedAccountDto),
+    };
+  }
+
+  /**
+   * Takes the outside account its way in. The address they may share stops linking anything from
+   * then on, or the same account would be let back in at its next sign-in.
+   */
+  async unlink(userId: string, linkId: string): Promise<void> {
+    const { account, link } = await this.prisma.$transaction(async (tx) => {
+      // Held, so that of two at once the second counts what the first left.
+      const held = await holdAccount({ id: userId }, tx);
+      const links = await this.linksOf(userId, tx);
+      const found = links.find(({ id }) => id === linkId);
+      if (!held || !found) {
+        throw new NotFoundException('No such link on your account');
+      }
+      if (!canUnlinkFrom(held, links)) {
+        throw lastSignInMethod();
+      }
+      await tx.linkedAccount.delete({ where: { id: found.id } });
+      await tx.user.update({
+        where: { id: held.id },
+        data: { linksByAddress: false },
+        select: { id: true },
+      });
+      return { account: held, link: found };
+    });
+
+    this.accountMail.sendUnlinked(account, link);
   }
 }

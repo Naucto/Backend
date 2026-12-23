@@ -11,8 +11,10 @@ import {
   Access,
   ACCESS_KEY,
   ALLOWED_WHILE_SUSPENDED_KEY,
+  REQUIRES_RECENT_AUTH_KEY,
   STAFF_SESSION_REQUIRED,
 } from './access.decorators';
+import { RecentAuthentication } from './recent-authentication';
 import { ADMIN, holdsRole, VIEWER } from './roles';
 import { accountSuspended, currentSuspension, SuspensionState } from './suspension';
 
@@ -39,6 +41,7 @@ export class AccessGuard extends AuthGuard('jwt') {
     private readonly reflector: Reflector,
     private readonly userService: UserService,
     private readonly moduleRef: ModuleRef,
+    private readonly recentAuthentication: RecentAuthentication,
   ) {
     super();
   }
@@ -126,14 +129,18 @@ export class AccessGuard extends AuthGuard('jwt') {
 
     this.refuseSuspended(access, request, context);
 
-    if (access.kind === 'auth') {
-      return true;
-    }
-
     const userId = request.user?.id;
     if (userId === undefined) {
       return false;
     }
+    if (this.reflector.get<boolean | undefined>(REQUIRES_RECENT_AUTH_KEY, context.getHandler())) {
+      await this.recentAuthentication.require(userId, request.authInfo?.sessionId);
+    }
+
+    if (access.kind === 'auth') {
+      return true;
+    }
+
     const role = await this.userService.getUserRole(userId);
     if (holdsRole(role, access.role)) {
       return true;

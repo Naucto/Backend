@@ -1,14 +1,20 @@
 import { Prisma } from '@prisma/client';
 
 import { uuidOf } from '../../test/uuid';
+import { PrismaService } from '../prisma/prisma.service';
 import { UserService } from '../routes/user/user.service';
+import { AccountMailService } from './account-mail.service';
 import { HANDLE_MAX, HANDLE_MIN, HANDLE_PATTERN } from './handle-policy';
 import { LinkedAccountsService } from './linked-accounts.service';
 
 // What a sign-in decides is held against a real database, in test/sign-in/provider-sign-in.spec.ts.
 describe('LinkedAccountsService', () => {
   const createOAuthUser = jest.fn();
-  const service = new LinkedAccountsService({ createOAuthUser } as unknown as UserService);
+  const service = new LinkedAccountsService(
+    {} as PrismaService,
+    { createOAuthUser } as unknown as UserService,
+    {} as AccountMailService,
+  );
 
   const mintedFrom = async (name: string, handleTaken: boolean): Promise<string> => {
     createOAuthUser.mockReset().mockResolvedValue({ id: uuidOf(5) });

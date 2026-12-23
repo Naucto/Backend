@@ -5,6 +5,7 @@ import { frontendLink } from '../config/frontend';
 import { MailService } from '../mail/mail.service';
 import { DEFAULT_MAIL_LOCALE } from '../mail/mail.types';
 import { MailRenderer } from '../mail/mail-renderer.service';
+import { LinkedAccountParams } from '../mail/templates/linked-account.template';
 import { PrismaService } from '../prisma/prisma.service';
 import { EMAIL_TOKEN_LIFETIME_MS, EmailTokenService } from './email-token.service';
 
@@ -77,15 +78,29 @@ export class AccountMailService {
     this.mail.sendInBackground({ to: user.email, ...rendered });
   }
 
-  /** For a link somebody made by an act of their own, never for one a sign-in made by itself. */
-  sendLinked(user: Recipient, link: LinkedAccount): void {
+  private sendLinkChange(
+    user: Recipient,
+    link: LinkedAccount,
+    change: LinkedAccountParams['change'],
+    at: Date,
+  ): void {
     const rendered = this.renderer.linkedAccount(DEFAULT_MAIL_LOCALE, {
+      change,
       name: user.nickname ?? user.username,
       provider: PROVIDER_NAMES[link.provider],
       label: link.label,
-      at: link.createdAt,
+      at,
       settingsUrl: frontendLink(SETTINGS_PATH),
     });
     this.mail.sendInBackground({ to: user.email, ...rendered });
+  }
+
+  /** For a link somebody made by an act of their own, never for one a sign-in made by itself. */
+  sendLinked(user: Recipient, link: LinkedAccount): void {
+    this.sendLinkChange(user, link, 'linked', link.createdAt);
+  }
+
+  sendUnlinked(user: Recipient, link: LinkedAccount): void {
+    this.sendLinkChange(user, link, 'unlinked', new Date());
   }
 }

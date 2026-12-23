@@ -22,7 +22,8 @@ const RESET = [
 // Everything here happens in an order two requests rarely fall into, and which lets somebody in
 // when they do.
 describeWithDatabase('an account that changes while somebody signs in to it', () => {
-  const { app, http, answer, signIn, signedInAs, account, link, linksOf, mails } = useSignInWorld();
+  const { app, http, answer, signIn, signedInAs, sessionOf, account, link, linksOf, mails } =
+    useSignInWorld();
 
   /**
    * What a request answers when the statements were run before it, and commit once it waits for them.
@@ -156,6 +157,42 @@ describeWithDatabase('an account that changes while somebody signs in to it', ()
     );
     await expect(app().prisma.refreshToken.count()).resolves.toBe(0);
     expect(mails()).toEqual([]);
+  });
+
+  describe('while one of its outside accounts is unlinked', () => {
+    const UNLINKING = [
+      `UPDATE "User" SET "linksByAddress" = false WHERE id = $1`,
+      `DELETE FROM "LinkedAccount" WHERE "userId" = $1 AND subject = 'ada-outside'`,
+    ];
+
+    it('does not link it again by the address they share', async () => {
+      const user = await account();
+      await link(user, 'google', 'ada-outside');
+      answer('google', identity());
+
+      const response = await askedDuring(UNLINKING, user, through('google'));
+
+      expect(response.status).toBe(409);
+      await expect(linksOf(user.id)).resolves.toEqual([]);
+    });
+
+    it('keeps the other, the last way in', async () => {
+      const user = await account({ password: null });
+      await link(user, 'google', 'ada-outside');
+      await link(user, 'github', 'the-other');
+      const other = await app().prisma.linkedAccount.findFirstOrThrow({
+        where: { subject: 'the-other' },
+      });
+      const session = await sessionOf(user, 1);
+
+      const response = await askedDuring(UNLINKING, user, () =>
+        http().delete(`/auth/links/${other.id}`).set('Authorization', session),
+      );
+
+      expect(response.status).toBe(409);
+      expect(response.body).toMatchObject({ code: 'LAST_SIGN_IN_METHOD' });
+      await expect(linksOf(user.id)).resolves.toHaveLength(1);
+    });
   });
 
   describe('takes its rows in one order', () => {

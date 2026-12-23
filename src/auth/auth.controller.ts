@@ -28,7 +28,7 @@ import {
 } from '../common/validation/error-response.dto';
 import { CreateUserDto } from '../routes/user/dto/create-user.dto';
 import { AllowedWhileSuspended, Public, RequiresAuth } from './access/access.decorators';
-import { AuthService, Proof } from './auth.service';
+import { AuthService } from './auth.service';
 import { RequestWithUser } from './auth.types';
 import { REFRESH_COOKIE_NAME, refreshCookieOptions } from './auth.utils';
 import {
@@ -53,7 +53,7 @@ import {
 } from './dto/email-flows.dto';
 import { GithubLoginDto, GoogleCodeDto, LoginDto, MicrosoftLoginDto } from './dto/login.dto';
 import { PasswordPolicyDto } from './dto/password-policy.dto';
-import { CompletePendingLinkDto, ProofDto, ReauthenticateDto } from './dto/proof.dto';
+import { CompletePendingLinkDto, proofOf, ReauthenticateDto } from './dto/proof.dto';
 import { PASSWORD_POLICY } from './password-policy';
 import { decryptRefreshToken, encryptRefreshToken } from './refresh-cookie.crypto';
 
@@ -87,20 +87,6 @@ const TOO_MANY_REQUESTS_RESPONSE = {
   status: HttpStatus.TOO_MANY_REQUESTS,
   description: 'Too many requests',
 };
-
-/** Validation lets exactly one of the fields through. */
-function proofOf({ password, google, github, microsoft }: ProofDto): Proof {
-  if (google) {
-    return { provider: 'google', credential: google };
-  }
-  if (github) {
-    return { provider: 'github', credential: github.code };
-  }
-  if (microsoft) {
-    return { provider: 'microsoft', credential: microsoft.token };
-  }
-  return { password: password ?? '' };
-}
 
 @ApiTags('auth')
 @ApiExtraModels(

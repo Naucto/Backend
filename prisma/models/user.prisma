@@ -32,6 +32,9 @@ model User {
   // creation so the accounts that predate verification, and those a sign-in provider vouches for,
   // count as verified.
   emailVerifiedAt DateTime? @default(now())
+  // Whether an address a sign-in provider vouches for links an outside account by itself. False for
+  // good once the person unlinks one: the same address would let it back in at its next sign-in.
+  linksByAddress Boolean @default(true)
   // Whether in-app notifications are also mailed.
   emailNotifications Boolean @default(true)
 
