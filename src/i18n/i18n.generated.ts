@@ -33,6 +33,16 @@ export type I18nTranslations = {
             "expiry": string;
             "ignore": string;
         };
+        "setPassword": {
+            "subject": string;
+            "preheader": string;
+            "tag": string;
+            "heading": string;
+            "intro": string;
+            "action": string;
+            "expiry": string;
+            "ignore": string;
+        };
         "linkedAccount": {
             "tag": string;
             "linked": string;

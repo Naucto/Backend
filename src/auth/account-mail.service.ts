@@ -65,7 +65,11 @@ export class AccountMailService {
     return true;
   }
 
-  async sendPasswordReset(user: Recipient): Promise<void> {
+  /**
+   * Says to set a password when there is none. Only the owner of the address reads which: the route
+   * answers the same after the same work.
+   */
+  async sendPasswordReset(user: Recipient & { password: string | null }): Promise<void> {
     const token = await this.tokens.issue(user.id, EmailTokenPurpose.RESET_PASSWORD);
     if (token === null) {
       return;
@@ -74,6 +78,7 @@ export class AccountMailService {
       name: user.nickname ?? user.username,
       url: frontendLink(RESET_PASSWORD_PATH, { token }),
       expiresInMinutes: EMAIL_TOKEN_LIFETIME_MS.RESET_PASSWORD / (60 * 1000),
+      hasPassword: user.password !== null,
     });
     this.mail.sendInBackground({ to: user.email, ...rendered });
   }

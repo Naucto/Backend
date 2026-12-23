@@ -49,16 +49,42 @@ describe('MailRenderer', () => {
     expect(mail.html).not.toContain('<i>');
   });
 
-  it('should state how long a reset link lasts', () => {
+  it.each([
+    [
+      'reset the password of an account that has one',
+      true,
+      'Reset your password',
+      [
+        'Reset your password',
+        'Hi Ada, someone asked to reset the password of your account. Choose a new one with the button below.',
+        'Choose a new password: http://localhost:3001/reset-password?token=abc',
+        'This link works once and expires in 60 minutes. Every device signed in to your account is signed out when the password changes.',
+        'If you didn’t ask for this, you can ignore this email: your password stays as it is.',
+      ],
+    ],
+    [
+      'set one on an account that has none',
+      false,
+      'Set a password',
+      [
+        'Set a password',
+        'Hi Ada, someone asked to set a password for your account, which has none yet. Choose one with the button below.',
+        'Choose a password: http://localhost:3001/reset-password?token=abc',
+        'This link works once and expires in 60 minutes. Every device signed in to your account is signed out when the password is set.',
+        'If you didn’t ask for this, you can ignore this email: nothing changes on your account.',
+      ],
+    ],
+  ])('should say to %s', (_case, hasPassword, subject, lines) => {
     const mail = renderer.resetPassword('en', {
       name: 'Ada',
       url: 'http://localhost:3001/reset-password?token=abc',
       expiresInMinutes: 60,
+      hasPassword,
     });
 
-    expect(mail.subject).toBe('Reset your password');
+    expect(mail.subject).toBe(subject);
     expect(mail.html).toContain('>Security</p>');
-    expect(mail.text).toContain('expires in 60 minutes');
+    expect(mail.text.split('\n--\n')[0]?.trim()).toBe(lines.join('\n\n'));
   });
 
   it('should say which outside account was linked, and when', () => {
@@ -119,7 +145,14 @@ describe('MailRenderer', () => {
   it('should leave no placeholder unfilled', () => {
     const mails = [
       renderer.verifyEmail('en', { name: 'Ada', url: 'https://x', expiresInHours: 24 }),
-      renderer.resetPassword('en', { name: 'Ada', url: 'https://x', expiresInMinutes: 60 }),
+      ...[true, false].map((hasPassword) =>
+        renderer.resetPassword('en', {
+          name: 'Ada',
+          url: 'https://x',
+          expiresInMinutes: 60,
+          hasPassword,
+        }),
+      ),
       renderer.notification('en', { name: 'Ada', title: 'T', message: 'M', url: 'https://x' }),
       renderer.linkedAccount('en', {
         change: 'linked',

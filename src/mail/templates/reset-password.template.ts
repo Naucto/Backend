@@ -6,6 +6,8 @@ export interface ResetPasswordParams {
   name: string;
   url: string;
   expiresInMinutes: number;
+  /** Without one there is nothing to reset, nor a password that stays as it is. */
+  hasPassword: boolean;
 }
 
 export function renderResetPassword(
@@ -13,16 +15,14 @@ export function renderResetPassword(
   params: ResetPasswordParams,
 ): RenderedMail {
   const { t } = translator;
+  const kind = params.hasPassword ? 'resetPassword' : 'setPassword';
   return renderLayout(translator, {
-    subject: t('resetPassword.subject'),
-    preheader: t('resetPassword.preheader'),
-    tag: t('resetPassword.tag'),
-    heading: t('resetPassword.heading'),
-    paragraphs: [t('resetPassword.intro', { name: params.name })],
-    action: { label: t('resetPassword.action'), url: params.url, backup: true },
-    notes: [
-      t('resetPassword.expiry', { minutes: params.expiresInMinutes }),
-      t('resetPassword.ignore'),
-    ],
+    subject: t(`${kind}.subject`),
+    preheader: t(`${kind}.preheader`),
+    tag: t(`${kind}.tag`),
+    heading: t(`${kind}.heading`),
+    paragraphs: [t(`${kind}.intro`, { name: params.name })],
+    action: { label: t(`${kind}.action`), url: params.url, backup: true },
+    notes: [t(`${kind}.expiry`, { minutes: params.expiresInMinutes }), t(`${kind}.ignore`)],
   });
 }
