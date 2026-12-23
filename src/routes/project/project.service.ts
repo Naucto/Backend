@@ -11,6 +11,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { AnalyticsFactType, Prisma, Project } from '@prisma/client';
 
 import { PROJECT_CHANGED, ProjectChangedEvent } from '../../common/domain-events';
+import { normalizeEmail } from '../../common/email-address';
 import { pageWindow } from '../../common/page-window';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { CreateNotificationInput } from '../../notifications/notifications.types';
@@ -533,7 +534,7 @@ export class ProjectService {
     } else if (dto.email) {
       identifier = dto.email;
       user = await this.prisma.user.findUnique({
-        where: { email: dto.email },
+        where: { email: normalizeEmail(dto.email) },
         select: { id: true },
       });
     } else {

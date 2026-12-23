@@ -3,6 +3,7 @@ import { AnalyticsFactType, PersonalColour, Prisma, SessionJoinPolicy, User } fr
 import * as bcrypt from 'bcryptjs';
 
 import { parseRole, RoleName } from '../../auth/access/roles';
+import { normalizeEmail } from '../../common/email-address';
 import { conflictViolation } from '../../common/validation/violation.exception';
 import { isUniqueViolation, PrismaService } from '../../prisma/prisma.service';
 import { visibleTo } from '../../visibility/visible-to';
@@ -249,7 +250,7 @@ export class UserService {
     return this.prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
         data: {
-          email: createUserDto.email,
+          email: normalizeEmail(createUserDto.email),
           username: createUserDto.username,
           nickname: createUserDto.nickname ?? null,
           password: hashedPassword,
@@ -264,7 +265,7 @@ export class UserService {
   async createOAuthUser(email: string, username: string): Promise<User> {
     return this.prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
-        data: { email, username, password: null },
+        data: { email: normalizeEmail(email), username, password: null },
       });
       await this.recordSignup(tx, user.id);
       return user;
@@ -326,7 +327,7 @@ export class UserService {
 
   async findByEmail(email: string): Promise<User | undefined> {
     const user = await this.prisma.user.findUnique({
-      where: { email },
+      where: { email: normalizeEmail(email) },
     });
     return user ?? undefined;
   }
