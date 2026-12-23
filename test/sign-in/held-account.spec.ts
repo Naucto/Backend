@@ -484,4 +484,45 @@ describeWithDatabase('an account that changes while somebody signs in to it', ()
       });
     });
   });
+
+  describe('while its assistants are disconnected', () => {
+    const HOLD = `SELECT 1 FROM "User" WHERE id = $1 FOR UPDATE`;
+
+    it('hands no tokens to one approved just before', async () => {
+      const user = await account();
+      const { body: asked } = await http().post('/ai/oauth/device').send({}).expect(200);
+      await app().prisma.aiDeviceCode.updateMany({ data: { approved: true, userId: user.id } });
+
+      const response = await askedDuring(
+        [HOLD, `DELETE FROM "AiDeviceCode" WHERE "userId" = $1`],
+        user,
+        () =>
+          http().post('/ai/oauth/token').send({
+            grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+            device_code: asked.device_code,
+          }),
+      );
+
+      expect(response.status).toBe(400);
+      await expect(app().prisma.aiGrant.count()).resolves.toBe(0);
+    });
+
+    it('disconnects the one that was picking up its tokens', async () => {
+      const user = await account();
+      const session = await sessionOf(user, 60);
+
+      const response = await askedDuring(
+        [
+          HOLD,
+          `INSERT INTO "AiGrant" ("userId", "clientName", "accessTokenHash", "accessExpiresAt", "refreshTokenHash", "refreshExpiresAt")
+           VALUES ($1, 'Assistant', 'access', now() + interval '1 hour', 'refresh', now() + interval '1 day')`,
+        ],
+        user,
+        () => http().delete('/ai/grants').set('Authorization', session),
+      );
+
+      expect(response.status).toBe(204);
+      await expect(app().prisma.aiGrant.count({ where: { revokedAt: null } })).resolves.toBe(0);
+    });
+  });
 });

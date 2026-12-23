@@ -192,6 +192,17 @@ export class AiGrantsController {
     return this.ai.listGrants(req.user.id);
   }
 
+  @Delete('grants')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Disconnect every assistant everywhere, at once',
+    description: 'Those approved that have not picked up their tokens yet are refused as well.',
+  })
+  @ApiResponse({ status: HttpStatus.NO_CONTENT, description: 'Disconnected, or there was none' })
+  async revokeAll(@Req() req: RequestWithUser): Promise<void> {
+    await this.ai.revokeAllGrants(req.user.id);
+  }
+
   @Delete('grants/:grantId')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Disconnect an assistant everywhere' })
