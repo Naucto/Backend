@@ -48,7 +48,7 @@ export type ProviderCredential<P extends SignInProvider = SignInProvider> = {
 /** What somebody hands over to show that an account is theirs. */
 export type Proof = { password: string } | ProviderCredential;
 
-/** A session as a token pair is made for it; without an id, a new one. */
+/** A session as a token pair is made for it: a new one, unless a renewal gives the id it keeps. */
 interface SessionToOpen {
   id?: string | undefined;
   /** When its holder last proved who they are, which is not when the pair is made. */
@@ -365,7 +365,8 @@ export class AuthService {
       // Two requests may present the same token at once; only the one that removes the row
       // may be issued its replacement.
       const { count } = await tx.refreshToken.deleteMany({
-        where: { id: storedToken.id },
+        // The token as well: a renewal keeps the id, and would leave this one usable again.
+        where: { id: storedToken.id, token: storedFormOf(oldToken) },
       });
       if (!user || count === 0) {
         throw new UnauthorizedException('Refresh token not recognized');
@@ -384,8 +385,8 @@ export class AuthService {
   }
 
   /**
-   * Sessions opened under the previous password end with it; the pair returned is the caller's
-   * way to stay signed in.
+   * Sessions opened under the previous password end with it, the caller's own included; the pair
+   * returned opens the one they go on in.
    */
   async changePassword(
     userId: string,
@@ -407,8 +408,9 @@ export class AuthService {
       await this.userService.updatePassword(userId, newPassword, tx);
       await tx.refreshToken.deleteMany({ where: { userId: user.id } });
 
-      // The caller goes on in the session they asked from, whose access token they still hold.
-      return this.generateTokens(user, { id: credentials.sessionId, authenticatedAt }, tx);
+      // A new session, never the one it was asked from: an access token already issued for that one
+      // would come to pass for proven with it.
+      return this.generateTokens(user, { authenticatedAt }, tx);
     });
   }
 

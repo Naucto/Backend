@@ -244,6 +244,8 @@ don't re-implement.
 - What a sign-in reads of an account is read with its row held (`holdAccount`), so a deletion, a
   reset or another sign-in cannot change it in between. **Whatever opens a session holds the account
   first**, a password and a renewal included, or it would outlive a reset that commits beside it.
+  An erasure and a mailed link take the account before those rows too, after the analytics locks:
+  another order would have two requests wait for each other.
   Two first sign-ins at once meet on a unique key, and the loser decides again.
   `test/sign-in/held-account.spec.ts` puts requests in the orders this is for.
 - `test/sign-in/` plays every branch over HTTP on a real Postgres, as the twin runs do.
@@ -256,7 +258,9 @@ the keyboard, so a sensitive change asks who they are again.
   counts as too old.
 - An access token names its session (`sid`, the id of the refresh token, which a renewal keeps), and
   the session has to be open still: a token outlives by up to an hour the reset, the sign-out or the
-  password change that ended it, and may read meanwhile, never make a sensitive change.
+  password change that ended it, and may read meanwhile, never make a sensitive change. A password
+  change therefore answers the token of the new session it opens. A refresh token works once: a
+  renewal matches the token as well as the id.
 - Past fifteen minutes the change answers 403 `REAUTHENTICATION_REQUIRED` with what the account can
   prove itself with (`signInMethodsOf`). Never a 401, which a client reads as a session to renew.
   Every answer with an access token says how long is left (`recent_for`).

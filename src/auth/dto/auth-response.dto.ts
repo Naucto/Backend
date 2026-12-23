@@ -13,6 +13,12 @@ export class AccessTokenResponseDto {
   recent_for!: number;
 }
 
+/** A password change ends the session it was asked from, and answers the one that follows it. */
+export class PasswordChangedDto extends AccessTokenResponseDto {
+  @ApiProperty({ example: true })
+  success!: boolean;
+}
+
 /** The pair a sign-in mints; only the access token leaves in the body. */
 export class AuthResponseDto extends AccessTokenResponseDto {
   @ApiHideProperty()
