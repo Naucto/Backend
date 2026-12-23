@@ -43,7 +43,6 @@ if (isProduction) {
   // Browsers report usage as JSON sent as text/plain, which needs no preflight, so a report sent
   // as a page closes still leaves.
   useTextJsonParser(app);
-  readJsonBodiesOnly(app);
   app.useLogger(['log', 'error', 'warn', 'debug']);
 
   app.useGlobalPipes(
@@ -72,6 +71,10 @@ if (isProduction) {
 
     next();
   });
+  // After CORS and the log, so a body it refuses is answered with the headers a browser needs to
+  // read the refusal, and leaves a line.
+  readJsonBodiesOnly(app);
+
   if (getOptionalEnv('ENABLE_SWAGGER', true)) {
     setupSwagger(app);
   } else {
