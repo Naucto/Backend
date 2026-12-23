@@ -1,96 +1,20 @@
-import { SignInProvider, User } from '@prisma/client';
-import * as bcrypt from 'bcryptjs';
-import request from 'supertest';
+import { User } from '@prisma/client';
 
 import { OutsideIdentity } from '../../src/auth/auth.types';
 import { EmailTokenService } from '../../src/auth/email-token.service';
-import { GithubAuthService } from '../../src/auth/providers/github-auth.service';
-import { GoogleAuthService } from '../../src/auth/providers/google-auth.service';
-import { MicrosoftAuthService } from '../../src/auth/providers/microsoft-auth.service';
-import { MailService } from '../../src/mail/mail.service';
 import { AccountDeletionService } from '../../src/routes/user/account-deletion.service';
-import { describeWithDatabase, useTwinApp } from '../twins/twin-app';
+import { describeWithDatabase } from '../twins/twin-app';
+import { EMAIL, GIVEN, identity, useSignInWorld } from './sign-in-world';
 
-const ROUTES: Record<SignInProvider, { path: string; body: object }> = {
-  google: { path: '/auth/google/code', body: { code: 'code', codeVerifier: 'verifier' } },
-  github: { path: '/auth/github', body: { code: 'code' } },
-  microsoft: { path: '/auth/microsoft', body: { token: 'id-token' } },
-};
-
-const PASSWORD = 'Secret-123';
 const NEW_PASSWORD = 'Another-456';
-const EMAIL = 'ada@example.com';
-
-const identity = (overrides: Partial<OutsideIdentity> = {}): OutsideIdentity => ({
-  subject: 'ada-outside',
-  label: EMAIL,
-  email: EMAIL,
-  vouched: true,
-  name: 'Ada',
-  ...overrides,
-});
 
 describeWithDatabase('signing in through a provider', () => {
-  const app = useTwinApp();
-  let mails: jest.SpyInstance;
-
-  beforeEach(() => {
-    mails = jest
-      .spyOn(app().nest.get(MailService, { strict: false }), 'sendInBackground')
-      .mockImplementation(() => undefined);
-  });
-
-  afterEach(async () => {
-    jest.restoreAllMocks();
-    await app().reset();
-  });
-
-  const signIn = (provider: SignInProvider, outside: OutsideIdentity): request.Test => {
-    const service = {
-      google: GoogleAuthService,
-      github: GithubAuthService,
-      microsoft: MicrosoftAuthService,
-    }[provider];
-    jest
-      .spyOn(app().nest.get<GithubAuthService>(service, { strict: false }), 'authenticate')
-      .mockResolvedValue(outside);
-    const { path, body } = ROUTES[provider];
-    return request(app().nest.getHttpServer()).post(path).send(body);
-  };
-
-  const account = async (overrides: Partial<User> = {}): Promise<User> =>
-    app().prisma.user.create({
-      data: {
-        email: EMAIL,
-        username: 'ada',
-        password: await bcrypt.hash(PASSWORD, 4),
-        ...overrides,
-      },
-    });
-
-  const linksOf = (userId: string): Promise<{ provider: string; subject: string }[]> =>
-    app().prisma.linkedAccount.findMany({
-      where: { userId },
-      select: { provider: true, subject: true },
-      orderBy: { createdAt: 'asc' },
-    });
-
-  /** Whose session a sign-in opened. */
-  const signedInAs = async (response: request.Response): Promise<string> => {
-    expect(response.status).toBe(201);
-    const { body } = await request(app().nest.getHttpServer())
-      .get('/users/profile')
-      .set('Authorization', `Bearer ${response.body.access_token}`)
-      .expect(200);
-    return body.id as string;
-  };
+  const { app, http, mails, answer, signIn, signedInAs, account, link, linksOf } = useSignInWorld();
 
   describe('an outside account already linked', () => {
     const linked = async (overrides: Partial<User> = {}): Promise<User> => {
       const user = await account(overrides);
-      await app().prisma.linkedAccount.create({
-        data: { userId: user.id, provider: 'google', subject: 'ada-outside', label: EMAIL },
-      });
+      await link(user, 'google', 'ada-outside');
       return user;
     };
 
@@ -172,7 +96,7 @@ describeWithDatabase('signing in through a provider', () => {
         await expect(
           app().prisma.user.findUniqueOrThrow({ where: { id: user.id } }),
         ).resolves.toEqual(user);
-        expect(mails).not.toHaveBeenCalled();
+        expect(mails()).toEqual([]);
       },
     );
 
@@ -195,14 +119,12 @@ describeWithDatabase('signing in through a provider', () => {
         emailVerifiedAt: expect.any(Date),
       });
       await expect(linksOf(id)).resolves.toHaveLength(1);
-      expect(mails).not.toHaveBeenCalled();
+      expect(mails()).toEqual([]);
     });
 
     it('takes over an unconfirmed account, and leaves whoever set it up no way in', async () => {
       const user = await account({ emailVerifiedAt: null });
-      await app().prisma.linkedAccount.create({
-        data: { userId: user.id, provider: 'microsoft', subject: 'eve', label: EMAIL },
-      });
+      await link(user, 'microsoft', 'eve');
       await app().prisma.refreshToken.create({
         data: { userId: user.id, token: 'left-behind', expiresAt: new Date('2999-01-01') },
       });
@@ -240,8 +162,8 @@ describeWithDatabase('signing in through a provider', () => {
       await expect(
         app().prisma.user.findUniqueOrThrow({ where: { email: EMAIL } }),
       ).resolves.toMatchObject({ emailVerifiedAt: null, password: null });
-      expect(mails).toHaveBeenCalledTimes(1);
-      expect(mails.mock.calls[0]?.[0]).toMatchObject({
+      expect(mails()).toHaveLength(1);
+      expect(mails()[0]).toMatchObject({
         to: EMAIL,
         text: expect.stringContaining(`the Microsoft account ${EMAIL}`),
       });
@@ -254,7 +176,7 @@ describeWithDatabase('signing in through a provider', () => {
 
       expect(response.body).toMatchObject({ code: 'EMAIL_NOT_VERIFIED', mailed: false });
       await expect(app().prisma.user.count()).resolves.toBe(1);
-      expect(mails).toHaveBeenCalledTimes(1);
+      expect(mails()).toHaveLength(1);
     });
 
     it('signs in once the address is confirmed', async () => {
@@ -288,7 +210,7 @@ describeWithDatabase('signing in through a provider', () => {
 
         expect(response.status).toBe(401);
         await expect(app().prisma.user.count()).resolves.toBe(0);
-        expect(mails).not.toHaveBeenCalled();
+        expect(mails()).toEqual([]);
       },
     );
 
@@ -299,7 +221,7 @@ describeWithDatabase('signing in through a provider', () => {
         .nest.get(EmailTokenService, { strict: false })
         .issue(id, 'RESET_PASSWORD');
 
-      await request(app().nest.getHttpServer())
+      await http()
         .post('/auth/reset-password')
         .send({ token, newPassword: NEW_PASSWORD })
         .expect(201);
@@ -323,19 +245,15 @@ describeWithDatabase('signing in through a provider', () => {
     });
 
     it('makes two accounts of two people of one name', async () => {
-      const authenticate = jest.spyOn(
-        app().nest.get(GithubAuthService, { strict: false }),
-        'authenticate',
+      answer(
+        'github',
+        ...[1, 2].map((number) =>
+          identity({ subject: String(number), email: `ada-${number}@example.com` }),
+        ),
       );
-      const people = [1, 2].map((number) =>
-        identity({ subject: String(number), email: `ada-${number}@example.com` }),
-      );
-      people.forEach((person) => authenticate.mockResolvedValueOnce(person));
 
       const responses = await Promise.all(
-        people.map(() =>
-          request(app().nest.getHttpServer()).post('/auth/github').send({ code: 'code' }),
-        ),
+        [1, 2].map(() => http().post('/auth/github').send(GIVEN.github)),
       );
 
       expect(responses.map((response) => response.status)).toEqual([201, 201]);
