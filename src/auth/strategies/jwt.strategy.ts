@@ -34,14 +34,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException('Account not found');
     }
 
-    const account = await accountOf(this.userService, payload.sub);
+    const sessionId = isUUID(payload.sid) ? payload.sid : undefined;
+    const account = await accountOf(this.userService, payload.sub, sessionId);
 
-    return [
-      account,
-      {
-        staff: payload.scope === STAFF_SCOPE,
-        sessionId: isUUID(payload.sid) ? payload.sid : undefined,
-      },
-    ];
+    return [account, { staff: payload.scope === STAFF_SCOPE, sessionId }];
   }
 }

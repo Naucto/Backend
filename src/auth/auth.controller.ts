@@ -430,7 +430,14 @@ export class AuthController {
     @Req() req: RequestWithUser,
     @Res({ passthrough: true }) res: Response,
   ): Promise<AccessTokenResponseDto> {
-    return this.issue(res, await this.authService.reauthenticate(req.user.id, proofOf(dto.proof)));
+    return this.issue(
+      res,
+      await this.authService.reauthenticate(
+        req.user.id,
+        req.authInfo.sessionId,
+        proofOf(dto.proof),
+      ),
+    );
   }
 
   @Patch('password')
@@ -463,14 +470,17 @@ export class AuthController {
   }
 
   /**
-   * The refresh cookie is scoped to the refresh route and never reaches this one, so the session
-   * is revoked by authenticated user rather than by presented token.
+   * The refresh cookie is scoped to the refresh route and never reaches this one: the session is
+   * the one the access token names.
    */
   @Post('logout')
   @AllowedWhileSuspended()
   @HttpCode(HttpStatus.OK)
   @RequiresAuth()
-  @ApiOperation({ summary: 'End the session and clear the refresh token cookie' })
+  @ApiOperation({
+    summary: 'Sign out this device and clear the refresh token cookie',
+    description: 'The other devices stay signed in.',
+  })
   @ApiResponse({
     status: 200,
     description: 'Logout successful',
@@ -480,8 +490,22 @@ export class AuthController {
     @Req() req: RequestWithUser,
     @Res({ passthrough: true }) res: Response,
   ): Promise<{ success: boolean }> {
-    await this.authService.revokeAllRefreshTokens(req.user.id);
+    await this.authService.signOut(req.user.id, req.authInfo.sessionId);
     res.clearCookie(REFRESH_COOKIE_NAME, refreshCookieOptions());
     return { success: true };
+  }
+
+  @Post('logout/others')
+  @AllowedWhileSuspended()
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @RequiresAuth()
+  @ApiOperation({
+    summary: 'Sign out every other device, at once',
+    description:
+      'This one stays signed in. Connected assistants are not devices, and stay connected. An access token from before sessions were named answers 401: renew it, and ask again.',
+  })
+  @ApiResponse({ status: 204, description: 'Signed out, or there was no other' })
+  async logoutOthers(@Req() req: RequestWithUser): Promise<void> {
+    await this.authService.signOutOthers(req.user.id, req.authInfo.sessionId);
   }
 }

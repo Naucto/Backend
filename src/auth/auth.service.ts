@@ -1,10 +1,12 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
 import { EmailTokenPurpose, Prisma, SignInProvider, User } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { createHash } from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 
+import { SESSIONS_ENDED, SessionsEndedEvent } from '../common/domain-events';
 import { conflictViolation } from '../common/validation/violation.exception';
 import { isUniqueViolation, PrismaService } from '../prisma/prisma.service';
 import { CreateUserDto } from '../routes/user/dto/create-user.dto';
@@ -100,6 +102,7 @@ export class AuthService {
     private readonly accountMail: AccountMailService,
     private readonly linkedAccounts: LinkedAccountsService,
     private readonly recentAuthentication: RecentAuthentication,
+    private readonly eventEmitter: EventEmitter2,
   ) {
     this.oauthProviders = {
       google: googleAuthService,
@@ -129,6 +132,12 @@ export class AuthService {
     const refresh_token = this.jwtService.sign(payload, {
       expiresIn: lifetimes.refreshToken,
       jwtid: uuidv4(),
+    });
+
+    // Nothing else takes them away: a device is signed in until it is signed out, and one that is
+    // simply put aside never comes back to renew its own.
+    await db.refreshToken.deleteMany({
+      where: { userId: user.id, expiresAt: { lte: new Date() } },
     });
 
     const { id: sid } = await db.refreshToken.create({
@@ -184,7 +193,6 @@ export class AuthService {
       if (user.emailVerifiedAt === null) {
         throw emailNotVerified();
       }
-      await tx.refreshToken.deleteMany({ where: { userId: user.id } });
 
       return this.generateTokens(user, { authenticatedAt: new Date() }, tx);
     });
@@ -294,20 +302,27 @@ export class AuthService {
   }
 
   /**
-   * A new session for whoever proves the account they are signed in to is theirs. The others stay
-   * open, the one it was asked from included: nothing in the request names it.
+   * A new session for whoever proves the account they are signed in to is theirs, in place of the
+   * one they ask from: left open, it would outlive this device signing out. Never the same one
+   * again, whose earlier access tokens would come to pass for proven with it.
    */
-  async reauthenticate(userId: string, proof: Proof): Promise<AuthResponseDto> {
+  async reauthenticate(
+    userId: string,
+    sessionId: string | undefined,
+    proof: Proof,
+  ): Promise<AuthResponseDto> {
     const evidence = await this.evidenceOf(proof);
-    return onceMoreIfTaken(() =>
-      this.prisma.$transaction(async (tx) =>
-        this.generateTokens(
-          await this.linkedAccounts.prove(userId, evidence, tx),
-          { authenticatedAt: new Date() },
-          tx,
-        ),
-      ),
+    const session = await onceMoreIfTaken(() =>
+      this.prisma.$transaction(async (tx) => {
+        const account = await this.linkedAccounts.prove(userId, evidence, tx);
+        if (sessionId !== undefined) {
+          await tx.refreshToken.deleteMany({ where: { id: sessionId, userId } });
+        }
+        return this.generateTokens(account, { authenticatedAt: new Date() }, tx);
+      }),
     );
+    this.eventEmitter.emit(SESSIONS_ENDED, new SessionsEndedEvent(userId));
+    return session;
   }
 
   /** Links the outside account to this one, or answers the link when it already was. */
@@ -385,12 +400,38 @@ export class AuthService {
     });
   }
 
-  /** Ends every session of the user: each tab or device holding a refresh token is signed out. */
-  async revokeAllRefreshTokens(userId: string): Promise<void> {
+  /**
+   * Ends the session it is asked from. A token that names none cannot say which that is, so it ends
+   * them all: whoever signs out has to be out.
+   */
+  async signOut(userId: string, sessionId: string | undefined): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
       await holdAccount({ id: userId }, tx);
-      await tx.refreshToken.deleteMany({ where: { userId } });
+      await tx.refreshToken.deleteMany({
+        where: { userId, ...(sessionId === undefined ? {} : { id: sessionId }) },
+      });
     });
+    this.eventEmitter.emit(SESSIONS_ENDED, new SessionsEndedEvent(userId));
+  }
+
+  /**
+   * Ends every session but the one it is asked from, which has to be open still: of two devices that
+   * sign each other out at once, one stays. A token that names no session is answered as one to
+   * renew, and names it once renewed.
+   */
+  async signOutOthers(userId: string, sessionId: string | undefined): Promise<void> {
+    if (sessionId === undefined) {
+      throw new UnauthorizedException('This token does not say which session is yours: renew it');
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await holdAccount({ id: userId }, tx);
+      const own = await tx.refreshToken.count({ where: { id: sessionId, userId } });
+      if (own === 0) {
+        throw new UnauthorizedException('This session has ended');
+      }
+      await tx.refreshToken.deleteMany({ where: { userId, id: { not: sessionId } } });
+    });
+    this.eventEmitter.emit(SESSIONS_ENDED, new SessionsEndedEvent(userId));
   }
 
   /**
@@ -402,7 +443,7 @@ export class AuthService {
     newPassword: string,
     credentials: Credentials,
   ): Promise<AuthResponseDto> {
-    return this.prisma.$transaction(async (tx) => {
+    const session = await this.prisma.$transaction(async (tx) => {
       const user = await holdAccount({ id: userId }, tx);
       if (!user) {
         throw new UnauthorizedException('User not found');
@@ -421,6 +462,8 @@ export class AuthService {
       // would come to pass for proven with it.
       return this.generateTokens(user, { authenticatedAt }, tx);
     });
+    this.eventEmitter.emit(SESSIONS_ENDED, new SessionsEndedEvent(userId));
+    return session;
   }
 
   /**
@@ -474,7 +517,7 @@ export class AuthService {
    * outside accounts linked to it: whoever signed up with somebody else's address linked theirs.
    */
   async resetPassword(token: string, newPassword: string): Promise<AuthResponseDto> {
-    return this.prisma.$transaction(async (tx) => {
+    const { userId, session } = await this.prisma.$transaction(async (tx) => {
       const userId = await this.emailTokens.consume(token, EmailTokenPurpose.RESET_PASSWORD, tx);
       if (userId === null) {
         throw invalidEmailToken();
@@ -500,7 +543,12 @@ export class AuthService {
       await tx.pendingLink.deleteMany({ where: { userId: user.id } });
       await tx.refreshToken.deleteMany({ where: { userId: user.id } });
 
-      return this.generateTokens(user, { authenticatedAt: new Date() }, tx);
+      return {
+        userId,
+        session: await this.generateTokens(user, { authenticatedAt: new Date() }, tx),
+      };
     });
+    this.eventEmitter.emit(SESSIONS_ENDED, new SessionsEndedEvent(userId));
+    return session;
   }
 }

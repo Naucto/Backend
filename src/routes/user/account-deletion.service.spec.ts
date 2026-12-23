@@ -12,6 +12,8 @@ import {
   ActivityChangedEvent,
   FRIENDSHIP_CHANGED,
   FriendshipChangedEvent,
+  SESSIONS_ENDED,
+  SessionsEndedEvent,
 } from '../../common/domain-events';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AnalyticsErasureService } from '../analytics/analytics-erasure.service';
@@ -259,6 +261,7 @@ describe('AccountDeletionService', () => {
     await service.deleteAccount(uuidOf(7), false, OWNER);
 
     expect(eventEmitter.emit.mock.calls).toEqual([
+      [SESSIONS_ENDED, new SessionsEndedEvent(uuidOf(7))],
       [FRIENDSHIP_CHANGED, new FriendshipChangedEvent(uuidOf(7), uuidOf(3))],
       [FRIENDSHIP_CHANGED, new FriendshipChangedEvent(uuidOf(7), uuidOf(9))],
       [ACTIVITY_CHANGED, new ActivityChangedEvent(uuidOf(7))],

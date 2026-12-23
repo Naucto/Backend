@@ -1,7 +1,10 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { OnEvent } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
 import { Prisma } from '@prisma/client';
 
+import { inOpenSession } from '../auth/access/open-session';
+import { SESSIONS_ENDED, SessionsEndedEvent } from '../common/domain-events';
 import { frontendLink } from '../config/frontend';
 import { MailService } from '../mail/mail.service';
 import { DEFAULT_MAIL_LOCALE } from '../mail/mail.types';
@@ -63,14 +66,23 @@ export class NotificationsService {
     return this.webrtcService.buildOffer(this.notificationServer);
   }
 
-  /** False for a soft-deleted account, whose row and still-valid tokens outlive it. */
-  async isActiveUser(userId: string): Promise<boolean> {
+  /**
+   * False for a soft-deleted account, whose row and still-valid tokens outlive it, and for a session
+   * that ended, whose token does too.
+   */
+  async isActiveUser(userId: string, sessionId?: string): Promise<boolean> {
     const user = await this.prisma.user.findUnique({
-      where: { id: userId },
+      where: { id: userId, ...inOpenSession(sessionId) },
       select: { deletedAt: true },
     });
 
     return user !== null && user.deletedAt === null;
+  }
+
+  /** A device signed out would otherwise go on hearing until it closes the page. */
+  @OnEvent(SESSIONS_ENDED)
+  async onSessionsEnded({ userId }: SessionsEndedEvent): Promise<void> {
+    await this.notificationServer.closeEndedSessions(userId);
   }
 
   async getUserNotifications(userId: string): Promise<NotificationPayload[]> {
