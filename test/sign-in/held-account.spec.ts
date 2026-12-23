@@ -2,6 +2,7 @@ import { SignInProvider, User } from '@prisma/client';
 import { Client } from 'pg';
 import request from 'supertest';
 
+import { EmailTokenService } from '../../src/auth/email-token.service';
 import { describeWithDatabase } from '../twins/twin-app';
 import { EMAIL, GIVEN, identity, PASSWORD, useSignInWorld } from './sign-in-world';
 
@@ -23,11 +24,15 @@ const RESET = [
 describeWithDatabase('an account that changes while somebody signs in to it', () => {
   const { app, http, answer, signedInAs, account, link, linksOf } = useSignInWorld();
 
-  /** What a request answers when the statements were run before it, and commit once it waits for them. */
+  /**
+   * What a request answers when the statements were run before it, and commit once it waits for them.
+   * `meanwhile` runs while it waits: a request that took those rows first would be waited for in turn.
+   */
   const askedDuring = async (
     statements: string[],
     user: User,
     ask: () => request.Test,
+    meanwhile: string[] = [],
   ): Promise<request.Response> => {
     const other = new Client({ connectionString: app().databaseUrl });
     const watcher = new Client({ connectionString: app().databaseUrl });
@@ -51,6 +56,9 @@ describeWithDatabase('an account that changes while somebody signs in to it', ()
       };
       while (!answered && !(await isWaiting())) {
         await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      for (const statement of meanwhile) {
+        await other.query(statement, [user.id]);
       }
       await other.query('COMMIT');
       return await response;
@@ -98,6 +106,57 @@ describeWithDatabase('an account that changes while somebody signs in to it', ()
 
     expect(response.status).toBe(401);
     await expect(app().prisma.refreshToken.count()).resolves.toBe(0);
+  });
+
+  describe('takes its rows in one order', () => {
+    const HOLD = [`SELECT 1 FROM "User" WHERE id = $1 FOR UPDATE`];
+    const erase = async (): Promise<() => request.Test> => {
+      const response = await http().post('/auth/login').send({ email: EMAIL, password: PASSWORD });
+      return () =>
+        http()
+          .delete('/users/me')
+          .set('Authorization', `Bearer ${response.body.access_token}`)
+          .send({ confirmation: 'DELETE', password: PASSWORD });
+    };
+
+    it('so an erasure waits for a sign-in, and never the sign-in for it', async () => {
+      const user = await account();
+
+      const response = await askedDuring(HOLD, user, await erase(), [
+        `DELETE FROM "RefreshToken" WHERE "userId" = $1`,
+        `DELETE FROM "EmailToken" WHERE "userId" = $1`,
+        `DELETE FROM "LinkedAccount" WHERE "userId" = $1`,
+      ]);
+
+      expect(response.status).toBe(204);
+    });
+
+    it('so a mailed link waits for an erasure, and never the erasure for it', async () => {
+      const user = await account({ emailVerifiedAt: null });
+      const token = await app()
+        .nest.get(EmailTokenService, { strict: false })
+        .issue(user.id, 'VERIFY_EMAIL');
+
+      const response = await askedDuring(
+        HOLD,
+        user,
+        () => http().post('/auth/verify-email').send({ token }),
+        [`DELETE FROM "EmailToken" WHERE "userId" = $1`],
+      );
+
+      expect(response.status).toBe(400);
+    });
+
+    it('and does not erase it for the password a reset was replacing', async () => {
+      const user = await account();
+
+      const response = await askedDuring(RESET, user, await erase());
+
+      expect(response.status).toBe(401);
+      await expect(
+        app().prisma.user.findUniqueOrThrow({ where: { id: user.id } }),
+      ).resolves.toMatchObject({ deletedAt: null, password: 'reset' });
+    });
   });
 
   describe('in a session already open', () => {
