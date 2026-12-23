@@ -10,6 +10,7 @@ import * as dotenv from 'dotenv';
 import express, { NextFunction, Request, Response } from 'express';
 
 import { AppModule } from './app.module';
+import { readJsonBodiesOnly } from './common/json-bodies';
 import { ViolationValidationPipe } from './common/pipes/violation-validation.pipe';
 import { getOptionalEnv } from './config/env';
 import { frontendUrl } from './config/frontend';
@@ -31,6 +32,7 @@ if (isProduction) {
   const app = await NestFactory.create<NestExpressApplication>(
     AppModule,
     new ExpressAdapter(expressApp),
+    { bodyParser: false },
   );
 
   setupGracefulShutdown({ app });
@@ -69,6 +71,10 @@ if (isProduction) {
 
     next();
   });
+  // After CORS and the log, so a body it refuses is answered with the headers a browser needs to
+  // read the refusal, and leaves a line.
+  readJsonBodiesOnly(app);
+
   if (getOptionalEnv('ENABLE_SWAGGER', true)) {
     setupSwagger(app);
   } else {

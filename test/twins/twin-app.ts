@@ -10,6 +10,7 @@ import { setupGracefulShutdown } from '@tygra/nestjs-graceful-shutdown';
 import cookieParser from 'cookie-parser';
 
 import { createScratchDatabase, emptyTables } from '../../prisma/local-database';
+import { readJsonBodiesOnly } from '../../src/common/json-bodies';
 import { ViolationValidationPipe } from '../../src/common/pipes/violation-validation.pipe';
 import { databaseUrl } from '../../src/prisma/database-url';
 import { PrismaService } from '../../src/prisma/prisma.service';
@@ -131,9 +132,13 @@ async function bootApplication(): Promise<NestExpressApplication> {
     .overrideProvider(S3Service)
     .useValue(EMPTY_STORE)
     .compile();
-  const nest = module.createNestApplication<NestExpressApplication>({ logger: ['error'] });
+  const nest = module.createNestApplication<NestExpressApplication>({
+    logger: ['error'],
+    bodyParser: false,
+  });
   nest.use(cookieParser());
   useTextJsonParser(nest);
+  readJsonBodiesOnly(nest);
   nest.useGlobalPipes(
     new ViolationValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
   );
