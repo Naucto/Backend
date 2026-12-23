@@ -6,6 +6,8 @@ export interface VerifyEmailParams {
   name: string;
   url: string;
   expiresInHours: number;
+  /** The account at a sign-in provider that confirming the address lets in. */
+  outside?: { provider: string; label: string };
 }
 
 export function renderVerifyEmail(
@@ -18,7 +20,10 @@ export function renderVerifyEmail(
     preheader: t('verifyEmail.preheader'),
     tag: t('verifyEmail.tag'),
     heading: t('verifyEmail.heading'),
-    paragraphs: [t('verifyEmail.intro', { name: params.name })],
+    paragraphs: [
+      t('verifyEmail.intro', { name: params.name }),
+      ...(params.outside ? [t('verifyEmail.outside', { ...params.outside })] : []),
+    ],
     action: { label: t('verifyEmail.action'), url: params.url, backup: true },
     notes: [t('verifyEmail.expiry', { hours: params.expiresInHours }), t('verifyEmail.ignore')],
   });

@@ -25,6 +25,8 @@ const DOES_NOT_ASK: Record<string, string[]> = {
       'AuthService.refreshToken',
       'AuthService.resetPassword',
       'BlocksService.block',
+      'LinkedAccountsService.hold',
+      'LinkedAccountsService.mintHandle',
       'NotificationsController.sendTestNotification',
       'NotificationsService.isActiveUser',
       'NotificationsService.mailNotification',

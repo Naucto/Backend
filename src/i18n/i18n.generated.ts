@@ -18,6 +18,7 @@ export type I18nTranslations = {
             "tag": string;
             "heading": string;
             "intro": string;
+            "outside": string;
             "action": string;
             "expiry": string;
             "ignore": string;

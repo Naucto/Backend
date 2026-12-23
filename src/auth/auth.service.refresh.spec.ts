@@ -9,6 +9,7 @@ import { UserService } from '../routes/user/user.service';
 import { AccountMailService } from './account-mail.service';
 import { AuthService } from './auth.service';
 import { EmailTokenService } from './email-token.service';
+import { LinkedAccountsService } from './linked-accounts.service';
 import { GithubAuthService } from './providers/github-auth.service';
 import { GoogleAuthService } from './providers/google-auth.service';
 import { MicrosoftAuthService } from './providers/microsoft-auth.service';
@@ -98,11 +99,9 @@ describe('AuthService refresh tokens, against a store that behaves like the tabl
         { provide: PrismaService, useValue: store },
         { provide: EmailTokenService, useValue: {} },
         { provide: AccountMailService, useValue: {} },
-        { provide: UserService, useValue: { findByEmail: async () => USER } },
-        {
-          provide: GoogleAuthService,
-          useValue: { authenticate: async () => ({ email: USER.email, name: 'Ada' }) },
-        },
+        { provide: UserService, useValue: {} },
+        { provide: LinkedAccountsService, useValue: { accountFor: async () => USER } },
+        { provide: GoogleAuthService, useValue: { authenticate: async () => ({}) } },
         { provide: GithubAuthService, useValue: {} },
         { provide: MicrosoftAuthService, useValue: {} },
       ],

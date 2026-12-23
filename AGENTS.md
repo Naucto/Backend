@@ -127,7 +127,7 @@ Create it with `cp config/webrtc.example.json config/webrtc.json`.
 | `prisma/`                                    | `schema.prisma` + split `models/*.prisma` + `migrations/`                                                                                                                                                                           |
 | `client/`                                    | `@naucto/api-client` package: `package.json`/`tsconfig.json`/`README.md` committed, `src/`+`dist/` **generated** (gitignored)                                                                                                       |
 | `config/`                                    | Runtime config read from the working directory: feature flags (`features.json`), ICE servers (`webrtc.json`, gitignored)                                                                                                            |
-| `test/`                                      | Specs for the code that lives outside `src/`, what specs share (`env.ts`, `uuid.ts`, `routes.ts`), and the twin runs (`twins/`, see _Who sees whom_ below)                                                                          |
+| `test/`                                      | Specs for the code that lives outside `src/`, what specs share (`env.ts`, `uuid.ts`, `routes.ts`), signing in on a real database (`sign-in/`), and the twin runs (`twins/`, see _Who sees whom_ below)                                                                          |
 
 **Module pattern:** every feature is a NestJS `@Module` declaring `controllers`, `providers`,
 `imports`, `exports`. Keep **controllers thin** — HTTP + Swagger decorators + guards only; put
@@ -215,6 +215,25 @@ decorators carry the Swagger security annotations — don't add `@ApiBearerAuth`
 Ownership checks stay per route: `@UseGuards(ProjectCollaboratorGuard)` /
 `@UseGuards(ProjectCreatorGuard)` run after the global guard, so `req.user` is set. Reuse these —
 don't re-implement.
+
+**Signing in through a provider** (`src/auth/providers/`, `LinkedAccountsService`):
+
+- A provider answers an `OutsideIdentity`: its own identifier of the account (`subject`), what to
+  show of it, and an address with whether it vouches for it. `LinkedAccount` ties a subject to the
+  one Naucto account it opens; an account may have several, of one provider too.
+- **A link answers first, and an address only where there is none.** An outside account already
+  linked opens its account whatever its address has become. Without a link, a vouched-for address
+  links to the account that has it, or creates it. An address nobody vouches for opens nothing: it
+  creates an unconfirmed account when it is free, and is refused when it is not.
+- Vouched for: Google when it says verified, the verified primary of GitHub, any address of our own
+  Microsoft organisation, and on a personal Microsoft account the mailboxes Microsoft hosts.
+- **Proving the address of an unconfirmed account throws out whoever set it up**: a vouched-for
+  sign-in and a password reset both drop its sessions, its outside accounts and its old password.
+  The confirmation mail names the outside account that confirming would let in.
+- What a sign-in reads of an account is read with its row held (`hold`), so a deletion, a reset or
+  another sign-in cannot change it in between. Two first sign-ins at once meet on a unique key, and
+  the loser decides again.
+- `test/sign-in/` plays every branch over HTTP on a real Postgres, as the twin runs do.
 
 **WebSocket servers:** three `WebRTCServer`s run next to the HTTP API, each on its own port
 (sequential from `BACKEND_WEBRTC_PORT_BASE`, default 10000) and with a stable public name
@@ -370,7 +389,8 @@ deployed frontend has to serve them.
 
 - **Confirmation:** a password signup is created with `emailVerifiedAt` null and mailed a link to
   `/verify-email?token=…`; `POST /auth/login` answers 403 `EMAIL_NOT_VERIFIED` until it is followed.
-  Accounts a sign-in provider vouches for, and those that predate this, are confirmed.
+  Accounts a sign-in provider vouches for, and those that predate this, are confirmed. A sign-in
+  through a provider answers the same code with the address and whether a link was just mailed.
 - **Links** are single-use `EmailToken` rows holding only the SHA-256 of the token (24 h to confirm,
   1 h to reset a password), one live per account and purpose, at most one mailed a minute.
   `forgot-password` and `resend-verification` answer 204 whatever the address.

@@ -11,6 +11,7 @@ import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { authLifetimes } from './auth.utils';
 import { EmailTokenService } from './email-token.service';
+import { LinkedAccountsService } from './linked-accounts.service';
 import { GithubAuthService } from './providers/github-auth.service';
 import { GoogleAuthService } from './providers/google-auth.service';
 import { MicrosoftAuthService } from './providers/microsoft-auth.service';
@@ -55,6 +56,7 @@ import { JwtStrategy } from './strategies/jwt.strategy';
     AuthService,
     EmailTokenService,
     AccountMailService,
+    LinkedAccountsService,
     GoogleAuthService,
     GithubAuthService,
     MicrosoftAuthService,

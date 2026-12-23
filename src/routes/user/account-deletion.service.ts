@@ -42,6 +42,7 @@ export const USER_RELATION_FATES: Record<UserRelation, 'deleted' | 'unlinked' | 
     blocksReceived: 'deleted',
     refreshTokens: 'deleted',
     emailTokens: 'deleted',
+    linkedAccounts: 'deleted',
     notifications: 'deleted',
     hostingSession: 'deleted',
     // Unpublished projects go, published ones only when the user asks.
@@ -215,6 +216,10 @@ export class AccountDeletionService {
         },
         select: { id: true },
       });
+      // After the account itself, which a sign-in holds while it writes a link: one under way is
+      // waited for, and one that comes later finds the account gone. A link left behind would keep
+      // the outside account from ever signing up again.
+      await tx.linkedAccount.deleteMany({ where: { userId } });
       // The moderation record stays, without what it kept of the person: their words and profile.
       await this.moderationLog.scrubAccount(tx, userId);
       await alongside?.(tx);

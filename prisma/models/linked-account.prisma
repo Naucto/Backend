@@ -1,0 +1,24 @@
+// Where an account can sign in from besides its password. The values are the words of the contract.
+enum SignInProvider {
+  google
+  github
+  microsoft
+}
+
+// An account somebody holds at a sign-in provider, and the one Naucto account it opens. A Naucto
+// account may have several, of one provider too.
+model LinkedAccount {
+  id        String         @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String         @db.Uuid
+  provider  SignInProvider
+  // The provider's own identifier of the account. Its address may change or pass to someone else,
+  // so an address never stands for it.
+  subject   String
+  // The address or the login it had when it last signed in, to show and never to look up.
+  label     String
+  createdAt DateTime       @default(now())
+
+  @@unique([provider, subject])
+  @@index([userId])
+}

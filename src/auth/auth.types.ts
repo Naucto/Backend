@@ -1,3 +1,4 @@
+import { SignInProvider } from '@prisma/client';
 import { Request } from 'express';
 
 import { SuspensionState } from './access/suspension';
@@ -32,7 +33,21 @@ export interface RequestFromAssistant extends RequestWithUser {
 /** A request to a `@Public()` route: the account when a valid token came with it, else null. */
 export type RequestWithOptionalUser = Omit<Request, 'user'> & { user: UserDto | null };
 
-export interface OAuthUserPayload {
-  email: string;
+/** Somebody's account at a sign-in provider, as the provider describes it once they signed in. */
+export interface OutsideIdentity {
+  /** The provider's own identifier: the one thing about the account that never changes hands. */
+  subject: string;
+  /** What the person knows the account by, its address or its login. */
+  label: string;
+  email: string | null;
+  /**
+   * Whether the provider guarantees that the address is theirs. An address it does not vouch for
+   * may be somebody else's, so it opens nothing by itself.
+   */
+  vouched: boolean;
   name: string;
+}
+
+export interface OutsideAccount extends OutsideIdentity {
+  provider: SignInProvider;
 }

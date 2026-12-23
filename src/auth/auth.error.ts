@@ -1,5 +1,8 @@
 import { BadRequestException, ForbiddenException, HttpStatus } from '@nestjs/common';
 
+import { CodedException } from '../common/coded.exception';
+import type { UnconfirmedSignInDto } from './dto/auth-error-response.dto';
+
 /** Raised when a lifetime does not read as a time span such as `15m` or `7d`. */
 export class BadTimeSpanError extends Error {
   constructor(value: string) {
@@ -28,6 +31,16 @@ export function emailNotVerified(): ForbiddenException {
     message: 'Confirm your email address before signing in',
     code: 'EMAIL_NOT_VERIFIED' satisfies AuthErrorCode,
   });
+}
+
+/** The same refusal to somebody who signed in through a provider, who typed no address. */
+export function unconfirmedSignIn(email: string, mailed: boolean): CodedException {
+  return new CodedException(
+    HttpStatus.FORBIDDEN,
+    'EMAIL_NOT_VERIFIED' satisfies UnconfirmedSignInDto['code'],
+    'Confirm your email address before signing in',
+    { email, mailed } satisfies Pick<UnconfirmedSignInDto, 'email' | 'mailed'>,
+  );
 }
 
 export function invalidEmailToken(): BadRequestException {

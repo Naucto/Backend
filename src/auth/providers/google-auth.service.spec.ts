@@ -60,9 +60,34 @@ describe('GoogleAuthService', () => {
 
     const result = await service.authenticate({ code: 'code', codeVerifier: 'verifier' });
 
-    expect(result).toEqual({ email: 'ada@example.com', name: 'Ada' });
+    expect(result).toEqual({
+      subject: '1',
+      label: 'ada@example.com',
+      email: 'ada@example.com',
+      vouched: true,
+      name: 'Ada',
+    });
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it.each([false, undefined, 'true'])(
+    'does not vouch for an address Google does not say is verified (%p)',
+    async (verified) => {
+      withEnv(FULL_CONFIG);
+      const service = new GoogleAuthService();
+      global.fetch = jest
+        .fn()
+        .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: 'at' }) })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ email: 'ada@example.com', email_verified: verified, sub: '1' }),
+        }) as unknown as typeof fetch;
+
+      await expect(
+        service.authenticate({ code: 'code', codeVerifier: 'verifier' }),
+      ).resolves.toMatchObject({ email: 'ada@example.com', vouched: false });
+    },
+  );
 
   it('blames the provider, not the token, when the profile cannot be fetched', async () => {
     withEnv(FULL_CONFIG);

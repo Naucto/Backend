@@ -71,6 +71,7 @@ model User {
 
   refreshTokens RefreshToken[]
   emailTokens   EmailToken[]
+  linkedAccounts LinkedAccount[]
   notifications Notification[]
   featuredReleases FeaturedRelease[] @relation("FeaturedReleaseCurator")
 

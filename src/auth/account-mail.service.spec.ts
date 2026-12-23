@@ -1,6 +1,7 @@
 import { uuidOf } from '../../test/uuid';
 import { MailService } from '../mail/mail.service';
 import { MailRenderer } from '../mail/mail-renderer.service';
+import { PrismaService } from '../prisma/prisma.service';
 import { AccountMailService } from './account-mail.service';
 import { EmailTokenService } from './email-token.service';
 
@@ -10,12 +11,15 @@ describe('AccountMailService', () => {
 
   let tokens: { issue: jest.Mock };
   let mail: { sendInBackground: jest.Mock };
+  let renderer: { verifyEmail: jest.Mock; resetPassword: jest.Mock };
+  let prisma: { linkedAccount: { findFirst: jest.Mock } };
   let service: AccountMailService;
 
   beforeEach(() => {
+    prisma = { linkedAccount: { findFirst: jest.fn().mockResolvedValue(null) } };
     tokens = { issue: jest.fn() };
     mail = { sendInBackground: jest.fn() };
-    const renderer = {
+    renderer = {
       verifyEmail: jest.fn().mockReturnValue(rendered),
       resetPassword: jest.fn().mockReturnValue(rendered),
     };
@@ -23,6 +27,7 @@ describe('AccountMailService', () => {
       tokens as unknown as EmailTokenService,
       mail as unknown as MailService,
       renderer as unknown as MailRenderer,
+      prisma as unknown as PrismaService,
     );
   });
 
@@ -51,4 +56,25 @@ describe('AccountMailService', () => {
       expect(mail.sendInBackground).not.toHaveBeenCalled();
     },
   );
+
+  it('should name the outside account the address was signed up with, which confirming lets in', async () => {
+    tokens.issue.mockResolvedValue('the-token');
+    prisma.linkedAccount.findFirst.mockResolvedValue({
+      provider: 'microsoft',
+      label: 'someone@example.com',
+    });
+
+    await expect(service.sendVerification(user)).resolves.toBe(true);
+
+    expect(renderer.verifyEmail).toHaveBeenCalledWith(
+      'en',
+      expect.objectContaining({ outside: { provider: 'Microsoft', label: 'someone@example.com' } }),
+    );
+  });
+
+  it('should say that no confirmation went out during the cooldown', async () => {
+    tokens.issue.mockResolvedValue(null);
+
+    await expect(service.sendVerification(user)).resolves.toBe(false);
+  });
 });

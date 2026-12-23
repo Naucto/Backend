@@ -34,6 +34,7 @@ describe('AccountDeletionService', () => {
     workSession: { deleteMany: jest.fn(), findMany: jest.fn() },
     refreshToken: { deleteMany: jest.fn() },
     emailToken: { deleteMany: jest.fn() },
+    linkedAccount: { deleteMany: jest.fn() },
     friendship: { deleteMany: jest.fn(), findMany: jest.fn() },
     friendRequest: { deleteMany: jest.fn() },
     userBlock: { deleteMany: jest.fn() },
@@ -87,6 +88,15 @@ describe('AccountDeletionService', () => {
     expect(moderationLog.scrubAccount).toHaveBeenCalledWith(prisma, uuidOf(7));
     expect(prisma.user.update.mock.invocationCallOrder[0]).toBeLessThan(
       moderationLog.scrubAccount.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  // Before it, a sign-in under way could still write one on the account being erased.
+  it('takes the outside accounts linked to it once the account itself is gone', async () => {
+    await service.deleteAccount(uuidOf(7), false, { by: 'self' });
+
+    expect(prisma.user.update.mock.invocationCallOrder[0]).toBeLessThan(
+      prisma.linkedAccount.deleteMany.mock.invocationCallOrder[0]!,
     );
   });
 
@@ -182,6 +192,7 @@ describe('AccountDeletionService', () => {
 
     expect(prisma.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: uuidOf(7) } });
     expect(prisma.emailToken.deleteMany).toHaveBeenCalledWith({ where: { userId: uuidOf(7) } });
+    expect(prisma.linkedAccount.deleteMany).toHaveBeenCalledWith({ where: { userId: uuidOf(7) } });
     expect(prisma.friendship.deleteMany).toHaveBeenCalledWith({
       where: { OR: [{ userAId: uuidOf(7) }, { userBId: uuidOf(7) }] },
     });

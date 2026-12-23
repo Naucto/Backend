@@ -1,4 +1,8 @@
-import { BadGatewayException, ServiceUnavailableException } from '@nestjs/common';
+import {
+  BadGatewayException,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
 
 import { withEnv } from '../../../test/env';
 import { GithubAuthService } from './github-auth.service';
@@ -28,30 +32,52 @@ describe('GithubAuthService', () => {
     expect(new GithubAuthService().isAvailable).toBe(true);
   });
 
-  it('returns the user payload on a successful code exchange', async () => {
+  /** GitHub answering a code, a profile and the addresses of the account, in that order. */
+  const signIn = async (profile: object, emails: object[]): Promise<unknown> => {
     withEnv(FULL_CONFIG);
-    const service = new GithubAuthService();
-
-    const fetchMock = jest
+    global.fetch = jest
       .fn()
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ access_token: 'at' }),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          login: 'ada',
-          name: 'Ada',
-          email: 'ada@example.com',
-        }),
-      });
-    global.fetch = fetchMock as unknown as typeof fetch;
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: 'at' }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => profile })
+      .mockResolvedValueOnce({ ok: true, json: async () => emails }) as unknown as typeof fetch;
 
-    const result = await service.authenticate('code');
+    return new GithubAuthService().authenticate('code');
+  };
 
-    expect(result).toEqual({ email: 'ada@example.com', name: 'Ada' });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+  const profile = { id: 42, login: 'ada', name: 'Ada', email: 'public@example.com' };
+
+  it('knows the account by its number, and takes its primary address over its public one', async () => {
+    await expect(
+      signIn(profile, [
+        { email: 'public@example.com', primary: false, verified: true },
+        { email: 'ada@example.com', primary: true, verified: true },
+      ]),
+    ).resolves.toEqual({
+      subject: '42',
+      label: 'ada',
+      email: 'ada@example.com',
+      vouched: true,
+      name: 'Ada',
+    });
+  });
+
+  it('does not vouch for a primary address GitHub has not verified', async () => {
+    await expect(
+      signIn(profile, [
+        { email: 'ada@example.com', primary: true, verified: false },
+        { email: 'other@example.com', primary: false, verified: true },
+      ]),
+    ).resolves.toMatchObject({ email: 'ada@example.com', vouched: false });
+  });
+
+  it('answers no address when the account shows none', async () => {
+    await expect(signIn(profile, [])).resolves.toMatchObject({ email: null, vouched: false });
+  });
+
+  it('refuses a profile without its number, which is all a link goes by', async () => {
+    await expect(signIn({ login: 'ada', name: null }, [])).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
   });
 
   it('answers 503, not 401, when the provider cannot be reached', async () => {

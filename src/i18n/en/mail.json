@@ -11,6 +11,7 @@
     "tag": "Welcome",
     "heading": "Confirm your email address",
     "intro": "Hi {name}, thanks for signing up. Confirm your email address to save, publish and play with friends.",
+    "outside": "Once your address is confirmed, the {provider} account {label} can sign in to your Naucto account. If it is not yours, don’t confirm.",
     "action": "Confirm my email",
     "expiry": "This link works once and expires in {hours} hours.",
     "ignore": "If you didn’t create an account, you can ignore this email."
