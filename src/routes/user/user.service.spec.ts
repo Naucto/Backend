@@ -77,6 +77,18 @@ describe('UserService', () => {
       );
     });
 
+    it('stores an address in lower case, whichever way the account is made', async () => {
+      prisma.user.create.mockResolvedValue({ id: uuidOf(5) });
+
+      await service.create({ email: 'Ada@Example.com', username: 'ada', password: 'Secret-123' });
+      await service.createOAuthUser('Ada@Example.com', 'ada');
+
+      const stored = prisma.user.create.mock.calls.map(
+        ([{ data }]: [{ data: { email: string } }]) => data.email,
+      );
+      expect(stored).toEqual(['ada@example.com', 'ada@example.com']);
+    });
+
     it('records nothing when the account cannot be created', async () => {
       prisma.user.create.mockRejectedValue(new Error('taken'));
 
@@ -84,6 +96,12 @@ describe('UserService', () => {
 
       expect(facts.record).not.toHaveBeenCalled();
     });
+  });
+
+  it('finds an account whatever the case its address is typed in', async () => {
+    await service.findByEmail(' Ada@Example.com');
+
+    expect(prisma.user.findUnique).toHaveBeenCalledWith({ where: { email: 'ada@example.com' } });
   });
 
   describe('updateMyProfile', () => {

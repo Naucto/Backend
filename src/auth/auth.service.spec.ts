@@ -259,23 +259,8 @@ describe('AuthService', () => {
     };
 
     it('should throw ConflictException if email already exists', async () => {
-      userService.findAll.mockImplementation(
-        async (params?: Prisma.UserFindManyArgs): Promise<User[]> => {
-          const where = params?.where || {};
-          let emailFilter: string | undefined;
-          if (where.email) {
-            if (typeof where.email === 'string') {
-              emailFilter = where.email;
-            } else if ('equals' in where.email && typeof where.email.equals === 'string') {
-              emailFilter = where.email.equals;
-            }
-          }
-          if (emailFilter === 'exists@example.com') {
-            return [userRow({ email: emailFilter, username: 'user' })];
-          }
-          return [];
-        },
-      );
+      userService.findByEmail.mockResolvedValue(userRow({ email: 'exists@example.com' }));
+      userService.findAll.mockResolvedValue([]);
 
       await expect(
         authService.register({
@@ -294,6 +279,7 @@ describe('AuthService', () => {
     });
 
     it('should throw ConflictException if username already exists', async () => {
+      userService.findByEmail.mockResolvedValue(undefined);
       userService.findAll.mockImplementation(
         async (params?: Prisma.UserFindManyArgs): Promise<User[]> => {
           const where = params?.where || {};
@@ -331,6 +317,7 @@ describe('AuthService', () => {
     });
 
     it('should create the user, mail the confirmation link and sign nobody in', async () => {
+      userService.findByEmail.mockResolvedValue(undefined);
       userService.findAll.mockResolvedValue([]);
       const created = userRow({ email: 'new@example.com', username: 'newUser' });
       userService.create.mockResolvedValue(created);

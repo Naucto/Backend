@@ -143,11 +143,11 @@ export class AuthService {
   /** Creates the account unconfirmed and mails the link that confirms it; nobody is signed in. */
   async register(createUserDto: CreateUserDto): Promise<RegisterResponseDto> {
     const [existingByEmail, existingByUsername] = await Promise.all([
-      this.userService.findAll({ where: { email: createUserDto.email } }),
+      this.userService.findByEmail(createUserDto.email),
       this.userService.findAll({ where: { username: createUserDto.username } }),
     ]);
 
-    if (existingByEmail.length > 0) {
+    if (existingByEmail) {
       throw conflictViolation('Email already in use', 'email', 'EMAIL_TAKEN');
     }
 
