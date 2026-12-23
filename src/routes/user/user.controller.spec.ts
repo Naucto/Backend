@@ -10,6 +10,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 
 import { uuidOf } from '../../../test/uuid';
+import { RecentAuthentication } from '../../auth/access/recent-authentication';
 import { USER } from '../../auth/access/roles';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AnalyticsFactService } from '../analytics/analytics-fact.service';
@@ -47,6 +48,7 @@ describe('UserController', () => {
         ProfileAssetService,
         { provide: AccountDeletionService, useValue: accountDeletion },
         { provide: AnalyticsFactService, useValue: { record: jest.fn() } },
+        { provide: RecentAuthentication, useValue: {} },
         {
           provide: PrismaService,
           useValue: {
@@ -152,7 +154,7 @@ describe('UserController', () => {
   });
 
   describe('PATCH /users/profile', () => {
-    const req = { user: { id: uuidOf(7) } } as any;
+    const req = { user: { id: uuidOf(7) }, authInfo: { sessionId: uuidOf(9) } } as any;
 
     beforeEach(() => {
       userService.updateMyProfile = jest
@@ -164,13 +166,21 @@ describe('UserController', () => {
     it('clears a field sent blank', async () => {
       await controller.updateMyProfile({ description: '   ' }, req);
 
-      expect(userService.updateMyProfile).toHaveBeenCalledWith(uuidOf(7), { description: null });
+      expect(userService.updateMyProfile).toHaveBeenCalledWith(
+        uuidOf(7),
+        { description: null },
+        uuidOf(9),
+      );
     });
 
     it('leaves alone a field the request does not carry', async () => {
       await controller.updateMyProfile({ colour: 'JADE' }, req);
 
-      expect(userService.updateMyProfile).toHaveBeenCalledWith(uuidOf(7), { colour: 'JADE' });
+      expect(userService.updateMyProfile).toHaveBeenCalledWith(
+        uuidOf(7),
+        { colour: 'JADE' },
+        uuidOf(9),
+      );
     });
 
     it('answers with the profile and its two image addresses', async () => {

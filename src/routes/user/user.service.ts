@@ -2,6 +2,7 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import { AnalyticsFactType, PersonalColour, Prisma, SessionJoinPolicy, User } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 
+import { RecentAuthentication } from '../../auth/access/recent-authentication';
 import { parseRole, RoleName } from '../../auth/access/roles';
 import { normalizeEmail } from '../../common/email-address';
 import { conflictViolation } from '../../common/validation/violation.exception';
@@ -41,6 +42,7 @@ export class UserService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly facts: AnalyticsFactService,
+    private readonly recentAuthentication: RecentAuthentication,
   ) {}
   private static readonly BCRYPT_SALT_ROUNDS = 10;
   private static readonly FRIEND_CODE_MAX_RETRIES = 5;
@@ -205,7 +207,11 @@ export class UserService {
     return [...exact, ...partial.filter((user) => !exactIds.has(user.id))].slice(0, limit);
   }
 
-  /** Writes the profile fields their owner edits: an absent field is left as it is, `null` clears it. */
+  /**
+   * Writes the profile fields their owner edits: an absent field is left as it is, `null` clears it.
+   * Another handle is how people would stop finding them, so it asks who they are again; the one
+   * they already have, which a form sends with the rest, does not.
+   */
   async updateMyProfile(
     id: string,
     data: {
@@ -214,7 +220,18 @@ export class UserService {
       username?: string;
       colour?: PersonalColour;
     },
+    sessionId: string | undefined,
   ): Promise<PublicProfile> {
+    if (data.username !== undefined) {
+      const { username } = await this.prisma.user.findUniqueOrThrow({
+        where: { id },
+        select: { username: true },
+      });
+      if (username !== data.username) {
+        await this.recentAuthentication.require(id, sessionId);
+      }
+    }
+
     try {
       return await this.prisma.user.update({
         where: { id },

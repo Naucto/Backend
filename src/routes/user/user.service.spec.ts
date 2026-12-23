@@ -1,8 +1,9 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Prisma } from '@prisma/client';
 
 import { uuidOf } from '../../../test/uuid';
+import { RecentAuthentication } from '../../auth/access/recent-authentication';
 import { ADMIN, USER } from '../../auth/access/roles';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AnalyticsFactService } from '../analytics/analytics-fact.service';
@@ -18,15 +19,23 @@ function uniqueViolation(): Prisma.PrismaClientKnownRequestError {
 describe('UserService', () => {
   let service: UserService;
   let prisma: {
-    user: { findUnique: jest.Mock; update: jest.Mock; findMany: jest.Mock; create: jest.Mock };
+    user: {
+      findUnique: jest.Mock;
+      findUniqueOrThrow: jest.Mock;
+      update: jest.Mock;
+      findMany: jest.Mock;
+      create: jest.Mock;
+    };
     $transaction: jest.Mock;
   };
   const facts = { record: jest.fn() };
+  const recentAuthentication = { require: jest.fn() };
 
   beforeEach(async () => {
     prisma = {
       user: {
         findUnique: jest.fn(),
+        findUniqueOrThrow: jest.fn().mockResolvedValue({ username: 'ada' }),
         update: jest.fn(),
         findMany: jest.fn(),
         create: jest.fn(),
@@ -35,6 +44,7 @@ describe('UserService', () => {
     };
     prisma.$transaction.mockImplementation((run: (tx: typeof prisma) => unknown) => run(prisma));
     facts.record.mockReset();
+    recentAuthentication.require.mockReset();
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -48,6 +58,7 @@ describe('UserService', () => {
           },
         },
         { provide: AnalyticsFactService, useValue: facts },
+        { provide: RecentAuthentication, useValue: recentAuthentication },
       ],
     }).compile();
 
@@ -116,10 +127,33 @@ describe('UserService', () => {
   });
 
   describe('updateMyProfile', () => {
+    const SESSION = uuidOf(9);
+
+    it('should ask who they are again before another handle, and write nothing on a refusal', async () => {
+      recentAuthentication.require.mockRejectedValue(new ForbiddenException());
+
+      await expect(
+        service.updateMyProfile(uuidOf(1), { username: 'louis', nickname: 'Louis' }, SESSION),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      expect(recentAuthentication.require).toHaveBeenCalledWith(uuidOf(1), SESSION);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('should not ask for anything else, nor for the handle they already have', async () => {
+      prisma.user.update.mockResolvedValue({});
+
+      await service.updateMyProfile(uuidOf(1), { username: 'ada', nickname: 'Louis' }, SESSION);
+      await service.updateMyProfile(uuidOf(1), { colour: 'JADE' }, SESSION);
+
+      expect(recentAuthentication.require).not.toHaveBeenCalled();
+      expect(prisma.user.update).toHaveBeenCalledTimes(2);
+    });
+
     it('should write the display name', async () => {
       prisma.user.update.mockResolvedValue({});
 
-      await service.updateMyProfile(uuidOf(1), { nickname: 'Louis' });
+      await service.updateMyProfile(uuidOf(1), { nickname: 'Louis' }, SESSION);
 
       expect(prisma.user.update).toHaveBeenCalledWith(
         expect.objectContaining({ data: { nickname: 'Louis' } }),
@@ -129,7 +163,7 @@ describe('UserService', () => {
     it('should leave alone what the request did not mention', async () => {
       prisma.user.update.mockResolvedValue({});
 
-      await service.updateMyProfile(uuidOf(1), { colour: 'JADE' });
+      await service.updateMyProfile(uuidOf(1), { colour: 'JADE' }, SESSION);
 
       expect(prisma.user.update).toHaveBeenCalledWith(
         expect.objectContaining({ data: { colour: 'JADE' } }),
@@ -140,7 +174,7 @@ describe('UserService', () => {
       prisma.user.update.mockRejectedValue(uniqueViolation());
 
       await expect(
-        service.updateMyProfile(uuidOf(1), { username: 'louis' }),
+        service.updateMyProfile(uuidOf(1), { username: 'louis' }, SESSION),
       ).rejects.toBeInstanceOf(ConflictException);
     });
   });

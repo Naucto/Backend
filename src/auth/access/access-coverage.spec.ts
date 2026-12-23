@@ -34,7 +34,12 @@ const KEPT_WHILE_SUSPENDED = [
  * Every route that asks who one is again once the last authentication is old. The ones that ask for
  * a part of what they do, or take the password in its place, do it in their service.
  */
-const ASKS_AGAIN = ['LinkedAccountsController.link', 'LinkedAccountsController.unlink'];
+const ASKS_AGAIN = [
+  'AiGrantsController.approve',
+  'LinkedAccountsController.link',
+  'LinkedAccountsController.unlink',
+  'ProjectController.remove',
+];
 
 interface AccessRoute extends ScannedRoute {
   allowedWhileSuspended: boolean;
