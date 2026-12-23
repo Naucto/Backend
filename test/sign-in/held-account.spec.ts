@@ -2,6 +2,7 @@ import { SignInProvider, User } from '@prisma/client';
 import { Client } from 'pg';
 import request from 'supertest';
 
+import { AuthService } from '../../src/auth/auth.service';
 import { EmailTokenService } from '../../src/auth/email-token.service';
 import { describeWithDatabase } from '../twins/twin-app';
 import { EMAIL, GIVEN, identity, PASSWORD, useSignInWorld } from './sign-in-world';
@@ -467,6 +468,56 @@ describeWithDatabase('an account that changes while somebody signs in to it', ()
         await expect(app().prisma.refreshToken.count()).resolves.toBe(0);
       });
 
+      it('lets no proof bring back a device signed out while it was given', async () => {
+        const user = await account();
+        const { bearer } = await open();
+
+        const response = await askedDuring(
+          [HOLD, `DELETE FROM "RefreshToken" WHERE "userId" = $1`],
+          user,
+          () =>
+            http()
+              .post('/auth/reauthenticate')
+              .set('Authorization', bearer)
+              .send({ proof: { password: PASSWORD } }),
+        );
+
+        expect(response.status).toBe(401);
+        expect(response.headers['set-cookie']).toBeUndefined();
+        await expect(app().prisma.refreshToken.count()).resolves.toBe(0);
+      });
+
+      it('is told to renew when a proof from another tab replaced its session, and signs out then', async () => {
+        const user = await account();
+        const { bearer } = await open();
+
+        const response = await askedDuring(
+          [HOLD, `DELETE FROM "RefreshToken" WHERE "userId" = $1`, SIGN_IN[1]!],
+          user,
+          ask('/auth/logout', bearer),
+        );
+
+        expect(response.status).toBe(401);
+        // The cookie the renewal needs is left to it.
+        expect(response.headers['set-cookie']).toBeUndefined();
+        await expect(app().prisma.refreshToken.count()).resolves.toBe(1);
+      });
+
+      it('leaves the sweep of expired sessions nothing to wait for', async () => {
+        const user = await account();
+        await app().prisma.refreshToken.create({
+          data: { userId: user.id, token: 'expired', expiresAt: new Date(0) },
+        });
+        const auth = app().nest.get(AuthService, { strict: false });
+
+        await app().prisma.$transaction(async (tx) => {
+          await tx.refreshToken.updateMany({ data: { token: 'being-ended' } });
+          await expect(auth.deleteExpiredSessions(new Date())).resolves.toBe(0);
+        });
+
+        await expect(auth.deleteExpiredSessions(new Date())).resolves.toBe(1);
+      });
+
       it('signs out nobody from a session that ended or an account being erased', async () => {
         const user = await account();
         const { bearer } = await open();
@@ -504,6 +555,58 @@ describeWithDatabase('an account that changes while somebody signs in to it', ()
       );
 
       expect(response.status).toBe(400);
+      await expect(app().prisma.aiGrant.count()).resolves.toBe(0);
+    });
+
+    const GRANT = `INSERT INTO "AiGrant" ("userId", "clientName", "accessTokenHash", "accessExpiresAt", "refreshTokenHash", "refreshExpiresAt")
+       VALUES ($1, 'Assistant', 'access', now() + interval '1 hour', encode(sha256('refresh'), 'hex'), now() + interval '1 day')`;
+
+    it('renews none that was disconnected just before', async () => {
+      const user = await account();
+      await app().prisma.$executeRawUnsafe(GRANT, user.id);
+
+      const response = await askedDuring(
+        [`UPDATE "AiGrant" SET "revokedAt" = now() WHERE "userId" = $1`],
+        user,
+        () =>
+          http()
+            .post('/ai/oauth/token')
+            .send({ grant_type: 'refresh_token', refresh_token: 'refresh' }),
+      );
+
+      expect(response.status).toBe(400);
+      await expect(app().prisma.aiGrant.count({ where: { revokedAt: null } })).resolves.toBe(0);
+    });
+
+    it('disconnects one that was renewing', async () => {
+      const user = await account();
+      await app().prisma.$executeRawUnsafe(GRANT, user.id);
+      const session = await sessionOf(user, 60);
+
+      const response = await askedDuring(
+        [`UPDATE "AiGrant" SET "refreshTokenHash" = 'renewed' WHERE "userId" = $1`],
+        user,
+        () => http().delete('/ai/grants').set('Authorization', session),
+      );
+
+      expect(response.status).toBe(204);
+      await expect(app().prisma.aiGrant.count({ where: { revokedAt: null } })).resolves.toBe(0);
+    });
+
+    it('hands no tokens on an account being erased', async () => {
+      const user = await account();
+      const { body: asked } = await http().post('/ai/oauth/device').send({}).expect(200);
+      await app().prisma.aiDeviceCode.updateMany({ data: { approved: true, userId: user.id } });
+
+      const response = await askedDuring(ERASURE, user, () =>
+        http().post('/ai/oauth/token').send({
+          grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+          device_code: asked.device_code,
+        }),
+      );
+
+      expect(response.status).toBe(400);
+      expect(response.body).toMatchObject({ error: 'access_denied' });
       await expect(app().prisma.aiGrant.count()).resolves.toBe(0);
     });
 

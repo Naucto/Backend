@@ -239,7 +239,7 @@ describe('AuthService', () => {
       );
     });
 
-    it('should open a session beside the others, taking away only those that expired', async () => {
+    it('should open a session beside the others', async () => {
       const mockUser = userRow({ id: uuidOf(3) });
       userService.findByEmail.mockResolvedValue(mockUser);
       held.mockResolvedValue(mockUser);
@@ -247,9 +247,7 @@ describe('AuthService', () => {
       await authService.login('test@example.com', 'password');
 
       const { deleteMany, create } = prismaService.tx.refreshToken;
-      expect(deleteMany.mock.calls).toEqual([
-        [{ where: { userId: uuidOf(3), expiresAt: { lte: expect.any(Date) } } }],
-      ]);
+      expect(deleteMany).not.toHaveBeenCalled();
       expect(create).toHaveBeenCalledTimes(1);
       expect(prismaService.refreshToken.create).not.toHaveBeenCalled();
     });

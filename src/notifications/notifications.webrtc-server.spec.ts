@@ -32,9 +32,12 @@ type ServerInternals = {
 const TOKENS: Record<string, unknown> = {
   'token-of-7': uuidOf(7),
   'token-of-8': uuidOf(8),
+  'token-of-a-session': uuidOf(7),
   'token-without-user': 'seven',
   'token-of-a-number': 7,
 };
+
+const SESSION = uuidOf(9);
 
 const notification: NotificationPayload = {
   id: uuidOf(1),
@@ -62,7 +65,7 @@ describe('NotificationWebRTCServer', () => {
       if (!(token in TOKENS)) {
         throw new Error('invalid token');
       }
-      return { sub: TOKENS[token] };
+      return { sub: TOKENS[token], ...(token === 'token-of-a-session' ? { sid: SESSION } : {}) };
     }),
   };
 
@@ -185,6 +188,22 @@ describe('NotificationWebRTCServer', () => {
       server.sendToUser(uuidOf(7), notification);
 
       expect(notificationsService.isActiveUser).toHaveBeenCalledWith(uuidOf(7), undefined);
+      expect(socket.close).toHaveBeenCalled();
+      expect(sent(socket)).toEqual([]);
+      expect(presence.onSocketOpen).not.toHaveBeenCalled();
+    });
+
+    // The end of the session finds only sockets already registered, so this one would stay open.
+    it('closes a socket whose session ended while it was being opened', async () => {
+      server.setPresenceHandler(presence);
+      notificationsService.isActiveUser.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+
+      const socket = await authenticate('token-of-a-session');
+
+      expect(notificationsService.isActiveUser.mock.calls).toEqual([
+        [uuidOf(7), SESSION],
+        [uuidOf(7), SESSION],
+      ]);
       expect(socket.close).toHaveBeenCalled();
       expect(sent(socket)).toEqual([]);
       expect(presence.onSocketOpen).not.toHaveBeenCalled();

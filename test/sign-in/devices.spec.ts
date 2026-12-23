@@ -2,6 +2,8 @@ import { User } from '@prisma/client';
 import request from 'supertest';
 import { WebSocket } from 'ws';
 
+import { EmailTokenService } from '../../src/auth/email-token.service';
+import { TasksService } from '../../src/tasks/tasks/tasks.service';
 import { describeWithDatabase } from '../twins/twin-app';
 import { EMAIL, GIVEN, identity, PASSWORD, useSignInWorld } from './sign-in-world';
 
@@ -27,6 +29,9 @@ describeWithDatabase('an account on several devices', () => {
 
   const renew = ({ cookie }: Device): request.Test =>
     http().post('/auth/refresh').set('Cookie', cookie);
+
+  const signOut = (bearer: string): request.Test =>
+    http().post('/auth/logout').set('Authorization', bearer);
 
   const signOutOthers = (bearer: string): request.Test =>
     http().post('/auth/logout/others').set('Authorization', bearer);
@@ -58,32 +63,22 @@ describeWithDatabase('an account on several devices', () => {
         await isIn(device);
       }
     });
+  });
 
-    it('takes away the sessions of the account that expired, and no other', async () => {
-      const user = await account();
-      const eve = await account({ email: 'eve@example.com', username: 'eve' });
-      await sessionOf(user, 1);
-      await app().prisma.refreshToken.createMany({
-        data: [user, eve].map(({ id }) => ({
-          userId: id,
-          token: `expired-of-${id}`,
-          expiresAt: new Date(Date.now() - 1000),
-        })),
-      });
-
-      await signedIn();
-
-      await expect(app().prisma.refreshToken.count({ where: { userId: user.id } })).resolves.toBe(
-        2,
-      );
-      await expect(app().prisma.refreshToken.count({ where: { userId: eve.id } })).resolves.toBe(1);
+  it('forgets the sessions that expired, of whoever they are, and no other', async () => {
+    const user = await account();
+    const open = await sessionOf(user, 60);
+    await app().prisma.refreshToken.create({
+      data: { userId: user.id, token: 'expired', expiresAt: new Date(Date.now() - 1000) },
     });
+
+    await app().nest.get(TasksService, { strict: false }).deleteExpiredSessions();
+
+    await expect(app().prisma.refreshToken.count()).resolves.toBe(1);
+    await expect(reads(open)).resolves.toBe(200);
   });
 
   describe('signing out', () => {
-    const signOut = (bearer: string): request.Test =>
-      http().post('/auth/logout').set('Authorization', bearer);
-
     it('signs out the device it is asked from, at once, and no other', async () => {
       await account();
       const phone = await signedIn();
@@ -238,6 +233,51 @@ describeWithDatabase('an account on several devices', () => {
 
       await closed(onPhone);
       expect(onLaptop.readyState).toBe(WebSocket.OPEN);
+    });
+
+    it.each([
+      [
+        'a proof given from it',
+        ({ bearer }: Device) =>
+          http()
+            .post('/auth/reauthenticate')
+            .set('Authorization', bearer)
+            .send({ proof: { password: PASSWORD } }),
+      ],
+      ['its sign-out', ({ bearer }: Device) => signOut(bearer)],
+      [
+        'a password changed from it',
+        ({ bearer }: Device) =>
+          http()
+            .patch('/auth/password')
+            .set('Authorization', bearer)
+            .send({ newPassword: NEW_PASSWORD }),
+      ],
+    ])('closes with %s', async (_case, end) => {
+      await account();
+      const device = await signedIn();
+      const socket = await listening(device.bearer);
+      expect(socket.readyState).toBe(WebSocket.OPEN);
+
+      expect((await end(device)).status).toBeLessThan(300);
+
+      await closed(socket);
+    });
+
+    it('closes with a password reset', async () => {
+      const user = await account();
+      const socket = await listening((await signedIn()).bearer);
+      expect(socket.readyState).toBe(WebSocket.OPEN);
+      const token = await app()
+        .nest.get(EmailTokenService, { strict: false })
+        .issue(user.id, 'RESET_PASSWORD');
+
+      await http()
+        .post('/auth/reset-password')
+        .send({ token, newPassword: NEW_PASSWORD })
+        .expect(201);
+
+      await closed(socket);
     });
 
     it('does not open again with the token it kept', async () => {
