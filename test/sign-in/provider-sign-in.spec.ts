@@ -277,4 +277,15 @@ describeWithDatabase('signing in through a provider', () => {
 
     await expect(signedInAs(await signIn('google', identity()))).resolves.not.toBe(erased);
   });
+
+  it('starts over when a link was left on an account since erased', async () => {
+    const erased = await account({ deletedAt: new Date(), email: 'deleted@naucto.invalid' });
+    await link(erased, 'google', 'ada-outside');
+
+    const id = await signedInAs(await signIn('google', identity()));
+
+    expect(id).not.toBe(erased.id);
+    await expect(linksOf(erased.id)).resolves.toEqual([]);
+    await expect(linksOf(id)).resolves.toHaveLength(1);
+  });
 });

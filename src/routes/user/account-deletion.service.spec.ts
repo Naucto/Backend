@@ -21,7 +21,7 @@ import { S3Service } from '../s3/s3.service';
 import { AccountDeletionService, USER_RELATION_FATES } from './account-deletion.service';
 import { ProfileAssetService } from './profile-asset.service';
 
-const OWNER = { by: 'self', authenticatedAt: new Date() } as const;
+const OWNER = { by: 'self', sessionId: uuidOf(9) } as const;
 
 describe('AccountDeletionService', () => {
   let service: AccountDeletionService;

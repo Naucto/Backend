@@ -15,6 +15,8 @@ import { GithubAuthService } from './providers/github-auth.service';
 import { GoogleAuthService } from './providers/google-auth.service';
 import { MicrosoftAuthService } from './providers/microsoft-auth.service';
 
+jest.mock('./hold-account', () => ({ holdAccount: async () => USER }));
+
 const USER = { id: uuidOf(7), email: 'ada@example.com' };
 
 interface StoredToken {
@@ -48,7 +50,7 @@ class TokenStore {
     findUnique: async ({ where }: { where: { token: string } }): Promise<unknown> => {
       const row = this.rows.find((candidate) => candidate.token === where.token);
 
-      return row ? { ...row, user: USER } : null;
+      return row ?? null;
     },
     delete: async ({ where }: { where: { id: string } }): Promise<StoredToken> => {
       const index = this.rows.findIndex((row) => row.id === where.id);

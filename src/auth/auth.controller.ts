@@ -56,6 +56,18 @@ import { decryptRefreshToken, encryptRefreshToken } from './refresh-cookie.crypt
 const MINUTE_MS = 60_000;
 
 const THROTTLE_SETTINGS = { identity: { limit: 5, ttl: MINUTE_MS } };
+/**
+ * Five guesses for each offer, so a class behind one address does not share them. An offer costs a
+ * sign-in through a provider, and the address bounds what somebody asking for many can try.
+ */
+const PENDING_LINK_THROTTLE = {
+  identity: {
+    ...THROTTLE_SETTINGS.identity,
+    getTracker: ({ body }: { body?: { pendingLink?: unknown } }): string =>
+      String(body?.pendingLink),
+  },
+  ip: { limit: 60, ttl: MINUTE_MS },
+};
 const UNCONFIRMED_SIGN_IN_RESPONSE = {
   status: HttpStatus.FORBIDDEN,
   description: 'Address of the account still to be confirmed (code EMAIL_NOT_VERIFIED)',
@@ -338,7 +350,7 @@ export class AuthController {
   @Public()
   @Post('pending-link')
   @UseGuards(ThrottlerGuard)
-  @Throttle(THROTTLE_SETTINGS)
+  @Throttle(PENDING_LINK_THROTTLE)
   @ApiResponse(TOO_MANY_REQUESTS_RESPONSE)
   @ApiOperation({
     summary: 'Link the outside account a sign-in offered to link, and sign in',
@@ -449,7 +461,7 @@ export class AuthController {
   ): Promise<{ success: boolean }> {
     const { refresh_token } = await this.authService.changePassword(req.user.id, dto.newPassword, {
       password: dto.currentPassword,
-      authenticatedAt: req.authInfo.authenticatedAt,
+      sessionId: req.authInfo.sessionId,
     });
 
     this.setRefreshCookie(res, refresh_token);

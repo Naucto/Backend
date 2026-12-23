@@ -318,14 +318,41 @@ describeWithDatabase('linking an outside account while signing in', () => {
       );
     });
 
-    it('a sixth try within a minute', async () => {
+    it('a sixth try of one offer within a minute, and not the first of another', async () => {
       await account();
+      await account({ email: 'bob@example.com', username: 'bob' });
       const pendingLink = await offered();
       for (let index = 0; index < 5; index++) {
         await complete(pendingLink, { password: 'Wrong-123' }).expect(403);
       }
 
       await complete(pendingLink, { password: PASSWORD }).expect(429);
+      const { body } = await signIn(
+        'microsoft',
+        identity({ subject: 'bobs', email: 'bob@example.com', vouched: false }),
+      ).expect(409);
+      await complete(body.pendingLink, { password: PASSWORD }).expect(201);
+    });
+
+    it('the sixty-first try of an address within a minute, whatever it tries', async () => {
+      for (let index = 0; index < 60; index++) {
+        await complete(`made-up-${String(index)}`, { password: PASSWORD }).expect(410);
+      }
+
+      await complete('made-up', { password: PASSWORD }).expect(429);
+    });
+
+    it('a vouched-for proof of an unconfirmed account, which it does not link either', async () => {
+      const user = await account({ emailVerifiedAt: null });
+      const pendingLink = await offered();
+      answer('google', identity());
+
+      await linksNothing(
+        await complete(pendingLink, { google: GIVEN.google }),
+        403,
+        'PROOF_REFUSED',
+      );
+      await expect(linksOf(user.id)).resolves.toEqual([]);
     });
   });
 

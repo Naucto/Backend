@@ -27,18 +27,40 @@ describe('recentFor', () => {
 
 describe('RecentAuthentication', () => {
   const findUniqueOrThrow = jest.fn();
+  const findFirst = jest.fn();
   const recent = new RecentAuthentication({
     user: { findUniqueOrThrow },
+    refreshToken: { findFirst },
   } as unknown as PrismaService);
+  const SESSION = uuidOf(9);
   const refusal = { status: 403, response: { code: 'REAUTHENTICATION_REQUIRED' } };
 
   beforeEach(() => {
+    findFirst.mockReset();
     findUniqueOrThrow.mockReset().mockResolvedValue({ password: 'hash', linkedAccounts: [] });
   });
 
-  it('lets a recent session through without reading the account', async () => {
-    await expect(recent.require(uuidOf(1), minutesAgo(14))).resolves.toBeUndefined();
-    expect(findUniqueOrThrow).not.toHaveBeenCalled();
+  it('lets through a session proven recently, and says when', async () => {
+    const authenticatedAt = minutesAgo(14);
+    findFirst.mockResolvedValue({ authenticatedAt });
+
+    await expect(recent.require(uuidOf(1), SESSION)).resolves.toBe(authenticatedAt);
+    expect(findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: SESSION, userId: uuidOf(1), expiresAt: { gt: expect.any(Date) } },
+      }),
+    );
+  });
+
+  it('refuses a session that is no longer open', async () => {
+    findFirst.mockResolvedValue(null);
+
+    await expect(recent.require(uuidOf(1), SESSION)).rejects.toMatchObject(refusal);
+  });
+
+  it('refuses a token that names none, and looks for none', async () => {
+    await expect(recent.require(uuidOf(1), undefined)).rejects.toMatchObject(refusal);
+    expect(findFirst).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -59,7 +81,9 @@ describe('RecentAuthentication', () => {
         linkedAccounts: providers.map((provider) => ({ provider })),
       });
 
-      await expect(recent.require(uuidOf(1), minutesAgo(16))).rejects.toMatchObject({
+      findFirst.mockResolvedValue({ authenticatedAt: minutesAgo(16) });
+
+      await expect(recent.require(uuidOf(1), SESSION)).rejects.toMatchObject({
         status: 403,
         response: { code: 'REAUTHENTICATION_REQUIRED', methods },
       });
@@ -72,38 +96,38 @@ describe('RecentAuthentication', () => {
     it('takes the right one in place of a recent session, and as a new proof', async () => {
       const provenAt = await recent.requireOrPassword(account, {
         password: 'right',
-        authenticatedAt: null,
       });
 
       expect(recentFor(provenAt)).toBeGreaterThan(890);
+      expect(findFirst).not.toHaveBeenCalled();
     });
 
     it('refuses a wrong one, however recent the session', async () => {
       await expect(
-        recent.requireOrPassword(account, { password: 'wrong', authenticatedAt: new Date() }),
+        recent.requireOrPassword(account, { password: 'wrong', sessionId: SESSION }),
       ).rejects.toBeInstanceOf(UnauthorizedException);
     });
 
     it('takes a recent session without one, and leaves the proof its age', async () => {
       const authenticatedAt = minutesAgo(10);
+      findFirst.mockResolvedValue({ authenticatedAt });
 
-      await expect(recent.requireOrPassword(account, { authenticatedAt })).resolves.toBe(
+      await expect(recent.requireOrPassword(account, { sessionId: SESSION })).resolves.toBe(
         authenticatedAt,
       );
     });
 
     it('refuses an old session without one', async () => {
-      await expect(
-        recent.requireOrPassword(account, { authenticatedAt: minutesAgo(16) }),
-      ).rejects.toMatchObject(refusal);
+      findFirst.mockResolvedValue({ authenticatedAt: minutesAgo(16) });
+
+      await expect(recent.requireOrPassword(account, { sessionId: SESSION })).rejects.toMatchObject(
+        refusal,
+      );
     });
 
     it('is not taken for an account that has none', async () => {
       await expect(
-        recent.requireOrPassword(
-          { ...account, password: null },
-          { password: 'anything', authenticatedAt: null },
-        ),
+        recent.requireOrPassword({ ...account, password: null }, { password: 'anything' }),
       ).rejects.toMatchObject(refusal);
     });
   });

@@ -237,17 +237,22 @@ don't re-implement.
 - **Proving the address of an unconfirmed account throws out whoever set it up**: a vouched-for
   sign-in and a password reset both drop its sessions, its outside accounts and its old password.
   The confirmation mail names the outside account that confirming would let in.
-- What a sign-in reads of an account is read with its row held (`hold`), so a deletion, a reset or
-  another sign-in cannot change it in between. Two first sign-ins at once meet on a unique key, and
-  the loser decides again.
+- What a sign-in reads of an account is read with its row held (`holdAccount`), so a deletion, a
+  reset or another sign-in cannot change it in between. **Whatever opens a session holds the account
+  first**, a password and a renewal included, or it would outlive a reset that commits beside it.
+  Two first sign-ins at once meet on a unique key, and the loser decides again.
+  `test/sign-in/held-account.spec.ts` puts requests in the orders this is for.
 - `test/sign-in/` plays every branch over HTTP on a real Postgres, as the twin runs do.
 
 **Who is there now** (`src/auth/access/recent-authentication.ts`): a session outlives the person at
 the keyboard, so a sensitive change asks who they are again.
 
 - `RefreshToken.authenticatedAt` is when the holder of a session last proved who they are, by a
-  password, a provider or a mailed link. A renewal carries it over, and the access token says it as
-  `auth_time`. A session that does not say counts as too old.
+  password, a provider or a mailed link. A renewal carries it over. A session that does not say
+  counts as too old.
+- An access token names its session (`sid`, the id of the refresh token, which a renewal keeps), and
+  the session has to be open still: a token outlives by up to an hour the reset, the sign-out or the
+  password change that ended it, and may read meanwhile, never make a sensitive change.
 - Past fifteen minutes the change answers 403 `REAUTHENTICATION_REQUIRED` with what the account can
   prove itself with (`signInMethodsOf`). Never a 401, which a client reads as a session to renew.
   Every answer with an access token says how long is left (`recent_for`).
