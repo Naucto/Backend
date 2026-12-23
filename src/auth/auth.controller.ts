@@ -60,16 +60,17 @@ import { decryptRefreshToken, encryptRefreshToken } from './refresh-cookie.crypt
 const MINUTE_MS = 60_000;
 
 const THROTTLE_SETTINGS = { identity: { limit: 5, ttl: MINUTE_MS } };
+/** Runs before the body is validated, so it may be anything. */
+const pendingLinkOf = ({ body }: { body?: { pendingLink?: unknown } }): string =>
+  typeof body?.pendingLink === 'string' ? body.pendingLink : '';
+
 /**
- * Five guesses for each offer, so a class behind one address does not share them. An offer costs a
- * sign-in through a provider, and the address bounds what somebody asking for many can try.
+ * What bounds the guesses at a password is the count per address: a new offer, with a count of its
+ * own, only takes another sign-in through the provider. The count per offer is there so that a class
+ * behind one address does not share five tries.
  */
 const PENDING_LINK_THROTTLE = {
-  identity: {
-    ...THROTTLE_SETTINGS.identity,
-    getTracker: ({ body }: { body?: { pendingLink?: unknown } }): string =>
-      String(body?.pendingLink),
-  },
+  identity: { ...THROTTLE_SETTINGS.identity, getTracker: pendingLinkOf },
   ip: { limit: 60, ttl: MINUTE_MS },
 };
 const UNCONFIRMED_SIGN_IN_RESPONSE = {

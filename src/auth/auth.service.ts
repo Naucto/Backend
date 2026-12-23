@@ -10,6 +10,7 @@ import { isUniqueViolation, PrismaService } from '../prisma/prisma.service';
 import { CreateUserDto } from '../routes/user/dto/create-user.dto';
 import { UserService } from '../routes/user/user.service';
 import { Credentials, RecentAuthentication, recentFor } from './access/recent-authentication';
+import { accountSuspended, currentSuspension } from './access/suspension';
 import { AccountMailService } from './account-mail.service';
 import {
   accountLinkRequired,
@@ -322,8 +323,13 @@ export class AuthService {
         if (!held) {
           throw new UnauthorizedException('Account not found');
         }
-        // Asked again now that the provider answered: a link made in a session the owner has just
-        // ended would be the way back in of whoever they threw out.
+        // Both looked at again now that the provider answered: staff may have suspended the account,
+        // and a link made in a session the owner has just ended would be the way back in of whoever
+        // they threw out.
+        const suspension = currentSuspension(held);
+        if (suspension) {
+          throw accountSuspended(suspension);
+        }
         await this.recentAuthentication.require(userId, sessionId, tx);
         return { account: held, ...(await this.linkedAccounts.add(userId, outside, tx)) };
       }),
@@ -356,7 +362,10 @@ export class AuthService {
     }
 
     if (storedToken.expiresAt.getTime() < Date.now()) {
-      await this.prisma.refreshToken.delete({ where: { id: storedToken.id } });
+      // A renewal may have given the row another token since it was read.
+      await this.prisma.refreshToken.deleteMany({
+        where: { id: storedToken.id, token: storedFormOf(oldToken) },
+      });
       throw new UnauthorizedException('Refresh token expired');
     }
 

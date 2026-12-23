@@ -33,7 +33,7 @@
     "linkedNotYou": "If this was not you, unlink it in your settings, then change your password. That signs out every other device.",
     "unlinked": "{provider} was unlinked from your account",
     "unlinkedIntro": "Hi {name}, {label} can no longer sign in to your Naucto account. It was unlinked on {date} UTC.",
-    "unlinkedNotYou": "If this was not you, change your password. That signs out every other device.",
+    "unlinkedNotYou": "If this was not you, choose a new password with “Forgot your password?” on the sign-in page, then check your linked accounts in your settings.",
     "action": "Open my settings"
   },
   "notification": {

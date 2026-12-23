@@ -235,6 +235,44 @@ describeWithDatabase('an account that changes while somebody signs in to it', ()
       expect(response.status).toBe(400);
     });
 
+    it('so a project waits for an erasure, and never the erasure for it', async () => {
+      const user = await account();
+      const session = await sessionOf(user, 1);
+
+      const response = await askedDuring(
+        [`SELECT pg_advisory_xact_lock(1, hashtext($1::uuid::text))`],
+        user,
+        () =>
+          http()
+            .post('/projects')
+            .set('Authorization', session)
+            .send({ name: 'Game', shortDesc: 'A game' }),
+        // What the project points at, which its insert would keep from changing.
+        [`UPDATE "User" SET email = 'deleted@naucto.invalid' WHERE id = $1`],
+      );
+
+      expect(response.status).toBe(201);
+    });
+
+    it('and holds up nothing that only points at the account', async () => {
+      const user = await account();
+
+      const response = await askedDuring(
+        [
+          `INSERT INTO "Project" (name, "shortDesc", "userId", "updatedAt") VALUES ('Game', 'A game', $1, now())`,
+        ],
+        user,
+        () => http().post('/auth/login').send({ email: EMAIL, password: PASSWORD }),
+        // Fails when the sign-in waits for it, a division by zero.
+        [
+          `SELECT 1 / (CASE WHEN count(*) > 0 THEN 0 ELSE 1 END) FROM pg_stat_activity
+           WHERE datname = current_database() AND wait_event_type = 'Lock' AND $1::uuid IS NOT NULL`,
+        ],
+      );
+
+      expect(response.status).toBe(201);
+    });
+
     it('and does not erase it for the password a reset was replacing', async () => {
       const user = await account();
 

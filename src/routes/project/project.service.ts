@@ -21,6 +21,7 @@ import { BlocksService } from '../../visibility/blocks.service';
 import { visibleTo } from '../../visibility/visible-to';
 import { worksOn } from '../../visibility/works-on';
 import { AnalyticsFactService, projectCreatedFactKey } from '../analytics/analytics-fact.service';
+import { lockAccount } from '../analytics/identity-locks';
 import { EdgeService, versionedUrl } from '../s3/edge.service';
 import { DownloadedFile } from '../s3/s3.interface';
 import { S3Service } from '../s3/s3.service';
@@ -267,6 +268,9 @@ export class ProjectService {
     }
 
     return this.prisma.$transaction(async (tx) => {
+      // The fact below takes it too, but the project points at the account, which an erasure changes
+      // once it has this lock: the other order would have the two wait for each other.
+      await lockAccount(tx, userId, 'shared');
       const project = await tx.project.create({
         data: {
           ...createProjectDto,

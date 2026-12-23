@@ -179,6 +179,24 @@ describeWithDatabase('managing what an account signs in with', () => {
       expect(mails()).toEqual([]);
     });
 
+    it('links nothing to an account suspended while the provider answers', async () => {
+      const user = await account();
+      answer('google').mockImplementation(async () => {
+        await app().prisma.user.update({
+          where: { id: user.id },
+          data: { suspendedAt: new Date() },
+        });
+        return identity();
+      });
+
+      const response = await add(user);
+
+      expect(response.status).toBe(403);
+      expect(response.body).toMatchObject({ code: 'ACCOUNT_SUSPENDED' });
+      await expect(linksOf(user.id)).resolves.toEqual([]);
+      expect(mails()).toEqual([]);
+    });
+
     it('answers what the provider refuses without a 401, which would end the session', async () => {
       answer('google').mockRejectedValue(new UnauthorizedException());
 
@@ -230,6 +248,24 @@ describeWithDatabase('managing what an account signs in with', () => {
       await expect(app().prisma.linkedAccount.count()).resolves.toBe(1);
     });
   });
+
+  it.each([
+    ['linking', (user: User) => add(user), 201],
+    ['unlinking', (user: User) => remove(user, uuidOf(404)), 404],
+  ])(
+    'takes ten tries a minute of one account at %s, and still one of another',
+    async (_case, ask, status) => {
+      const user = await account();
+      const eve = await account({ email: 'eve@example.com', username: 'eve' });
+      answer('google', identity());
+      for (let index = 0; index < 10; index++) {
+        expect((await ask(user)).status).toBe(status);
+      }
+
+      expect((await ask(user)).status).toBe(429);
+      expect((await ask(eve)).status).not.toBe(429);
+    },
+  );
 
   describe('unlinking', () => {
     it('stops it signing in, even by the address it shares, and says so by mail', async () => {

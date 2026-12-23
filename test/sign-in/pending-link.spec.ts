@@ -334,6 +334,16 @@ describeWithDatabase('linking an outside account while signing in', () => {
       await complete(body.pendingLink, { password: PASSWORD }).expect(201);
     });
 
+    it.each([{ toString: 1 }, null, ['made-up'], 7, undefined])(
+      'an offer that is not one, as a bad request (%j)',
+      async (pendingLink) => {
+        await http()
+          .post('/auth/pending-link')
+          .send({ pendingLink, proof: { password: PASSWORD } })
+          .expect(400);
+      },
+    );
+
     it('the sixty-first try of an address within a minute, whatever it tries', async () => {
       for (let index = 0; index < 60; index++) {
         await complete(`made-up-${String(index)}`, { password: PASSWORD }).expect(410);

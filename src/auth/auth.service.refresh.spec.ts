@@ -31,7 +31,7 @@ interface TokenWhere {
   userId?: string;
 }
 
-/** The refresh-token table, with the unique column and the missing-row failure the real one has. */
+/** The refresh-token table, with the unique column the real one has. */
 class TokenStore {
   rows: StoredToken[] = [];
   private nextId = 1;
@@ -51,16 +51,6 @@ class TokenStore {
       const row = this.rows.find((candidate) => candidate.token === where.token);
 
       return row ?? null;
-    },
-    delete: async ({ where }: { where: { id: string } }): Promise<StoredToken> => {
-      const index = this.rows.findIndex((row) => row.id === where.id);
-      const [removed] = index < 0 ? [] : this.rows.splice(index, 1);
-
-      if (!removed) {
-        throw new Error('Record to delete does not exist');
-      }
-
-      return removed;
     },
     deleteMany: async ({ where }: { where: TokenWhere }): Promise<{ count: number }> => {
       const kept = this.rows.filter(

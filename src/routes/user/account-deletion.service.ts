@@ -177,8 +177,8 @@ export class AccountDeletionService {
     const { friendIds, builderIds } = await this.prisma.$transaction(async (tx) => {
       await this.analyticsErasure.eraseWithin(tx, userId);
       // Before the rows a sign-in, a reset or a sign-out takes once it holds the account, or each
-      // would wait for the other. After the analytics locks, which whoever writes a fact takes
-      // before it touches the account.
+      // would wait for the other. After the analytics locks, which linking a visitor and creating a
+      // project take before they write what points at the account.
       const account = await holdAccount({ id: userId }, tx);
       if (!account) {
         throw new NotFoundException('User not found');
