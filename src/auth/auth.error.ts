@@ -1,7 +1,12 @@
 import { BadRequestException, ForbiddenException, HttpStatus } from '@nestjs/common';
 
 import { CodedException } from '../common/coded.exception';
-import type { ProofRefusedDto, UnconfirmedSignInDto } from './dto/auth-error-response.dto';
+import type {
+  AccountLinkRequiredDto,
+  PendingLinkExpiredDto,
+  ProofRefusedDto,
+  UnconfirmedSignInDto,
+} from './dto/auth-error-response.dto';
 
 /** Raised when a lifetime does not read as a time span such as `15m` or `7d`. */
 export class BadTimeSpanError extends Error {
@@ -51,6 +56,29 @@ export function proofRefused(cause?: unknown): CodedException {
     'This does not show that the account is yours',
     {},
     { cause },
+  );
+}
+
+/** What the client needs to ask for the proof, and to give it back with it. */
+export type LinkOffer = Pick<
+  AccountLinkRequiredDto,
+  'provider' | 'email' | 'methods' | 'pendingLink'
+>;
+
+export function accountLinkRequired(offer: LinkOffer): CodedException {
+  return new CodedException(
+    HttpStatus.CONFLICT,
+    'ACCOUNT_LINK_REQUIRED' satisfies AccountLinkRequiredDto['code'],
+    'An account already has this address',
+    { ...offer },
+  );
+}
+
+export function pendingLinkExpired(): CodedException {
+  return new CodedException(
+    HttpStatus.GONE,
+    'PENDING_LINK_EXPIRED' satisfies PendingLinkExpiredDto['code'],
+    'This took too long, sign in again',
   );
 }
 

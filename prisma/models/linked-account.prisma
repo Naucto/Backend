@@ -22,3 +22,21 @@ model LinkedAccount {
   @@unique([provider, subject])
   @@index([userId])
 }
+
+// An outside account somebody signed in with, which waits to be linked to the Naucto account that
+// has its address until they prove that one is theirs too. Only the hash of its token is kept.
+model PendingLink {
+  id        String         @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  tokenHash String         @unique
+  // The one account a proof is taken of. The token names it, so the request never does.
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String         @db.Uuid
+  provider  SignInProvider
+  subject   String
+  label     String
+  expiresAt DateTime
+
+  // The latest sign-in replaces the one before, whose token stops working.
+  @@unique([provider, subject])
+  @@index([userId])
+}

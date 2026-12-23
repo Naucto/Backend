@@ -1,14 +1,17 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
-import { Prisma, User } from '@prisma/client';
+import { LinkedAccount, Prisma, User } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { isEmail } from 'class-validator';
-import { randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 
 import { normalizeEmail } from '../common/email-address';
 import { UserService } from '../routes/user/user.service';
-import { proofRefused } from './auth.error';
+import { accountSuspended, currentSuspension } from './access/suspension';
+import { hashToken } from './assistant/assistant-tokens';
+import { LinkOffer, pendingLinkExpired, proofRefused } from './auth.error';
 import { OutsideAccount } from './auth.types';
 import { HANDLE_FORBIDDEN_RUN, HANDLE_MAX, HANDLE_MIN } from './handle-policy';
+import { signInMethodsOf } from './sign-in-methods';
 
 /** Random characters appended, after an underscore, to a minted handle someone already holds. */
 const HANDLE_SUFFIX_RANDOM_LENGTH = 5;
@@ -16,10 +19,28 @@ const HANDLE_SUFFIX_RANDOM_LENGTH = 5;
 /** What somebody showed to say an account is theirs, once a provider has answered for its part. */
 export type Evidence = { password: string } | OutsideAccount;
 
+/**
+ * What signing in with an outside account comes to: the account it opens, or the step to take when
+ * the address leads to an account it does not open by itself.
+ */
+export type SignInDecision = { account: User } | { offer: LinkOffer };
+
+/** What proving the account of a pending link comes to; without `link`, nothing was written. */
+export interface CompletedLink {
+  account: User;
+  link: LinkedAccount | null;
+}
+
+const PENDING_LINK_LIFETIME_MS = 10 * 60 * 1000;
+const PENDING_LINK_BYTES = 32;
+
 const keyOf = ({
   provider,
   subject,
-}: OutsideAccount): Prisma.LinkedAccountProviderSubjectCompoundUniqueInput => ({
+}: Pick<
+  OutsideAccount,
+  'provider' | 'subject'
+>): Prisma.LinkedAccountProviderSubjectCompoundUniqueInput => ({
   provider,
   subject,
 });
@@ -69,10 +90,13 @@ export class LinkedAccountsService {
 
   private async link(
     userId: string,
-    outside: OutsideAccount,
+    outside: Pick<OutsideAccount, 'provider' | 'subject' | 'label'>,
     tx: Prisma.TransactionClient,
-  ): Promise<void> {
-    await tx.linkedAccount.create({ data: { ...keyOf(outside), label: outside.label, userId } });
+  ): Promise<LinkedAccount> {
+    await tx.pendingLink.deleteMany({ where: keyOf(outside) });
+    return tx.linkedAccount.create({
+      data: { ...keyOf(outside), label: outside.label, userId },
+    });
   }
 
   private async mintHandle(name: string, tx: Prisma.TransactionClient): Promise<string> {
@@ -96,22 +120,58 @@ export class LinkedAccountsService {
   private async claim(account: User, tx: Prisma.TransactionClient): Promise<User> {
     await tx.refreshToken.deleteMany({ where: { userId: account.id } });
     await tx.linkedAccount.deleteMany({ where: { userId: account.id } });
+    await tx.pendingLink.deleteMany({ where: { userId: account.id } });
     return tx.user.update({
       where: { id: account.id },
       data: { emailVerifiedAt: new Date(), password: null },
     });
   }
 
+  /** Keeps the outside account until its owner proves that the Naucto one is theirs. */
+  private async offer(
+    outside: OutsideAccount,
+    account: User,
+    tx: Prisma.TransactionClient,
+  ): Promise<LinkOffer> {
+    const token = randomBytes(PENDING_LINK_BYTES).toString('base64url');
+    const now = Date.now();
+    const pending = {
+      tokenHash: hashToken(token),
+      userId: account.id,
+      label: outside.label,
+      expiresAt: new Date(now + PENDING_LINK_LIFETIME_MS),
+    };
+    // The ones nobody came back to, which still say who signed in.
+    await tx.pendingLink.deleteMany({ where: { expiresAt: { lte: new Date(now) } } });
+    await tx.pendingLink.upsert({
+      where: { provider_subject: keyOf(outside) },
+      create: { ...keyOf(outside), ...pending },
+      update: pending,
+    });
+    const linkedAccounts = await tx.linkedAccount.findMany({
+      where: { userId: account.id },
+      select: { provider: true },
+    });
+
+    return {
+      provider: outside.provider,
+      email: account.email,
+      methods: signInMethodsOf({ password: account.password, linkedAccounts }, outside.provider),
+      pendingLink: token,
+    };
+  }
+
   /**
    * The account the outside one signs in to, linked to it by the time this returns, and created
-   * when there is none. One whose address is still to be confirmed is returned as it is: it is the
+   * when there is none. An address nobody vouches for opens no account that exists: it is offered
+   * to be linked, to whoever proves the account is theirs. One whose address is still to be confirmed is returned as it is: it is the
    * caller's to refuse. May lose a race for the link, the address or the handle to another sign-in,
    * which is a unique violation: run again, it finds what the winner wrote.
    */
-  async accountFor(outside: OutsideAccount, tx: Prisma.TransactionClient): Promise<User> {
+  async accountFor(outside: OutsideAccount, tx: Prisma.TransactionClient): Promise<SignInDecision> {
     const linked = await this.linkedTo(outside, tx);
     if (linked) {
-      return linked;
+      return { account: linked };
     }
 
     // Not every provider checks what it hands over, and this is about to be mailed.
@@ -132,15 +192,13 @@ export class LinkedAccountsService {
         tx,
       );
     } else if (!outside.vouched) {
-      throw new UnauthorizedException(
-        'An account already has this address, which nobody vouches for',
-      );
+      return { offer: await this.offer(outside, account, tx) };
     } else if (account.emailVerifiedAt === null) {
       account = await this.claim(account, tx);
     }
     await this.link(account.id, outside, tx);
 
-    return account;
+    return { account };
   }
 
   /**
@@ -185,5 +243,39 @@ export class LinkedAccountsService {
       throw proofRefused();
     }
     return account;
+  }
+
+  /**
+   * Links the outside account that waited to the account it was offered for, once the evidence
+   * shows that account is theirs. The token names both, and is spent with the link. A refusal
+   * leaves it as it was, for another try. Nothing is linked to an account whose address is still to
+   * be confirmed: as for any sign-in, that comes first.
+   */
+  async complete(
+    token: string,
+    evidence: Evidence,
+    tx: Prisma.TransactionClient,
+  ): Promise<CompletedLink> {
+    const live = { tokenHash: hashToken(token), expiresAt: { gt: new Date() } };
+    const pending = await tx.pendingLink.findFirst({ where: live });
+    if (!pending) {
+      throw pendingLinkExpired();
+    }
+
+    const account = await this.prove(pending.userId, evidence, tx);
+    if (account.emailVerifiedAt === null) {
+      return { account, link: null };
+    }
+    const suspension = currentSuspension(account);
+    if (suspension) {
+      throw accountSuspended(suspension);
+    }
+
+    // Two requests may give the same token at once; only the one that removes the row links.
+    const { count } = await tx.pendingLink.deleteMany({ where: live });
+    if (count === 0) {
+      throw pendingLinkExpired();
+    }
+    return { account, link: await this.link(account.id, pending, tx) };
   }
 }

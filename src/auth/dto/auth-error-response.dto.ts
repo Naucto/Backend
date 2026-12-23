@@ -1,5 +1,6 @@
 import { HttpStatus } from '@nestjs/common';
 import { ApiProperty } from '@nestjs/swagger';
+import { SignInProvider } from '@prisma/client';
 
 import { AUTH_ERROR_CODES, AuthErrorCode } from '../auth.error';
 import { SIGN_IN_METHODS, SignInMethod } from '../sign-in-methods';
@@ -80,4 +81,51 @@ export class ProofRefusedDto {
 
   @ApiProperty({ enum: ['PROOF_REFUSED'] })
   code!: 'PROOF_REFUSED';
+}
+
+/** What a sign-in through a provider answers when somebody has to show the account is theirs. */
+export class AccountLinkRequiredDto {
+  @ApiProperty({ example: 409 })
+  statusCode!: number;
+
+  @ApiProperty({ example: 'An account already has this address' })
+  message!: string;
+
+  @ApiProperty({ enum: ['ACCOUNT_LINK_REQUIRED'] })
+  code!: 'ACCOUNT_LINK_REQUIRED';
+
+  @ApiProperty({
+    description: 'Provider of the outside account that waits to be linked',
+    enum: SignInProvider,
+    enumName: 'SignInProvider',
+  })
+  provider!: SignInProvider;
+
+  @ApiProperty({ description: 'Address of the Naucto account', example: 'user@example.com' })
+  email!: string;
+
+  @ApiProperty({
+    description: 'What the Naucto account can be proven with',
+    enum: SIGN_IN_METHODS,
+    enumName: 'SignInMethod',
+    isArray: true,
+    example: ['password', 'google'],
+  })
+  methods!: SignInMethod[];
+
+  @ApiProperty({
+    description: 'Given back to POST /auth/pending-link with a proof, once, within ten minutes',
+  })
+  pendingLink!: string;
+}
+
+export class PendingLinkExpiredDto {
+  @ApiProperty({ example: 410 })
+  statusCode!: number;
+
+  @ApiProperty({ example: 'This took too long, sign in again' })
+  message!: string;
+
+  @ApiProperty({ enum: ['PENDING_LINK_EXPIRED'] })
+  code!: 'PENDING_LINK_EXPIRED';
 }

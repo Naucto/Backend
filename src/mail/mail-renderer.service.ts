@@ -5,6 +5,7 @@ import { I18nTranslations } from '../i18n/i18n.generated';
 import { MailError } from './mail.error';
 import { MailLocale, RenderedMail } from './mail.types';
 import { MailTranslator } from './mail-i18n';
+import { LinkedAccountParams, renderLinkedAccount } from './templates/linked-account.template';
 import { NotificationMailParams, renderNotification } from './templates/notification.template';
 import { renderResetPassword, ResetPasswordParams } from './templates/reset-password.template';
 import { renderVerifyEmail, VerifyEmailParams } from './templates/verify-email.template';
@@ -20,6 +21,10 @@ export class MailRenderer {
 
   resetPassword(locale: MailLocale, params: ResetPasswordParams): RenderedMail {
     return renderResetPassword(this.translator(locale), params);
+  }
+
+  linkedAccount(locale: MailLocale, params: LinkedAccountParams): RenderedMail {
+    return renderLinkedAccount(this.translator(locale), params);
   }
 
   notification(locale: MailLocale, params: NotificationMailParams): RenderedMail {

@@ -59,6 +59,23 @@ describe('MailRenderer', () => {
     expect(mail.text).toContain('expires in 60 minutes');
   });
 
+  it('should say which outside account was linked, and when', () => {
+    withEnv({ FRONTEND_URL: 'https://naucto.net' });
+    const mail = renderer.linkedAccount('en', {
+      name: 'Lena',
+      provider: 'Microsoft',
+      label: 'lena.marchand@outlook.com',
+      at: new Date('2026-12-23T14:10:00Z'),
+      settingsUrl: 'https://naucto.net/settings',
+    });
+
+    expect(mail.subject).toBe('Microsoft was linked to your account');
+    expect(mail.text).toContain(
+      'Hi Lena, lena.marchand@outlook.com can now sign in to your Naucto account. It was linked on 23 December 2026 at 14:10 UTC.',
+    );
+    expect(mail.html).toContain('href="https://naucto.net/settings"');
+  });
+
   it('should escape what users wrote, so a notification cannot carry markup', () => {
     const mail = renderer.notification('en', {
       name: '<b>Ada</b>',
@@ -85,6 +102,13 @@ describe('MailRenderer', () => {
       renderer.verifyEmail('en', { name: 'Ada', url: 'https://x', expiresInHours: 24 }),
       renderer.resetPassword('en', { name: 'Ada', url: 'https://x', expiresInMinutes: 60 }),
       renderer.notification('en', { name: 'Ada', title: 'T', message: 'M', url: 'https://x' }),
+      renderer.linkedAccount('en', {
+        name: 'Ada',
+        provider: 'Google',
+        label: 'ada@example.com',
+        at: new Date(),
+        settingsUrl: 'https://x',
+      }),
     ];
 
     for (const mail of mails) {

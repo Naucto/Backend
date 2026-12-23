@@ -224,9 +224,16 @@ don't re-implement.
 - **A link answers first, and an address only where there is none.** An outside account already
   linked opens its account whatever its address has become. Without a link, a vouched-for address
   links to the account that has it, or creates it. An address nobody vouches for opens nothing: it
-  creates an unconfirmed account when it is free, and is refused when it is not.
+  creates an unconfirmed account when it is free, and is offered to be linked when it is not.
 - Vouched for: Google when it says verified, the verified primary of GitHub, any address of our own
   Microsoft organisation, and on a personal Microsoft account the mailboxes Microsoft hosts.
+- **The offer** (409 `ACCOUNT_LINK_REQUIRED`) carries a token for `POST /auth/pending-link`, which
+  links the two once it comes with a proof of the Naucto account (`LinkedAccountsService.prove`, as
+  `reauthenticate`). The token names the outside account and the one Naucto account a proof is taken
+  of. It lives ten minutes, is spent by the link, survives a refused proof, and goes with a password
+  reset. The page keeps it in memory: it never travels in an address.
+- **A mail says that an account was linked when the person asked for it**, here or in their settings.
+  A link a sign-in makes by itself, or with the account, is not mailed.
 - **Proving the address of an unconfirmed account throws out whoever set it up**: a vouched-for
   sign-in and a password reset both drop its sessions, its outside accounts and its old password.
   The confirmation mail names the outside account that confirming would let in.
@@ -408,6 +415,8 @@ deployed frontend has to serve them.
 - **Links** are single-use `EmailToken` rows holding only the SHA-256 of the token (24 h to confirm,
   1 h to reset a password), one live per account and purpose, at most one mailed a minute.
   `forgot-password` and `resend-verification` answer 204 whatever the address.
+- **Security** (`AccountMailService`): an outside account linked is mailed whatever the account chose
+  for its notifications.
 - **Notifications** (`NotificationsService.createNotification`) are also mailed to a confirmed
   address unless the account turned `emailNotifications` off.
 
