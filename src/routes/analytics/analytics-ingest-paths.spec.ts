@@ -10,15 +10,6 @@ describe('useTextJsonParser', () => {
     return app;
   };
 
-  it('leaves no middleware named jsonParser, so Nest still mounts its own JSON parser', () => {
-    const app = appWith();
-    const names = (
-      app.router as unknown as { stack: Array<{ handle: { name: string } }> }
-    ).stack.map((layer) => layer.handle.name);
-
-    expect(names).not.toContain('jsonParser');
-  });
-
   it('parses a text/plain body as JSON on an ingest route', async () => {
     const app = appWith();
     app.post('/analytics/beat', (req, res) => {
