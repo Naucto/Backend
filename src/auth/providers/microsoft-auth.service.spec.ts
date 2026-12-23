@@ -12,6 +12,8 @@ const FULL_CONFIG = {
 
 const KEY_ID = 'signing-key';
 const ISSUER = `https://login.microsoftonline.com/${FULL_CONFIG.MICROSOFT_TENANT_ID}/v2.0`;
+const PERSONAL_ISSUER =
+  'https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0';
 
 describe('MicrosoftAuthService', () => {
   it('disables itself (no throw) when configuration is missing', async () => {
@@ -81,10 +83,30 @@ describe('MicrosoftAuthService', () => {
       });
     });
 
+    it('reads a personal account, by its address when it signs in with a phone number', async () => {
+      const token = idToken(
+        { preferred_username: '+33600000000', email: 'ada@outlook.com', name: 'Ada' },
+        { issuer: PERSONAL_ISSUER },
+      );
+
+      await expect(serviceWithTenantKey().authenticate(token)).resolves.toEqual({
+        email: 'ada@outlook.com',
+        name: 'Ada',
+      });
+    });
+
+    it('refuses a personal account that has no address', async () => {
+      const token = idToken({ preferred_username: '+33600000000' }, { issuer: PERSONAL_ISSUER });
+
+      await expect(serviceWithTenantKey().authenticate(token)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+    });
+
     it.each([
       ['a token minted for another application', { audience: 'someone-else' }],
       [
-        'a token minted by another tenant',
+        'a token minted by another organisation, whatever address it claims',
         { issuer: 'https://login.microsoftonline.com/other/v2.0' },
       ],
       ['a token signed by a key the tenant does not publish', { keyid: 'unknown-key' }],
