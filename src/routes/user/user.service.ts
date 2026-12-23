@@ -29,6 +29,13 @@ export type PublicSearchHit = Prisma.UserGetPayload<{ select: typeof PUBLIC_SEAR
 
 export type PublicProfile = Prisma.UserGetPayload<{ select: typeof PUBLIC_PROFILE_SELECT }>;
 
+export interface NewOAuthUser {
+  email: string;
+  username: string;
+  /** Null when the address is still to be confirmed. */
+  emailVerifiedAt: Date | null;
+}
+
 @Injectable()
 export class UserService {
   constructor(
@@ -262,14 +269,13 @@ export class UserService {
     });
   }
 
-  async createOAuthUser(email: string, username: string): Promise<User> {
-    return this.prisma.$transaction(async (tx) => {
-      const user = await tx.user.create({
-        data: { email: normalizeEmail(email), username, password: null },
-      });
-      await this.recordSignup(tx, user.id);
-      return user;
+  /** An account without a password, in the transaction that also writes what signs in to it. */
+  async createOAuthUser(account: NewOAuthUser, tx: Prisma.TransactionClient): Promise<User> {
+    const user = await tx.user.create({
+      data: { ...account, email: normalizeEmail(account.email), password: null },
     });
+    await this.recordSignup(tx, user.id);
+    return user;
   }
 
   private recordSignup(tx: Prisma.TransactionClient, userId: string): Promise<void> {

@@ -69,7 +69,10 @@ describe('UserService', () => {
     it('records a signup for an account created by OAuth, under a key free of the account id', async () => {
       prisma.user.create.mockResolvedValue({ id: uuidOf(5) });
 
-      await service.createOAuthUser('a@b.c', 'abc');
+      await service.createOAuthUser(
+        { email: 'a@b.c', username: 'abc', emailVerifiedAt: null },
+        prisma as unknown as Prisma.TransactionClient,
+      );
 
       const [, fact] = facts.record.mock.calls[0] as [unknown, { dedupeKey: string }];
       expect(fact.dedupeKey).toMatch(
@@ -81,7 +84,10 @@ describe('UserService', () => {
       prisma.user.create.mockResolvedValue({ id: uuidOf(5) });
 
       await service.create({ email: 'Ada@Example.com', username: 'ada', password: 'Secret-123' });
-      await service.createOAuthUser('Ada@Example.com', 'ada');
+      await service.createOAuthUser(
+        { email: 'Ada@Example.com', username: 'ada', emailVerifiedAt: null },
+        prisma as unknown as Prisma.TransactionClient,
+      );
 
       const stored = prisma.user.create.mock.calls.map(
         ([{ data }]: [{ data: { email: string } }]) => data.email,
@@ -92,7 +98,12 @@ describe('UserService', () => {
     it('records nothing when the account cannot be created', async () => {
       prisma.user.create.mockRejectedValue(new Error('taken'));
 
-      await expect(service.createOAuthUser('a@b.c', 'abc')).rejects.toThrow('taken');
+      await expect(
+        service.createOAuthUser(
+          { email: 'a@b.c', username: 'abc', emailVerifiedAt: null },
+          prisma as unknown as Prisma.TransactionClient,
+        ),
+      ).rejects.toThrow('taken');
 
       expect(facts.record).not.toHaveBeenCalled();
     });

@@ -1,23 +1,24 @@
 import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { EmailTokenPurpose, Prisma, User } from '@prisma/client';
+import { EmailTokenPurpose, Prisma, SignInProvider, User } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { createHash } from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 
 import { conflictViolation } from '../common/validation/violation.exception';
-import { PrismaService } from '../prisma/prisma.service';
+import { isUniqueViolation, PrismaService } from '../prisma/prisma.service';
 import { CreateUserDto } from '../routes/user/dto/create-user.dto';
 import { UserService } from '../routes/user/user.service';
 import { AccountMailService } from './account-mail.service';
-import { emailNotVerified, invalidEmailToken } from './auth.error';
+import { emailNotVerified, invalidEmailToken, unconfirmedSignIn } from './auth.error';
 import { JwtPayload } from './auth.types';
 import { authLifetimes, timespanToMs } from './auth.utils';
 import { AuthResponseDto } from './dto/auth-response.dto';
 import { RegisterResponseDto } from './dto/email-flows.dto';
 import { UserDto } from './dto/user.dto';
 import { EmailTokenService } from './email-token.service';
-import { HANDLE_FORBIDDEN_RUN, HANDLE_MAX, HANDLE_MIN } from './handle-policy';
+import { holdAccount } from './hold-account';
+import { LinkedAccountsService } from './linked-accounts.service';
 import { GithubAuthService } from './providers/github-auth.service';
 import { GoogleAuthService, GoogleCredential } from './providers/google-auth.service';
 import { MicrosoftAuthService } from './providers/microsoft-auth.service';
@@ -30,10 +31,8 @@ interface OAuthCredentials {
   microsoft: string;
 }
 
-export type OAuthProviderName = keyof OAuthCredentials;
-
-/** Random characters appended, after an underscore, to a minted handle someone already holds. */
-const HANDLE_SUFFIX_RANDOM_LENGTH = 5;
+/** What came of a sign-in through a provider, once written. */
+type ProviderSignIn = { session: AuthResponseDto } | { unconfirmed: User };
 
 /**
  * The form a refresh token is stored and looked up in. A plain digest: the token is already
@@ -47,7 +46,7 @@ function storedFormOf(refreshToken: string): string {
 @Injectable()
 export class AuthService {
   private readonly oauthProviders: {
-    [P in OAuthProviderName]: OAuthProviderService<OAuthCredentials[P]>;
+    [P in SignInProvider]: OAuthProviderService<OAuthCredentials[P]>;
   };
 
   constructor(
@@ -59,6 +58,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly emailTokens: EmailTokenService,
     private readonly accountMail: AccountMailService,
+    private readonly linkedAccounts: LinkedAccountsService,
   ) {
     this.oauthProviders = {
       google: googleAuthService,
@@ -71,9 +71,13 @@ export class AuthService {
     return timespanToMs(authLifetimes().refreshToken);
   }
 
+  /**
+   * Called with the account held (`holdAccount`), or just written: a reset, a sign-out or a deletion
+   * ends the sessions it finds, and one being opened beside it would outlive it.
+   */
   private async generateTokens(
     user: { id: string; email: string },
-    db: Prisma.TransactionClient = this.prisma,
+    db: Prisma.TransactionClient,
   ): Promise<AuthResponseDto> {
     const payload: JwtPayload = { sub: user.id, email: user.email };
     const lifetimes = authLifetimes();
@@ -100,14 +104,6 @@ export class AuthService {
     return { access_token, refresh_token };
   }
 
-  private replaceSessions(user: { id: string; email: string }): Promise<AuthResponseDto> {
-    return this.prisma.$transaction(async (tx) => {
-      await tx.refreshToken.deleteMany({ where: { userId: user.id } });
-
-      return this.generateTokens(user, tx);
-    });
-  }
-
   async validateUser(email: string, password: string): Promise<UserDto> {
     return this.checkPassword(email, password);
   }
@@ -130,14 +126,23 @@ export class AuthService {
   }
 
   async login(email: string, password: string): Promise<AuthResponseDto> {
-    const user = await this.checkPassword(email, password);
-    // Only once the password is right, so the answer tells nobody else whether the address is
-    // confirmed.
-    if (user.emailVerifiedAt === null) {
-      throw emailNotVerified();
-    }
+    const checked = await this.checkPassword(email, password);
 
-    return this.replaceSessions(user);
+    return this.prisma.$transaction(async (tx) => {
+      const user = await holdAccount({ id: checked.id }, tx);
+      // The password may have been changed since it was checked, by the owner whose old one leaked.
+      if (!user || user.password !== checked.password) {
+        throw new UnauthorizedException('Invalid email or password');
+      }
+      // Only once the password is right, so the answer tells nobody else whether the address is
+      // confirmed.
+      if (user.emailVerifiedAt === null) {
+        throw emailNotVerified();
+      }
+      await tx.refreshToken.deleteMany({ where: { userId: user.id } });
+
+      return this.generateTokens(user, tx);
+    });
   }
 
   /** Creates the account unconfirmed and mails the link that confirms it; nobody is signed in. */
@@ -161,44 +166,36 @@ export class AuthService {
     return { email: newUser.email };
   }
 
-  /** Signs in whoever the provider vouches for, creating their account on first sign-in. */
-  async loginWithProvider<P extends OAuthProviderName>(
+  /**
+   * Signs in to the account the outside one opens, creating it on a first sign-in. Nobody is signed
+   * in to an account whose address is still to be confirmed: they are mailed the link that does it.
+   */
+  async loginWithProvider<P extends SignInProvider>(
     provider: P,
     credential: OAuthCredentials[P],
   ): Promise<AuthResponseDto> {
-    const { email, name } = await this.oauthProviders[provider].authenticate(credential);
-    let user = await this.userService.findByEmail(email);
-
-    if (!user) {
-      // A provider's display name is free text, while a handle has to pass the handle rule, with
-      // room left for the suffix that tells two of them apart.
-      const handle = name
-        .normalize('NFKD')
-        .replace(/\p{M}/gu, '')
-        .replace(HANDLE_FORBIDDEN_RUN, '_')
-        .slice(0, HANDLE_MAX - 1 - HANDLE_SUFFIX_RANDOM_LENGTH);
-      let safeUsername = handle.length < HANDLE_MIN ? 'user' : handle;
-      const existingUser = await this.userService.findAll({
-        where: { username: safeUsername },
+    const identity = await this.oauthProviders[provider].authenticate(credential);
+    const signIn = (): Promise<ProviderSignIn> =>
+      this.prisma.$transaction(async (tx) => {
+        const account = await this.linkedAccounts.accountFor({ provider, ...identity }, tx);
+        return account.emailVerifiedAt === null
+          ? { unconfirmed: account }
+          : { session: await this.generateTokens(account, tx) };
       });
 
-      if (existingUser.length > 0) {
-        safeUsername = `${safeUsername}_${uuidv4().substring(0, HANDLE_SUFFIX_RANDOM_LENGTH)}`;
+    // What the provider gave is spent, so whoever loses a race to another sign-in cannot ask again.
+    const outcome = await signIn().catch((error: unknown) => {
+      if (isUniqueViolation(error)) {
+        return signIn();
       }
-
-      user = await this.userService.createOAuthUser(email, safeUsername);
-    } else if (user.emailVerifiedAt === null) {
-      const userId = user.id;
-      user = await this.prisma.$transaction(async (tx) => {
-        await tx.refreshToken.deleteMany({ where: { userId } });
-        return tx.user.update({
-          where: { id: userId },
-          data: { emailVerifiedAt: new Date(), password: null },
-        });
-      });
+      throw error;
+    });
+    if ('session' in outcome) {
+      return outcome.session;
     }
 
-    return this.generateTokens(user);
+    const mailed = await this.accountMail.sendVerification(outcome.unconfirmed);
+    throw unconfirmedSignIn(outcome.unconfirmed.email, mailed);
   }
 
   async refreshToken(oldToken: string): Promise<AuthResponseDto> {
@@ -213,7 +210,7 @@ export class AuthService {
       select: {
         id: true,
         expiresAt: true,
-        user: { select: { id: true, email: true } },
+        userId: true,
       },
     });
 
@@ -227,22 +224,26 @@ export class AuthService {
     }
 
     return this.prisma.$transaction(async (tx) => {
+      const user = await holdAccount({ id: storedToken.userId }, tx);
       // Two requests may present the same token at once; only the one that removes the row
       // may be issued its replacement.
       const { count } = await tx.refreshToken.deleteMany({
         where: { id: storedToken.id },
       });
-      if (count === 0) {
+      if (!user || count === 0) {
         throw new UnauthorizedException('Refresh token not recognized');
       }
 
-      return this.generateTokens(storedToken.user, tx);
+      return this.generateTokens(user, tx);
     });
   }
 
   /** Ends every session of the user: each tab or device holding a refresh token is signed out. */
   async revokeAllRefreshTokens(userId: string): Promise<void> {
-    await this.prisma.refreshToken.deleteMany({ where: { userId } });
+    await this.prisma.$transaction(async (tx) => {
+      await holdAccount({ id: userId }, tx);
+      await tx.refreshToken.deleteMany({ where: { userId } });
+    });
   }
 
   /**
@@ -254,23 +255,22 @@ export class AuthService {
     newPassword: string,
     currentPassword?: string,
   ): Promise<AuthResponseDto> {
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
-
-    if (!user) {
-      throw new UnauthorizedException('User not found');
-    }
-
-    if (user.password) {
-      if (!currentPassword) {
-        throw new BadRequestException('Current password is required');
-      }
-      const valid = await bcrypt.compare(currentPassword, user.password);
-      if (!valid) {
-        throw new UnauthorizedException('Current password is incorrect');
-      }
-    }
-
     return this.prisma.$transaction(async (tx) => {
+      const user = await holdAccount({ id: userId }, tx);
+      if (!user) {
+        throw new UnauthorizedException('User not found');
+      }
+
+      if (user.password) {
+        if (!currentPassword) {
+          throw new BadRequestException('Current password is required');
+        }
+        const valid = await bcrypt.compare(currentPassword, user.password);
+        if (!valid) {
+          throw new UnauthorizedException('Current password is incorrect');
+        }
+      }
+
       await this.userService.updatePassword(userId, newPassword, tx);
       await tx.refreshToken.deleteMany({ where: { userId: user.id } });
 
@@ -325,7 +325,8 @@ export class AuthService {
 
   /**
    * Sets the password the token allows, ending every session opened under the old one. Following
-   * the link also proves the address, so an unconfirmed account comes out confirmed.
+   * the link also proves the address, so an unconfirmed account comes out confirmed, without the
+   * outside accounts linked to it: whoever signed up with somebody else's address linked theirs.
    */
   async resetPassword(token: string, newPassword: string): Promise<AuthResponseDto> {
     return this.prisma.$transaction(async (tx) => {
@@ -348,6 +349,7 @@ export class AuthService {
         await tx.emailToken.deleteMany({
           where: { userId: user.id, purpose: EmailTokenPurpose.VERIFY_EMAIL },
         });
+        await tx.linkedAccount.deleteMany({ where: { userId: user.id } });
       }
       await tx.refreshToken.deleteMany({ where: { userId: user.id } });
 

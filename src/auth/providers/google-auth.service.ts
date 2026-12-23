@@ -1,6 +1,6 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 
-import { OAuthUserPayload } from '../auth.types';
+import { OutsideIdentity } from '../auth.types';
 import { GoogleTokenResponse, GoogleUserInfo } from '../dto/google-auth.dto';
 import { OAuthProviderService } from './oauth-provider.base';
 
@@ -33,7 +33,7 @@ export class GoogleAuthService extends OAuthProviderService<GoogleCredential> {
     }
   }
 
-  override async authenticate({ code, codeVerifier }: GoogleCredential): Promise<OAuthUserPayload> {
+  override async authenticate({ code, codeVerifier }: GoogleCredential): Promise<OutsideIdentity> {
     this.ensureAvailable();
 
     const tokens = await this.fetchJson<GoogleTokenResponse>(
@@ -58,10 +58,10 @@ export class GoogleAuthService extends OAuthProviderService<GoogleCredential> {
       throw new UnauthorizedException('Failed to exchange Google authorization code');
     }
 
-    return this.fetchVerifiedUser(tokens.access_token);
+    return this.fetchIdentity(tokens.access_token);
   }
 
-  private async fetchVerifiedUser(accessToken: string): Promise<OAuthUserPayload> {
+  private async fetchIdentity(accessToken: string): Promise<OutsideIdentity> {
     const userInfo = await this.fetchJson<GoogleUserInfo>(
       'https://www.googleapis.com/oauth2/v3/userinfo',
       { headers: { Authorization: `Bearer ${accessToken}` } },
@@ -71,15 +71,15 @@ export class GoogleAuthService extends OAuthProviderService<GoogleCredential> {
       },
     );
 
-    if (!userInfo.email_verified) {
-      throw new UnauthorizedException('Google email not verified');
-    }
     if (!userInfo.email || !userInfo.sub) {
       throw new UnauthorizedException('Google token missing required fields');
     }
 
     return {
+      subject: userInfo.sub,
+      label: userInfo.email,
       email: userInfo.email,
+      vouched: userInfo.email_verified === true,
       name: userInfo.name ?? userInfo.email.split('@')[0] ?? userInfo.email,
     };
   }

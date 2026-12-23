@@ -12,8 +12,8 @@ const FULL_CONFIG = {
 
 const KEY_ID = 'signing-key';
 const ISSUER = `https://login.microsoftonline.com/${FULL_CONFIG.MICROSOFT_TENANT_ID}/v2.0`;
-const PERSONAL_ISSUER =
-  'https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0';
+const PERSONAL_TENANT = '9188040d-6c67-4c5b-b112-36a304b66dad';
+const PERSONAL_ISSUER = `https://login.microsoftonline.com/${PERSONAL_TENANT}/v2.0`;
 
 describe('MicrosoftAuthService', () => {
   it('disables itself (no throw) when configuration is missing', async () => {
@@ -40,7 +40,7 @@ describe('MicrosoftAuthService', () => {
       options: jwt.SignOptions = {},
       signingKey = tenantKey.privateKey,
     ): string =>
-      jwt.sign(claims, signingKey, {
+      jwt.sign({ tid: FULL_CONFIG.MICROSOFT_TENANT_ID, oid: 'object-id', ...claims }, signingKey, {
         algorithm: 'RS256',
         keyid: KEY_ID,
         audience: FULL_CONFIG.MICROSOFT_CLIENT_ID,
@@ -73,7 +73,10 @@ describe('MicrosoftAuthService', () => {
       const token = idToken({ preferred_username: 'ada@example.com', name: 'Ada' });
 
       await expect(serviceWithTenantKey().authenticate(token)).resolves.toEqual({
+        subject: 'tenant-id:object-id',
+        label: 'ada@example.com',
         email: 'ada@example.com',
+        vouched: true,
         name: 'Ada',
       });
     });
@@ -81,7 +84,7 @@ describe('MicrosoftAuthService', () => {
     it('names the account after its mailbox when the token carries no name', async () => {
       const token = idToken({ email: 'ada@example.com' });
 
-      await expect(serviceWithTenantKey().authenticate(token)).resolves.toEqual({
+      await expect(serviceWithTenantKey().authenticate(token)).resolves.toMatchObject({
         email: 'ada@example.com',
         name: 'ada',
       });
@@ -89,23 +92,61 @@ describe('MicrosoftAuthService', () => {
 
     it('reads a personal account, by its address when it signs in with a phone number', async () => {
       const token = idToken(
-        { preferred_username: '+33600000000', email: 'ada@outlook.com', name: 'Ada' },
+        {
+          tid: PERSONAL_TENANT,
+          preferred_username: '+33600000000',
+          email: 'ada@outlook.com',
+          name: 'Ada',
+        },
         { issuer: PERSONAL_ISSUER },
       );
 
       await expect(serviceWithTenantKey().authenticate(token)).resolves.toEqual({
+        subject: `${PERSONAL_TENANT}:object-id`,
+        label: 'ada@outlook.com',
         email: 'ada@outlook.com',
+        vouched: true,
         name: 'Ada',
       });
     });
 
     it.each([
-      ['has no address', '+33600000000'],
-      ['carries an address Microsoft does not host', 'ada@example.com'],
-      ['carries one that only looks like it', 'ada@outlook.com.example.com'],
-      ['carries one whose domain only ends like it', 'ada@notoutlook.com'],
-    ])('refuses a personal account that %s', async (_case, username) => {
+      ['an address Microsoft does not host', 'ada@example.com'],
+      ['one that only looks like it', 'ada@outlook.com.example.com'],
+      ['one whose domain only ends like it', 'ada@notoutlook.com'],
+    ])('does not vouch for %s on a personal account', async (_case, username) => {
       const token = idToken({ preferred_username: username }, { issuer: PERSONAL_ISSUER });
+
+      await expect(serviceWithTenantKey().authenticate(token)).resolves.toMatchObject({
+        email: username,
+        vouched: false,
+      });
+    });
+
+    it('answers no address for a personal account that only has a phone number', async () => {
+      const token = idToken({ preferred_username: '+33600000000' }, { issuer: PERSONAL_ISSUER });
+
+      await expect(serviceWithTenantKey().authenticate(token)).resolves.toMatchObject({
+        label: '+33600000000',
+        email: null,
+        vouched: false,
+      });
+    });
+
+    it.each(['tid', 'oid'])('refuses a token without its %s', async (claim) => {
+      const token = idToken({ preferred_username: 'ada@example.com', [claim]: '' });
+
+      await expect(serviceWithTenantKey().authenticate(token)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+    });
+
+    it('refuses a token that is still valid but no longer fresh', async () => {
+      const elevenMinutesAgo = Math.floor(Date.now() / 1000) - 11 * 60;
+      const token = idToken(
+        { preferred_username: 'ada@example.com', iat: elevenMinutesAgo },
+        { expiresIn: '1h' },
+      );
 
       await expect(serviceWithTenantKey().authenticate(token)).rejects.toBeInstanceOf(
         UnauthorizedException,
@@ -131,14 +172,6 @@ describe('MicrosoftAuthService', () => {
     it("refuses a token whose signature is not the tenant's", async () => {
       const forger = generateKeyPairSync('rsa', { modulusLength: 2048 });
       const token = idToken({ preferred_username: 'ada@example.com' }, {}, forger.privateKey);
-
-      await expect(serviceWithTenantKey().authenticate(token)).rejects.toBeInstanceOf(
-        UnauthorizedException,
-      );
-    });
-
-    it('refuses a token that names nobody', async () => {
-      const token = idToken({ name: 'Ada' });
 
       await expect(serviceWithTenantKey().authenticate(token)).rejects.toBeInstanceOf(
         UnauthorizedException,

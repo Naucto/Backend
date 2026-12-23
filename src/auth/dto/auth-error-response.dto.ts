@@ -20,3 +20,23 @@ export class AuthErrorResponseDto {
   })
   code!: AuthErrorCode;
 }
+
+/** What a sign-in through a provider answers when the address is still to be confirmed. */
+export class UnconfirmedSignInDto {
+  @ApiProperty({ example: 403 })
+  statusCode!: number;
+
+  @ApiProperty({ example: 'Confirm your email address before signing in' })
+  message!: string;
+
+  @ApiProperty({ enum: ['EMAIL_NOT_VERIFIED'] })
+  code!: 'EMAIL_NOT_VERIFIED';
+
+  @ApiProperty({ description: 'Address of the account', example: 'user@example.com' })
+  email!: string;
+
+  @ApiProperty({
+    description: 'Whether a confirmation link was just mailed; at most one goes out a minute',
+  })
+  mailed!: boolean;
+}

@@ -17,7 +17,8 @@ import { USER } from './access/roles';
 import { AccountMailService } from './account-mail.service';
 import { AuthService } from './auth.service';
 import { EmailTokenService } from './email-token.service';
-import { HANDLE_MAX, HANDLE_MIN, HANDLE_PATTERN } from './handle-policy';
+import { holdAccount } from './hold-account';
+import { LinkedAccountsService } from './linked-accounts.service';
 import { GithubAuthService } from './providers/github-auth.service';
 import { GoogleAuthService } from './providers/google-auth.service';
 import { MicrosoftAuthService } from './providers/microsoft-auth.service';
@@ -53,6 +54,7 @@ interface TxMock {
   refreshToken: RefreshTokenMock;
   user: { findUnique: jest.Mock; update: jest.Mock };
   emailToken: { deleteMany: jest.Mock };
+  linkedAccount: { deleteMany: jest.Mock };
 }
 
 interface PrismaMock {
@@ -83,6 +85,7 @@ function makePrisma(refreshTokenOverrides: Partial<RefreshTokenMock> = {}): Pris
     refreshToken: makeRefreshTokenMock(),
     user: { findUnique: jest.fn(), update: jest.fn() },
     emailToken: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    linkedAccount: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
   };
 
   return {
@@ -93,16 +96,19 @@ function makePrisma(refreshTokenOverrides: Partial<RefreshTokenMock> = {}): Pris
   };
 }
 
+jest.mock('./hold-account', () => ({ holdAccount: jest.fn() }));
+/** What the transaction reads of the account once it holds it. */
+const held = jest.mocked(holdAccount);
+
 describe('AuthService', () => {
   let authService: AuthService;
 
   const userService: jest.Mocked<
-    Pick<UserService, 'findByEmail' | 'findAll' | 'create' | 'createOAuthUser' | 'updatePassword'>
+    Pick<UserService, 'findByEmail' | 'findAll' | 'create' | 'updatePassword'>
   > = {
     findByEmail: jest.fn(),
     findAll: jest.fn(),
     create: jest.fn(),
-    createOAuthUser: jest.fn(),
     updatePassword: jest.fn(),
   };
 
@@ -122,6 +128,10 @@ describe('AuthService', () => {
     sendPasswordReset: jest.fn(),
   };
 
+  const linkedAccounts: jest.Mocked<Pick<LinkedAccountsService, 'accountFor'>> = {
+    accountFor: jest.fn(),
+  };
+
   let prismaService = makePrisma();
 
   async function buildModule(
@@ -139,6 +149,7 @@ describe('AuthService', () => {
         { provide: PrismaService, useValue: prisma },
         { provide: EmailTokenService, useValue: emailTokens },
         { provide: AccountMailService, useValue: accountMail },
+        { provide: LinkedAccountsService, useValue: linkedAccounts },
       ],
     }).compile();
     return module.get<AuthService>(AuthService);
@@ -200,6 +211,7 @@ describe('AuthService', () => {
     it('should return access token if credentials are valid', async () => {
       const mockUser = userRow();
       userService.findByEmail.mockResolvedValue(mockUser);
+      held.mockResolvedValue(mockUser);
 
       const result = await authService.login('test@example.com', 'password');
       expect(result).toEqual({
@@ -215,6 +227,7 @@ describe('AuthService', () => {
     it("should replace the user's sessions with the new one inside a single transaction", async () => {
       const mockUser = userRow({ id: uuidOf(3) });
       userService.findByEmail.mockResolvedValue(mockUser);
+      held.mockResolvedValue(mockUser);
 
       await authService.login('test@example.com', 'password');
 
@@ -229,6 +242,7 @@ describe('AuthService', () => {
 
     it('should refuse an account whose address is not confirmed, once the password is right', async () => {
       userService.findByEmail.mockResolvedValue(userRow({ emailVerifiedAt: null }));
+      held.mockResolvedValue(userRow({ emailVerifiedAt: null }));
 
       await expect(authService.login('test@example.com', 'password')).rejects.toThrow(
         ForbiddenException,
@@ -336,148 +350,91 @@ describe('AuthService', () => {
   });
 
   describe('sign-in through a provider', () => {
-    const signInWithGoogle = async (email: string, name: string): Promise<unknown> => {
-      const service = await buildModule(prismaService, {
-        google: { authenticate: jest.fn().mockResolvedValue({ email, name }) },
-      });
-
-      return service.loginWithProvider('google', { code: 'code', codeVerifier: 'verifier' });
+    const identity = {
+      subject: 'subject-1',
+      label: 'ada@example.com',
+      email: 'ada@example.com',
+      vouched: true,
+      name: 'Ada',
     };
-
-    const mintedUsername = (): string | undefined => userService.createOAuthUser.mock.calls[0]?.[1];
-
-    it('should sign an account that already holds the address in, and create nothing', async () => {
-      userService.findByEmail.mockResolvedValue(
-        userRow({ id: uuidOf(4), email: 'ada@example.com' }),
-      );
-
-      await expect(signInWithGoogle('ada@example.com', 'Ada Lovelace')).resolves.toEqual({
-        access_token: 'token123',
-        refresh_token: 'token123',
-      });
-
-      expect(userService.createOAuthUser).not.toHaveBeenCalled();
-      expect(prismaService.user.update).not.toHaveBeenCalled();
-      expect(jwtService.sign).toHaveBeenCalledWith(
-        { sub: uuidOf(4), email: 'ada@example.com' },
-        expect.any(Object),
-      );
-    });
-
-    it('should confirm an unconfirmed address the provider vouches for, dropping what an unproven registrant left', async () => {
-      const unconfirmed = userRow({
-        id: uuidOf(4),
-        email: 'ada@example.com',
-        emailVerifiedAt: null,
-      });
-      userService.findByEmail.mockResolvedValue(unconfirmed);
-      prismaService.tx.user.update.mockResolvedValue({
-        ...unconfirmed,
-        emailVerifiedAt: new Date(),
-        password: null,
-      });
-
-      await signInWithGoogle('ada@example.com', 'Ada Lovelace');
-
-      expect(prismaService.tx.refreshToken.deleteMany).toHaveBeenCalledWith({
-        where: { userId: uuidOf(4) },
-      });
-      expect(prismaService.tx.user.update).toHaveBeenCalledWith({
-        where: { id: uuidOf(4) },
-        data: { emailVerifiedAt: expect.any(Date), password: null },
-      });
-      expect(prismaService.user.update).not.toHaveBeenCalled();
-      expect(jwtService.sign).toHaveBeenCalledWith(
-        { sub: uuidOf(4), email: 'ada@example.com' },
-        expect.any(Object),
-      );
-    });
-
-    it("should create the account under the provider's name when that handle is free", async () => {
-      userService.findByEmail.mockResolvedValue(undefined);
-      userService.findAll.mockResolvedValue([]);
-      userService.createOAuthUser.mockResolvedValue(
-        userRow({ id: uuidOf(5), email: 'ada@example.com' }),
-      );
-
-      await signInWithGoogle('ada@example.com', 'Ada Lovelace');
-
-      expect(userService.createOAuthUser).toHaveBeenCalledWith('ada@example.com', 'Ada_Lovelace');
-      expect(jwtService.sign).toHaveBeenCalledWith(
-        { sub: uuidOf(5), email: 'ada@example.com' },
-        expect.any(Object),
-      );
-    });
-
-    it('should tell the new account apart with a suffix when the handle is taken', async () => {
-      userService.findByEmail.mockResolvedValue(undefined);
-      userService.findAll.mockResolvedValue([userRow({ username: 'Ada_Lovelace' })]);
-      userService.createOAuthUser.mockResolvedValue(userRow({ id: uuidOf(5) }));
-
-      await signInWithGoogle('ada@example.com', 'Ada Lovelace');
-
-      expect(mintedUsername()).toMatch(/^Ada_Lovelace_[0-9a-f]{5}$/);
+    const taken = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+      code: 'P2002',
+      clientVersion: 'test',
     });
 
     it.each([
-      ['José García', 'Jose_Garcia'],
-      ['山田太郎', 'user'],
-      ['AC/DC Fan', 'AC_DC_Fan'],
-      ['Li', 'user'],
-      ['A display name of thirty chars', 'A_display_name_of_'],
-    ])('should mint a handle the profile rule accepts from %s', async (name, expected) => {
-      userService.findByEmail.mockResolvedValue(undefined);
-      userService.createOAuthUser.mockResolvedValue(userRow({ id: uuidOf(5) }));
+      ['google', { code: 'code', codeVerifier: 'verifier' }],
+      ['github', 'code'],
+      ['microsoft', 'id-token'],
+    ] as const)(
+      'should sign in to the account the %s one opens, in the transaction that finds it',
+      async (provider, credential) => {
+        const authenticate = jest.fn().mockResolvedValue(identity);
+        linkedAccounts.accountFor.mockResolvedValue(userRow({ id: uuidOf(4) }));
+        const service = await buildModule(prismaService, { [provider]: { authenticate } });
 
-      userService.findAll.mockResolvedValue([]);
-      await signInWithGoogle('someone@example.com', name);
-      expect(mintedUsername()).toBe(expected);
+        await expect(service.loginWithProvider(provider, credential)).resolves.toEqual({
+          access_token: 'token123',
+          refresh_token: 'token123',
+        });
 
-      userService.createOAuthUser.mockClear();
-      userService.findAll.mockResolvedValue([userRow()]);
-      await signInWithGoogle('someone@example.com', name);
-      const suffixed = mintedUsername() ?? '';
-      expect(suffixed).toMatch(HANDLE_PATTERN);
-      expect(suffixed.length).toBeGreaterThanOrEqual(HANDLE_MIN);
-      expect(suffixed.length).toBeLessThanOrEqual(HANDLE_MAX);
+        expect(authenticate).toHaveBeenCalledWith(credential);
+        expect(linkedAccounts.accountFor).toHaveBeenCalledWith(
+          { provider, ...identity },
+          prismaService.tx,
+        );
+        expect(prismaService.tx.refreshToken.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({ userId: uuidOf(4) }),
+        });
+      },
+    );
+
+    const signInWithGithub = async (): Promise<unknown> => {
+      const service = await buildModule(prismaService, {
+        github: { authenticate: jest.fn().mockResolvedValue(identity) },
+      });
+      return service.loginWithProvider('github', 'code');
+    };
+
+    it.each([true, false])(
+      'should open no session on an unconfirmed address, and say whether a link was mailed (%p)',
+      async (mailed) => {
+        const unconfirmed = userRow({ email: 'ada@example.com', emailVerifiedAt: null });
+        linkedAccounts.accountFor.mockResolvedValue(unconfirmed);
+        accountMail.sendVerification.mockResolvedValue(mailed);
+
+        await expect(signInWithGithub()).rejects.toMatchObject({
+          status: 403,
+          response: { code: 'EMAIL_NOT_VERIFIED', email: 'ada@example.com', mailed },
+        });
+
+        expect(accountMail.sendVerification).toHaveBeenCalledWith(unconfirmed);
+        expect(prismaService.tx.refreshToken.create).not.toHaveBeenCalled();
+      },
+    );
+
+    it('should decide once more when another sign-in took what this one was writing', async () => {
+      linkedAccounts.accountFor.mockRejectedValueOnce(taken).mockResolvedValueOnce(userRow());
+
+      await expect(signInWithGithub()).resolves.toBeDefined();
+      expect(linkedAccounts.accountFor).toHaveBeenCalledTimes(2);
     });
 
-    it('should sign in whoever GitHub vouches for', async () => {
-      userService.findByEmail.mockResolvedValue(
-        userRow({ id: uuidOf(6), email: 'grace@example.com' }),
-      );
-      const authenticate = jest
-        .fn()
-        .mockResolvedValue({ email: 'grace@example.com', name: 'Grace' });
-      const service = await buildModule(prismaService, { github: { authenticate } });
+    it('should not decide again on any other failure', async () => {
+      linkedAccounts.accountFor.mockRejectedValueOnce(new Error('database is down'));
 
-      await service.loginWithProvider('github', 'code');
-
-      expect(authenticate).toHaveBeenCalledWith('code');
-      expect(userService.findByEmail).toHaveBeenCalledWith('grace@example.com');
-    });
-
-    it('should sign in whoever Microsoft vouches for', async () => {
-      userService.findByEmail.mockResolvedValue(
-        userRow({ id: uuidOf(6), email: 'grace@example.com' }),
-      );
-      const authenticate = jest
-        .fn()
-        .mockResolvedValue({ email: 'grace@example.com', name: 'Grace' });
-      const service = await buildModule(prismaService, { microsoft: { authenticate } });
-
-      await service.loginWithProvider('microsoft', 'id-token');
-
-      expect(authenticate).toHaveBeenCalledWith('id-token');
-      expect(userService.findByEmail).toHaveBeenCalledWith('grace@example.com');
+      await expect(signInWithGithub()).rejects.toThrow('database is down');
+      expect(linkedAccounts.accountFor).toHaveBeenCalledTimes(1);
     });
   });
 
   describe('refreshToken', () => {
+    beforeEach(() => held.mockResolvedValue(userRow({ email: 'user@example.com' })));
+
     const storedToken = (expiresAt: Date): object => ({
       id: uuidOf(1),
       expiresAt,
-      user: { id: uuidOf(1), email: 'user@example.com' },
+      userId: uuidOf(1),
     });
 
     it('should throw UnauthorizedException if the token fails verification', async () => {
@@ -554,7 +511,8 @@ describe('AuthService', () => {
     it('should delete every refresh token of the user, and of nobody else', async () => {
       await authService.revokeAllRefreshTokens(uuidOf(7));
 
-      expect(prismaService.refreshToken.deleteMany).toHaveBeenCalledWith({
+      expect(held).toHaveBeenCalledWith({ id: uuidOf(7) }, prismaService.tx);
+      expect(prismaService.tx.refreshToken.deleteMany).toHaveBeenCalledWith({
         where: { userId: uuidOf(7) },
       });
     });
@@ -562,7 +520,7 @@ describe('AuthService', () => {
 
   describe('changePassword', () => {
     it('should refuse when the account is gone', async () => {
-      prismaService.user.findUnique.mockResolvedValue(null);
+      held.mockResolvedValue(null);
 
       await expect(authService.changePassword(uuidOf(1), 'new-password-1')).rejects.toThrow(
         UnauthorizedException,
@@ -571,7 +529,7 @@ describe('AuthService', () => {
     });
 
     it('should require the current password of an account that has one', async () => {
-      prismaService.user.findUnique.mockResolvedValue(userRow());
+      held.mockResolvedValue(userRow());
 
       await expect(authService.changePassword(uuidOf(1), 'new-password-1')).rejects.toThrow(
         BadRequestException,
@@ -580,7 +538,7 @@ describe('AuthService', () => {
     });
 
     it('should refuse a current password that is wrong', async () => {
-      prismaService.user.findUnique.mockResolvedValue(userRow());
+      held.mockResolvedValue(userRow());
       (bcrypt.compare as jest.Mock).mockResolvedValue(false);
 
       await expect(
@@ -591,7 +549,7 @@ describe('AuthService', () => {
     });
 
     it('should let an account without a password set one, asking for no current password', async () => {
-      prismaService.user.findUnique.mockResolvedValue(userRow({ password: null }));
+      held.mockResolvedValue(userRow({ password: null }));
 
       await authService.changePassword(uuidOf(1), 'new-password-1');
 
@@ -604,7 +562,7 @@ describe('AuthService', () => {
     });
 
     it('should end every session opened under the old password and hand the caller a new one', async () => {
-      prismaService.user.findUnique.mockResolvedValue(userRow());
+      held.mockResolvedValue(userRow());
 
       await expect(
         authService.changePassword(uuidOf(1), 'new-password-1', 'the-password'),
@@ -724,6 +682,7 @@ describe('AuthService', () => {
         where: { userId: uuidOf(1) },
       });
       expect(prismaService.tx.user.update).not.toHaveBeenCalled();
+      expect(prismaService.tx.linkedAccount.deleteMany).not.toHaveBeenCalled();
     });
 
     it('should confirm the address of an unconfirmed account, which the link proves', async () => {
@@ -735,6 +694,9 @@ describe('AuthService', () => {
       expect(prismaService.tx.user.update).toHaveBeenCalledWith({
         where: { id: uuidOf(1) },
         data: { emailVerifiedAt: expect.any(Date) },
+      });
+      expect(prismaService.tx.linkedAccount.deleteMany).toHaveBeenCalledWith({
+        where: { userId: uuidOf(1) },
       });
     });
 

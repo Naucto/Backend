@@ -1,0 +1,219 @@
+import { SignInProvider, User } from '@prisma/client';
+import { Client } from 'pg';
+import request from 'supertest';
+
+import { EmailTokenService } from '../../src/auth/email-token.service';
+import { describeWithDatabase } from '../twins/twin-app';
+import { EMAIL, GIVEN, identity, PASSWORD, useSignInWorld } from './sign-in-world';
+
+const NEW_PASSWORD = 'Another-456';
+
+/** What a request does to an account, as another connection does it between a BEGIN and a COMMIT. */
+const ERASURE = [
+  `UPDATE "User" SET email = 'deleted@naucto.invalid', username = 'deleted', "deletedAt" = now() WHERE id = $1`,
+  `DELETE FROM "LinkedAccount" WHERE "userId" = $1`,
+];
+const RESET = [
+  `UPDATE "User" SET password = 'reset', "emailVerifiedAt" = now() WHERE id = $1`,
+  `DELETE FROM "LinkedAccount" WHERE "userId" = $1`,
+  `DELETE FROM "RefreshToken" WHERE "userId" = $1`,
+];
+
+// Everything here happens in an order two requests rarely fall into, and which lets somebody in
+// when they do.
+describeWithDatabase('an account that changes while somebody signs in to it', () => {
+  const { app, http, answer, signedInAs, account, link, linksOf } = useSignInWorld();
+
+  /**
+   * What a request answers when the statements were run before it, and commit once it waits for them.
+   * `meanwhile` runs while it waits: a request that took those rows first would be waited for in turn.
+   */
+  const askedDuring = async (
+    statements: string[],
+    user: User,
+    ask: () => request.Test,
+    meanwhile: string[] = [],
+  ): Promise<request.Response> => {
+    const other = new Client({ connectionString: app().databaseUrl });
+    const watcher = new Client({ connectionString: app().databaseUrl });
+    await Promise.all([other.connect(), watcher.connect()]);
+    try {
+      await other.query('BEGIN');
+      for (const statement of statements) {
+        await other.query(statement, [user.id]);
+      }
+      let answered = false;
+      const response = ask().then((received) => {
+        answered = true;
+        return received;
+      });
+      const isWaiting = async (): Promise<boolean> => {
+        const { rows } = await watcher.query(
+          `SELECT 1 FROM pg_stat_activity
+           WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+        );
+        return rows.length > 0;
+      };
+      while (!answered && !(await isWaiting())) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      for (const statement of meanwhile) {
+        await other.query(statement, [user.id]);
+      }
+      await other.query('COMMIT');
+      return await response;
+    } finally {
+      await Promise.all([other.end(), watcher.end()]);
+    }
+  };
+
+  const through = (provider: SignInProvider) => (): request.Test =>
+    http().post('/auth/google/code').send(GIVEN[provider]);
+
+  it.each([
+    ['found by its address', false],
+    ['found by its link', true],
+  ])('starts over when the account is erased (%s)', async (_case, linked) => {
+    const user = await account();
+    if (linked) {
+      await link(user, 'google', 'ada-outside');
+    }
+    answer('google', identity());
+
+    const response = await askedDuring(ERASURE, user, through('google'));
+
+    await expect(signedInAs(response)).resolves.not.toBe(user.id);
+    await expect(linksOf(user.id)).resolves.toEqual([]);
+  });
+
+  it('opens nothing to a link the owner of the address was throwing out', async () => {
+    const user = await account({ emailVerifiedAt: null });
+    await link(user, 'google', 'ada-outside');
+    answer('google', identity({ vouched: false }));
+
+    const response = await askedDuring(RESET, user, through('google'));
+
+    expect(response.status).toBe(401);
+    await expect(app().prisma.refreshToken.count()).resolves.toBe(0);
+  });
+
+  it('opens nothing to the password a reset was replacing', async () => {
+    const user = await account();
+
+    const response = await askedDuring(RESET, user, () =>
+      http().post('/auth/login').send({ email: EMAIL, password: PASSWORD }),
+    );
+
+    expect(response.status).toBe(401);
+    await expect(app().prisma.refreshToken.count()).resolves.toBe(0);
+  });
+
+  describe('takes its rows in one order', () => {
+    const HOLD = [`SELECT 1 FROM "User" WHERE id = $1 FOR UPDATE`];
+    const erase = async (): Promise<() => request.Test> => {
+      const response = await http().post('/auth/login').send({ email: EMAIL, password: PASSWORD });
+      return () =>
+        http()
+          .delete('/users/me')
+          .set('Authorization', `Bearer ${response.body.access_token}`)
+          .send({ confirmation: 'DELETE', password: PASSWORD });
+    };
+
+    it('so an erasure waits for a sign-in, and never the sign-in for it', async () => {
+      const user = await account();
+
+      const response = await askedDuring(HOLD, user, await erase(), [
+        `DELETE FROM "RefreshToken" WHERE "userId" = $1`,
+        `DELETE FROM "EmailToken" WHERE "userId" = $1`,
+        `DELETE FROM "LinkedAccount" WHERE "userId" = $1`,
+      ]);
+
+      expect(response.status).toBe(204);
+    });
+
+    it('so a mailed link waits for an erasure, and never the erasure for it', async () => {
+      const user = await account({ emailVerifiedAt: null });
+      const token = await app()
+        .nest.get(EmailTokenService, { strict: false })
+        .issue(user.id, 'VERIFY_EMAIL');
+
+      const response = await askedDuring(
+        HOLD,
+        user,
+        () => http().post('/auth/verify-email').send({ token }),
+        [`DELETE FROM "EmailToken" WHERE "userId" = $1`],
+      );
+
+      expect(response.status).toBe(400);
+    });
+
+    it('and does not erase it for the password a reset was replacing', async () => {
+      const user = await account();
+
+      const response = await askedDuring(RESET, user, await erase());
+
+      expect(response.status).toBe(401);
+      await expect(
+        app().prisma.user.findUniqueOrThrow({ where: { id: user.id } }),
+      ).resolves.toMatchObject({ deletedAt: null, password: 'reset' });
+    });
+  });
+
+  describe('in a session already open', () => {
+    const open = async (): Promise<{ bearer: string; cookie: string }> => {
+      const response = await http()
+        .post('/auth/login')
+        .send({ email: EMAIL, password: PASSWORD })
+        .expect(201);
+      return {
+        bearer: `Bearer ${response.body.access_token}`,
+        cookie: String(response.headers['set-cookie']?.[0]).split(';')[0]!,
+      };
+    };
+
+    it('does not renew it past a reset', async () => {
+      const user = await account();
+      const { cookie } = await open();
+
+      const response = await askedDuring(RESET, user, () =>
+        http().post('/auth/refresh').set('Cookie', cookie),
+      );
+
+      expect(response.status).toBe(401);
+      await expect(app().prisma.refreshToken.count()).resolves.toBe(0);
+    });
+
+    it('does not let the password a reset was replacing choose the next one', async () => {
+      const user = await account();
+      const { bearer } = await open();
+
+      const response = await askedDuring(RESET, user, () =>
+        http()
+          .patch('/auth/password')
+          .set('Authorization', bearer)
+          .send({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD }),
+      );
+
+      expect(response.status).toBe(401);
+      await expect(
+        app().prisma.user.findUniqueOrThrow({ where: { id: user.id } }),
+      ).resolves.toMatchObject({ password: 'reset' });
+    });
+
+    it('ends the one a renewal was opening when the person signs out', async () => {
+      const user = await account();
+      const { bearer } = await open();
+
+      await askedDuring(
+        [
+          `SELECT 1 FROM "User" WHERE id = $1 FOR UPDATE`,
+          `INSERT INTO "RefreshToken" ("userId", token, "expiresAt") VALUES ($1, 'renewed', now() + interval '7 days')`,
+        ],
+        user,
+        () => http().post('/auth/logout').set('Authorization', bearer),
+      );
+
+      await expect(app().prisma.refreshToken.count()).resolves.toBe(0);
+    });
+  });
+});

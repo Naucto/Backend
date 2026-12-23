@@ -1,6 +1,6 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 
-import { OAuthUserPayload } from '../auth.types';
+import { OutsideIdentity } from '../auth.types';
 import { GithubEmail, GithubTokenResponse, GithubUser } from '../dto/github-auth.dto';
 import { OAuthProviderService } from './oauth-provider.base';
 
@@ -20,15 +20,22 @@ export class GithubAuthService extends OAuthProviderService<string> {
     }
   }
 
-  override async authenticate(code: string): Promise<OAuthUserPayload> {
+  override async authenticate(code: string): Promise<OutsideIdentity> {
     this.ensureAvailable();
 
     const accessToken = await this.exchangeCodeForToken(code);
     const githubUser = await this.fetchUser(accessToken);
-    const email = githubUser.email ?? (await this.fetchPrimaryEmail(accessToken));
+    if (!githubUser.id) {
+      throw new UnauthorizedException('GitHub account missing required fields');
+    }
+    // Never the address of the public profile, which GitHub does not say is the primary one.
+    const primary = await this.fetchPrimaryEmail(accessToken);
 
     return {
-      email,
+      subject: String(githubUser.id),
+      label: githubUser.login,
+      email: primary?.email ?? null,
+      vouched: primary?.verified === true,
       name: githubUser.name || githubUser.login,
     };
   }
@@ -75,7 +82,7 @@ export class GithubAuthService extends OAuthProviderService<string> {
     );
   }
 
-  private async fetchPrimaryEmail(accessToken: string): Promise<string> {
+  private async fetchPrimaryEmail(accessToken: string): Promise<GithubEmail | undefined> {
     const emails = await this.fetchJson<GithubEmail[]>(
       'https://api.github.com/user/emails',
       {
@@ -90,12 +97,6 @@ export class GithubAuthService extends OAuthProviderService<string> {
       },
     );
 
-    const primary = emails.find((email) => email.primary && email.verified);
-
-    if (!primary) {
-      throw new UnauthorizedException('No verified primary email found on GitHub account');
-    }
-
-    return primary.email;
+    return emails.find((email) => email.primary);
   }
 }

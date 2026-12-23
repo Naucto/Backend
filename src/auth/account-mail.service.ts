@@ -1,15 +1,23 @@
 import { Injectable } from '@nestjs/common';
-import { EmailTokenPurpose } from '@prisma/client';
+import { EmailTokenPurpose, SignInProvider } from '@prisma/client';
 
 import { frontendLink } from '../config/frontend';
 import { MailService } from '../mail/mail.service';
 import { DEFAULT_MAIL_LOCALE } from '../mail/mail.types';
 import { MailRenderer } from '../mail/mail-renderer.service';
+import { PrismaService } from '../prisma/prisma.service';
 import { EMAIL_TOKEN_LIFETIME_MS, EmailTokenService } from './email-token.service';
 
 /** Web app routes the mailed links open; the page reads `token` and posts it back. */
 export const VERIFY_EMAIL_PATH = '/verify-email';
 export const RESET_PASSWORD_PATH = '/reset-password';
+
+/** The providers under the names they go by. */
+const PROVIDER_NAMES: Record<SignInProvider, string> = {
+  google: 'Google',
+  github: 'GitHub',
+  microsoft: 'Microsoft',
+};
 
 interface Recipient {
   id: string;
@@ -28,19 +36,30 @@ export class AccountMailService {
     private readonly tokens: EmailTokenService,
     private readonly mail: MailService,
     private readonly renderer: MailRenderer,
+    private readonly prisma: PrismaService,
   ) {}
 
-  async sendVerification(user: Recipient): Promise<void> {
+  /**
+   * Answers whether a link went out. The mail names the outside account the address was signed up
+   * with, if any: confirming lets it in, and it may not be the reader's.
+   */
+  async sendVerification(user: Recipient): Promise<boolean> {
     const token = await this.tokens.issue(user.id, EmailTokenPurpose.VERIFY_EMAIL);
     if (token === null) {
-      return;
+      return false;
     }
+    const link = await this.prisma.linkedAccount.findFirst({
+      where: { userId: user.id },
+      select: { provider: true, label: true },
+    });
     const rendered = this.renderer.verifyEmail(DEFAULT_MAIL_LOCALE, {
       name: user.nickname ?? user.username,
       url: frontendLink(VERIFY_EMAIL_PATH, { token }),
       expiresInHours: EMAIL_TOKEN_LIFETIME_MS.VERIFY_EMAIL / (60 * 60 * 1000),
+      ...(link ? { outside: { provider: PROVIDER_NAMES[link.provider], label: link.label } } : {}),
     });
     this.mail.sendInBackground({ to: user.email, ...rendered });
+    return true;
   }
 
   async sendPasswordReset(user: Recipient): Promise<void> {

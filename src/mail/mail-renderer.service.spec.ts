@@ -35,6 +35,20 @@ describe('MailRenderer', () => {
     expect(mail.text).toContain('expires in 24 hours');
   });
 
+  it('should warn of the outside account that confirming the address lets in', () => {
+    const mail = renderer.verifyEmail('en', {
+      name: 'Ada',
+      url: 'http://localhost:3001/verify-email?token=abc',
+      expiresInHours: 24,
+      outside: { provider: 'Microsoft', label: '<i>eve@example.com</i>' },
+    });
+
+    expect(mail.text).toContain(
+      'Only confirm if you just signed in with Microsoft: the Microsoft account <i>eve@example.com</i> can then sign in',
+    );
+    expect(mail.html).not.toContain('<i>');
+  });
+
   it('should state how long a reset link lasts', () => {
     const mail = renderer.resetPassword('en', {
       name: 'Ada',

@@ -7,7 +7,7 @@ import {
 
 import { EnvKey, getOptionalEnv } from '../../config/env';
 import { getExcerrMessage } from '../../util/errors';
-import { OAuthUserPayload } from '../auth.types';
+import { OutsideIdentity } from '../auth.types';
 
 // Shared base for third-party OAuth providers. Missing configuration disables a
 // provider (logged warning) instead of crashing boot, so providers are optional
@@ -20,8 +20,8 @@ export abstract class OAuthProviderService<TCredential> {
     this.logger = new Logger(`${providerName}AuthService`);
   }
 
-  /** The person the provider vouches for, given what its sign-in flow hands the browser. */
-  abstract authenticate(credential: TCredential): Promise<OAuthUserPayload>;
+  /** Whose account it is, given what the provider's sign-in flow hands the browser. */
+  abstract authenticate(credential: TCredential): Promise<OutsideIdentity>;
 
   get isAvailable(): boolean {
     return this.available;

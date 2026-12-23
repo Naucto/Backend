@@ -5,6 +5,7 @@ import * as bcrypt from 'bcryptjs';
 import { randomBytes } from 'crypto';
 
 import { USER } from '../../auth/access/roles';
+import { holdAccount } from '../../auth/hold-account';
 import {
   ACTIVITY_CHANGED,
   ActivityChangedEvent,
@@ -42,6 +43,7 @@ export const USER_RELATION_FATES: Record<UserRelation, 'deleted' | 'unlinked' | 
     blocksReceived: 'deleted',
     refreshTokens: 'deleted',
     emailTokens: 'deleted',
+    linkedAccounts: 'deleted',
     notifications: 'deleted',
     hostingSession: 'deleted',
     // Unpublished projects go, published ones only when the user asks.
@@ -97,6 +99,20 @@ export class AccountDeletionService {
     private readonly moderationLog: ModerationLogService,
   ) {}
 
+  private async requireProof(
+    account: { password: string | null },
+    requester: DeletionRequester,
+  ): Promise<void> {
+    if (
+      requester.by === 'self' &&
+      account.password &&
+      (requester.password === undefined ||
+        !(await bcrypt.compare(requester.password, account.password)))
+    ) {
+      throw new UnauthorizedException('Incorrect password');
+    }
+  }
+
   async deleteAccount(
     userId: string,
     removePublishedGames: boolean,
@@ -112,17 +128,11 @@ export class AccountDeletionService {
       throw new NotFoundException('User not found');
     }
 
-    if (
-      requester.by === 'self' &&
-      user.password &&
-      (requester.password === undefined ||
-        !(await bcrypt.compare(requester.password, user.password)))
-    ) {
-      throw new UnauthorizedException('Incorrect password');
-    }
+    // Before anything goes, and again in the transaction that erases the account.
+    await this.requireProof(user, requester);
 
     await this.removeOwnedProjects(userId, removePublishedGames);
-    await this.purgeAndAnonymise(userId, alongside);
+    await this.purgeAndAnonymise(userId, requester, alongside);
     await this.removeProfileAssets(userId);
     await this.removeReportScreenshots(userId);
 
@@ -157,6 +167,7 @@ export class AccountDeletionService {
    */
   private async purgeAndAnonymise(
     userId: string,
+    requester: DeletionRequester,
     alongside?: (tx: Prisma.TransactionClient) => Promise<void>,
   ): Promise<void> {
     const now = new Date();
@@ -168,12 +179,22 @@ export class AccountDeletionService {
     // concurrently either lands before and is unlinked here, or waits and sees the account deleted.
     const { friendIds, builderIds } = await this.prisma.$transaction(async (tx) => {
       await this.analyticsErasure.eraseWithin(tx, userId);
+      // Before the rows a sign-in, a reset or a sign-out takes once it holds the account, or each
+      // would wait for the other. After the analytics locks, which whoever writes a fact takes
+      // before it touches the account.
+      const account = await holdAccount({ id: userId }, tx);
+      if (!account) {
+        throw new NotFoundException('User not found');
+      }
+      // A reset may have ended, while the projects went, what allowed this.
+      await this.requireProof(account, requester);
       await tx.refreshToken.deleteMany({ where: { userId } });
       const friendships = await tx.friendship.findMany({
         where: { OR: [{ userAId: userId }, { userBId: userId }] },
         select: { userAId: true, userBId: true },
       });
       await tx.emailToken.deleteMany({ where: { userId } });
+      await tx.linkedAccount.deleteMany({ where: { userId } });
       await tx.friendship.deleteMany({
         where: { OR: [{ userAId: userId }, { userBId: userId }] },
       });

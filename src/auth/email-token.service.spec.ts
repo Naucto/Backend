@@ -8,8 +8,11 @@ import {
   EMAIL_TOKEN_LIFETIME_MS,
   EmailTokenService,
 } from './email-token.service';
+import { holdAccount } from './hold-account';
 
 const digest = (token: string): string => createHash('sha256').update(token).digest('hex');
+
+jest.mock('./hold-account', () => ({ holdAccount: jest.fn() }));
 
 describe('EmailTokenService', () => {
   let prisma: {
@@ -102,6 +105,11 @@ describe('EmailTokenService', () => {
       where: { tokenHash: digest('tok') },
     });
     expect(prisma.emailToken.deleteMany).toHaveBeenCalledWith({ where: { id: 9 } });
+    // An erasure takes the two in this order as well.
+    expect(holdAccount).toHaveBeenCalledWith({ id: uuidOf(3) }, prisma);
+    expect(jest.mocked(holdAccount).mock.invocationCallOrder[0]).toBeLessThan(
+      prisma.emailToken.deleteMany.mock.invocationCallOrder[0]!,
+    );
   });
 
   it.each([

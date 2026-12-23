@@ -31,7 +31,7 @@ import { AllowedWhileSuspended, Public, RequiresAuth } from './access/access.dec
 import { AuthService } from './auth.service';
 import { RequestWithUser } from './auth.types';
 import { REFRESH_COOKIE_NAME, refreshCookieOptions } from './auth.utils';
-import { AuthErrorResponseDto } from './dto/auth-error-response.dto';
+import { AuthErrorResponseDto, UnconfirmedSignInDto } from './dto/auth-error-response.dto';
 import { AccessTokenResponseDto, AuthResponseDto } from './dto/auth-response.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import {
@@ -48,7 +48,15 @@ import { decryptRefreshToken, encryptRefreshToken } from './refresh-cookie.crypt
 const MINUTE_MS = 60_000;
 
 const THROTTLE_SETTINGS = { identity: { limit: 5, ttl: MINUTE_MS } };
-const TOO_MANY_REQUESTS_RESPONSE = { status: HttpStatus.TOO_MANY_REQUESTS, description: 'Too many requests' };
+const UNCONFIRMED_SIGN_IN_RESPONSE = {
+  status: HttpStatus.FORBIDDEN,
+  description: 'Address of the account still to be confirmed (code EMAIL_NOT_VERIFIED)',
+  type: UnconfirmedSignInDto,
+};
+const TOO_MANY_REQUESTS_RESPONSE = {
+  status: HttpStatus.TOO_MANY_REQUESTS,
+  description: 'Too many requests',
+};
 
 @ApiTags('auth')
 @ApiExtraModels(AuthErrorResponseDto, ValidationErrorResponseDto)
@@ -225,6 +233,7 @@ export class AuthController {
     type: AccessTokenResponseDto,
   })
   @ApiResponse({ status: 401, description: 'Invalid Google code or code_verifier' })
+  @ApiResponse(UNCONFIRMED_SIGN_IN_RESPONSE)
   async loginWithGoogleCode(
     @Body() dto: GoogleCodeDto,
     @Res({ passthrough: true }) res: Response,
@@ -250,6 +259,7 @@ export class AuthController {
     type: AccessTokenResponseDto,
   })
   @ApiResponse({ status: 401, description: 'Invalid or expired GitHub code' })
+  @ApiResponse(UNCONFIRMED_SIGN_IN_RESPONSE)
   async loginWithGithub(
     @Body() githubLoginDto: GithubLoginDto,
     @Res({ passthrough: true }) res: Response,
@@ -272,6 +282,7 @@ export class AuthController {
     status: 401,
     description: 'Invalid Microsoft ID token',
   })
+  @ApiResponse(UNCONFIRMED_SIGN_IN_RESPONSE)
   async loginWithMicrosoft(
     @Body() microsoftLoginDto: MicrosoftLoginDto,
     @Res({ passthrough: true }) res: Response,
