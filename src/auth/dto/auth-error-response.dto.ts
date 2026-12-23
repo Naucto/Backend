@@ -1,6 +1,8 @@
+import { HttpStatus } from '@nestjs/common';
 import { ApiProperty } from '@nestjs/swagger';
 
 import { AUTH_ERROR_CODES, AuthErrorCode } from '../auth.error';
+import { SIGN_IN_METHODS, SignInMethod } from '../sign-in-methods';
 
 /** A sign-in flow rejection a client tells apart by `code` rather than by its prose. */
 export class AuthErrorResponseDto {
@@ -39,4 +41,43 @@ export class UnconfirmedSignInDto {
     description: 'Whether a confirmation link was just mailed; at most one goes out a minute',
   })
   mailed!: boolean;
+}
+
+/** What a sensitive change answers when whoever asks last proved who they are too long ago. */
+export class ReauthenticationRequiredDto {
+  @ApiProperty({ example: 403 })
+  statusCode!: number;
+
+  @ApiProperty({ example: 'Confirm it is you to go on' })
+  message!: string;
+
+  @ApiProperty({ enum: ['REAUTHENTICATION_REQUIRED'] })
+  code!: 'REAUTHENTICATION_REQUIRED';
+
+  @ApiProperty({
+    description: 'What this account can prove itself with, through POST /auth/reauthenticate',
+    enum: SIGN_IN_METHODS,
+    enumName: 'SignInMethod',
+    isArray: true,
+    example: ['password', 'google'],
+  })
+  methods!: SignInMethod[];
+}
+
+export const REAUTHENTICATION_REQUIRED_RESPONSE = {
+  status: HttpStatus.FORBIDDEN,
+  description: 'Last authentication too old (code REAUTHENTICATION_REQUIRED)',
+  type: ReauthenticationRequiredDto,
+};
+
+/** What a proof that does not hold for the account answers. */
+export class ProofRefusedDto {
+  @ApiProperty({ example: 403 })
+  statusCode!: number;
+
+  @ApiProperty({ example: 'This does not show that the account is yours' })
+  message!: string;
+
+  @ApiProperty({ enum: ['PROOF_REFUSED'] })
+  code!: 'PROOF_REFUSED';
 }

@@ -7,7 +7,8 @@ import { PASSWORD_POLICY } from '../password-policy';
 
 export class ChangePasswordDto {
   @ApiProperty({
-    description: 'Current password (not required for OAuth accounts)',
+    description:
+      'Current password, for a session that last authenticated too long ago; refused when wrong',
     required: false,
   })
   @IsString()

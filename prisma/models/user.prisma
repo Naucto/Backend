@@ -97,6 +97,9 @@ model RefreshToken {
   userId    String   @db.Uuid
   createdAt DateTime @default(now())
   expiresAt DateTime
+  // When its holder last proved who they are, carried over each time the token is renewed. Null for
+  // a session opened before this was recorded, which counts as long ago.
+  authenticatedAt DateTime?
 
   @@index([userId])
 }

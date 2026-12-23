@@ -12,17 +12,22 @@ export interface JwtPayload {
   sub: string;
   email: string;
   scope?: typeof STAFF_SCOPE;
+  /** When its holder last proved who they are, in seconds since the epoch. */
+  auth_time?: number;
 }
 
 /** What a verified access token says beyond whose it is. Reaches a guard as `request.authInfo`. */
 export interface TokenInfo {
   staff: boolean;
+  /** Null when the token does not say, which counts as long ago. */
+  authenticatedAt: Date | null;
   /** The grant of the assistant that sent it, on the routes an assistant calls. */
   assistantGrant?: AssistantGrant;
 }
 
 export interface RequestWithUser extends Request {
   user: UserDto & SuspensionState;
+  authInfo: TokenInfo;
 }
 
 /** A request to a route an assistant calls: the account it acts for, and its grant. */

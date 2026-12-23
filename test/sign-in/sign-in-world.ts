@@ -1,3 +1,4 @@
+import { JwtService } from '@nestjs/jwt';
 import { SignInProvider, User } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import request from 'supertest';
@@ -52,6 +53,8 @@ export interface SignInWorld {
   signIn: (provider: SignInProvider, outside: OutsideIdentity) => request.Test;
   /** Whose session a sign-in opened. */
   signedInAs: (response: request.Response) => Promise<string>;
+  /** A session whose holder last proved who they are so long ago; null for one that does not say. */
+  sessionOf: (user: User, minutesAgo: number | null) => string;
   account: (overrides?: Partial<User>) => Promise<User>;
   link: (user: User, provider: SignInProvider, subject: string) => Promise<void>;
   linksOf: (userId: string) => Promise<{ provider: SignInProvider; subject: string }[]>;
@@ -105,6 +108,12 @@ export function useSignInWorld(): SignInWorld {
         .set('Authorization', `Bearer ${response.body.access_token}`)
         .expect(200);
       return body.id as string;
+    },
+    sessionOf: ({ id, email }, minutesAgo) => {
+      const authTime =
+        minutesAgo === null ? {} : { auth_time: Date.now() / 1000 - minutesAgo * 60 };
+      const jwt = app().nest.get(JwtService, { strict: false });
+      return `Bearer ${jwt.sign({ sub: id, email, ...authTime })}`;
     },
     account: async (overrides = {}) =>
       app().prisma.user.create({

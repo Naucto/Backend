@@ -54,7 +54,7 @@ export class AccessGuard extends AuthGuard('jwt') {
     const tokens = this.moduleRef.get(AssistantTokens, { strict: false });
     const { account, grant } = await tokens.verify(request.headers.authorization);
     request.user = account;
-    request.authInfo = { staff: false, assistantGrant: grant };
+    request.authInfo = { staff: false, authenticatedAt: null, assistantGrant: grant };
   }
 
   /**

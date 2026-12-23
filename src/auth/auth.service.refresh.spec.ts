@@ -6,6 +6,7 @@ import { withEnv } from '../../test/env';
 import { uuidOf } from '../../test/uuid';
 import { PrismaService } from '../prisma/prisma.service';
 import { UserService } from '../routes/user/user.service';
+import { RecentAuthentication } from './access/recent-authentication';
 import { AccountMailService } from './account-mail.service';
 import { AuthService } from './auth.service';
 import { EmailTokenService } from './email-token.service';
@@ -82,8 +83,7 @@ describe('AuthService refresh tokens, against a store that behaves like the tabl
   let store: TokenStore;
 
   const signIn = async (): Promise<string> =>
-    (await service.loginWithProvider('google', { code: 'code', codeVerifier: 'verifier' }))
-      .refresh_token;
+    (await service.loginWithProvider({ provider: 'github', credential: 'code' })).refresh_token;
 
   beforeEach(async () => {
     store = new TokenStore();
@@ -100,9 +100,10 @@ describe('AuthService refresh tokens, against a store that behaves like the tabl
         { provide: EmailTokenService, useValue: {} },
         { provide: AccountMailService, useValue: {} },
         { provide: UserService, useValue: {} },
+        { provide: RecentAuthentication, useValue: {} },
         { provide: LinkedAccountsService, useValue: { accountFor: async () => USER } },
-        { provide: GoogleAuthService, useValue: { authenticate: async () => ({}) } },
-        { provide: GithubAuthService, useValue: {} },
+        { provide: GoogleAuthService, useValue: {} },
+        { provide: GithubAuthService, useValue: { authenticate: async () => ({}) } },
         { provide: MicrosoftAuthService, useValue: {} },
       ],
     }).compile();

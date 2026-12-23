@@ -20,7 +20,8 @@ export class DeleteAccountDto {
   removePublishedGames?: boolean;
 
   @ApiPropertyOptional({
-    description: 'Current password; required on an account that has one',
+    description:
+      'Current password, for a session that last authenticated too long ago; refused when wrong',
   })
   @ValidateIf((_object, value) => value !== undefined)
   @IsString()

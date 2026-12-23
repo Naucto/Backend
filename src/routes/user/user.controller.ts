@@ -32,6 +32,7 @@ import { AllowedWhileSuspended, RequiresAuth } from '../../auth/access/access.de
 import { currentSuspension } from '../../auth/access/suspension';
 import { RequestWithUser } from '../../auth/auth.types';
 import { REFRESH_COOKIE_NAME, refreshCookieOptions } from '../../auth/auth.utils';
+import { REAUTHENTICATION_REQUIRED_RESPONSE } from '../../auth/dto/auth-error-response.dto';
 import { ParseIdPipe } from '../../common/pipes/parse-id.pipe';
 import { AccountDeletionService } from './account-deletion.service';
 import { DeleteAccountDto } from './dto/delete-account.dto';
@@ -181,6 +182,7 @@ export class UserController {
   })
   @ApiResponse({ status: HttpStatus.BAD_REQUEST, description: 'Missing DELETE confirmation' })
   @ApiResponse({ status: HttpStatus.UNAUTHORIZED, description: 'Unauthorized or wrong password' })
+  @ApiResponse(REAUTHENTICATION_REQUIRED_RESPONSE)
   @RequiresAuth()
   async deleteMe(
     @Request() req: RequestWithUser,
@@ -193,6 +195,7 @@ export class UserController {
       {
         by: 'self',
         password: dto.password,
+        authenticatedAt: req.authInfo.authenticatedAt,
       },
     );
     res.clearCookie(REFRESH_COOKIE_NAME, refreshCookieOptions());

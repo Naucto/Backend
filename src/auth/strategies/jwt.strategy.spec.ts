@@ -71,8 +71,22 @@ describe('JwtStrategy', () => {
       scope: STAFF_SCOPE,
     });
 
-    expect(site).toEqual({ staff: false });
-    expect(staff).toEqual({ staff: true });
+    expect(site).toMatchObject({ staff: false });
+    expect(staff).toMatchObject({ staff: true });
+  });
+
+  it('says when its holder last proved who they are, and nothing for a token that does not', async () => {
+    userService.findOne.mockResolvedValue({ id: uuidOf(1), deletedAt: null });
+
+    const [, dated] = await strategy.validate({
+      sub: uuidOf(1),
+      email: 'a@b.c',
+      auth_time: Date.parse('2026-12-23T14:10:00Z') / 1000,
+    });
+    const [, undated] = await strategy.validate({ sub: uuidOf(1), email: 'a@b.c' });
+
+    expect(dated.authenticatedAt).toEqual(new Date('2026-12-23T14:10:00Z'));
+    expect(undated.authenticatedAt).toBeNull();
   });
 
   it('answers 401, not 404, when the token outlives its account', async () => {

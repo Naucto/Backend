@@ -67,6 +67,7 @@ describe('AuthController', () => {
     const expectedResult = {
       access_token: 'token123',
       refresh_token: 'refresh123',
+      recent_for: 900,
     };
 
     (authService.login as jest.Mock).mockResolvedValue(expectedResult);
@@ -86,7 +87,7 @@ describe('AuthController', () => {
         maxAge: 7 * 24 * 60 * 60 * 1000,
       }),
     );
-    expect(result).toEqual({ access_token: 'token123' });
+    expect(result).toEqual({ access_token: 'token123', recent_for: 900 });
   });
 
   it('should register and set no cookie, since nobody is signed in yet', async () => {
@@ -108,6 +109,7 @@ describe('AuthController', () => {
     (authService.refreshToken as jest.Mock).mockResolvedValue({
       access_token: 'new-access-token',
       refresh_token: 'new-refresh-token',
+      recent_for: 12,
     });
 
     const mockReq = {
@@ -120,7 +122,7 @@ describe('AuthController', () => {
     const [cookieName, cookieValue] = (mockRes.cookie as jest.Mock).mock.calls[0];
     expect(cookieName).toBe('refresh_token');
     expect(decryptRefreshToken(cookieValue)).toBe('new-refresh-token');
-    expect(result).toEqual({ access_token: 'new-access-token' });
+    expect(result).toEqual({ access_token: 'new-access-token', recent_for: 12 });
   });
 
   it('should throw UnauthorizedException when refresh_token is missing', async () => {
@@ -158,7 +160,11 @@ describe('AuthController', () => {
       refresh_token: 'refresh-after-change',
     });
 
-    const mockReq = { user: { id: uuidOf(7) } } as unknown as RequestWithUser;
+    const authenticatedAt = new Date();
+    const mockReq = {
+      user: { id: uuidOf(7) },
+      authInfo: { authenticatedAt },
+    } as unknown as RequestWithUser;
     const mockRes: Partial<Response> = { cookie: jest.fn() };
     const result = await controller.changePassword(
       { currentPassword: 'old-password', newPassword: 'new-password-1' },
@@ -166,11 +172,10 @@ describe('AuthController', () => {
       mockRes as Response,
     );
 
-    expect(authService.changePassword).toHaveBeenCalledWith(
-      uuidOf(7),
-      'new-password-1',
-      'old-password',
-    );
+    expect(authService.changePassword).toHaveBeenCalledWith(uuidOf(7), 'new-password-1', {
+      password: 'old-password',
+      authenticatedAt,
+    });
     const [cookieName, cookieValue] = (mockRes.cookie as jest.Mock).mock.calls[0];
     expect(cookieName).toBe('refresh_token');
     expect(decryptRefreshToken(cookieValue)).toBe('refresh-after-change');
