@@ -108,6 +108,11 @@ export class UserController {
     description: 'The handle asked for belongs to someone else',
   })
   @ApiResponse({
+    ...REAUTHENTICATION_REQUIRED_RESPONSE,
+    description:
+      'Another handle asked for, and the last authentication too old (code REAUTHENTICATION_REQUIRED)',
+  })
+  @ApiResponse({
     status: HttpStatus.OK,
     description: 'User profile updated successfully',
     type: PublicUserProfileResponseDto,
@@ -136,7 +141,11 @@ export class UserController {
       update.colour = colour;
     }
 
-    const updated = await this.userService.updateMyProfile(req.user.id, update);
+    const updated = await this.userService.updateMyProfile(
+      req.user.id,
+      update,
+      req.authInfo.sessionId,
+    );
 
     return {
       statusCode: HttpStatus.OK,

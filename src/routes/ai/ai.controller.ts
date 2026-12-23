@@ -30,7 +30,12 @@ import {
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { Response } from 'express';
 
-import { Public, RequiresAssistant, RequiresAuth } from '../../auth/access/access.decorators';
+import {
+  Public,
+  RequiresAssistant,
+  RequiresAuth,
+  RequiresRecentAuth,
+} from '../../auth/access/access.decorators';
 import { RequestFromAssistant, RequestWithUser } from '../../auth/auth.types';
 import { ProjectCollaboratorGuard } from '../../auth/guards/project.guard';
 import { ParseIdPipe } from '../../common/pipes/parse-id.pipe';
@@ -162,6 +167,7 @@ export class AiGrantsController {
   }
 
   @Post('device/:code/approve')
+  @RequiresRecentAuth()
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Connect the assistant to the caller’s account' })
   @ApiParam({ name: 'code', example: 'ACDE-FGHJ' })

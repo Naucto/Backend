@@ -266,6 +266,9 @@ the keyboard, so a sensitive change asks who they are again.
   Every answer with an access token says how long is left (`recent_for`).
 - `POST /auth/reauthenticate` takes the proof and answers a new session. The evidence has to open
   the account signed in to: what opens another one is refused (`PROOF_REFUSED`), never followed.
+- Sensitive: the password, the outside accounts, erasing the account, another handle, deleting a
+  project, connecting an assistant. What refuses or withdraws (denying an assistant, disconnecting one)
+  and what the editor does by itself never asks.
 - A route that is sensitive whole carries `@RequiresRecentAuth()` and is listed in
   `access-coverage.spec.ts`. One sensitive for a part of what it does asks `RecentAuthentication` in
   its service.
