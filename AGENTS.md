@@ -257,15 +257,14 @@ the keyboard, so a sensitive change asks who they are again.
 - `RefreshToken.authenticatedAt` is when the holder of a session last proved who they are, by a
   password, a provider or a mailed link. A renewal carries it over. A session that does not say
   counts as too old.
-- An access token names its session (`sid`, the id of the refresh token, which a renewal keeps), and
-  the session has to be open still: a token outlives by up to an hour the reset, the sign-out or the
-  password change that ended it, and may read meanwhile, never make a sensitive change. A password
-  change therefore answers the token of the new session it opens. A refresh token works once: a
-  renewal matches the token as well as the id.
+- An access token names its session (`sid`, the id of the refresh token, which a renewal keeps). A
+  password change therefore answers the token of the new session it opens. A refresh token works
+  once: a renewal matches the token as well as the id.
 - Past fifteen minutes the change answers 403 `REAUTHENTICATION_REQUIRED` with what the account can
   prove itself with (`signInMethodsOf`). Never a 401, which a client reads as a session to renew.
   Every answer with an access token says how long is left (`recent_for`).
-- `POST /auth/reauthenticate` takes the proof and answers a new session. The evidence has to open
+- `POST /auth/reauthenticate` takes the proof and answers a new session, in place of the one it was
+  asked from. A session never lends its proof to another of the same account. The evidence has to open
   the account signed in to: what opens another one is refused (`PROOF_REFUSED`), never followed.
 - Sensitive: the password, the outside accounts, erasing the account, another handle, deleting a
   project, connecting an assistant. What refuses or withdraws (denying an assistant, disconnecting one)
@@ -275,6 +274,21 @@ the keyboard, so a sensitive change asks who they are again.
   its service.
 - A request to change the password or delete the account may carry the current password instead
   (`requireOrPassword`). A wrong one is refused however recent the session is.
+
+**Devices**: each sign-in is a session of its own, and **a device stays signed in until it is signed
+out**. Nothing about devices is recorded or listed.
+
+- What ends sessions: signing out ends the one it is asked from, `POST /auth/logout/others` all but
+  that one, a password change all but the one it opens, a password reset, an address taken back from
+  an unconfirmed account and an erasure all of them. Unlinking an outside account ends none.
+- **A device signed out is out at once.** The read that finds the account of a token also asks that
+  its session is open (`inOpenSession`), so a 401 tells the client to renew, and the renewal is what
+  fails. A token that names no session, from before they did, is taken for the time it has left.
+- **Whatever ends sessions emits `SESSIONS_ENDED`** once it has committed: the notifications sockets
+  those sessions held close. A game table and a work session go by their own ticket and room, and
+  stay until the page leaves them.
+- An account's expired sessions go when it opens or renews one. There is no ceiling: the check is by
+  key, whatever their number, and one would sign out a device nobody signed out.
 
 **WebSocket servers:** three `WebRTCServer`s run next to the HTTP API, each on its own port
 (sequential from `BACKEND_WEBRTC_PORT_BASE`, default 10000) and with a stable public name

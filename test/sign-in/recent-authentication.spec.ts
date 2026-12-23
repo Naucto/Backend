@@ -89,7 +89,8 @@ describeWithDatabase('proving again who one is', () => {
       http().post('/auth/login').send({ email: EMAIL, password: PASSWORD }).expect(201);
     const bearerOf = (response: request.Response): string => `Bearer ${response.body.access_token}`;
 
-    const changesNothing = async (user: User, session: string): Promise<void> => {
+    /** Refused as signed out, or as too old where the session still stands. */
+    const changesNothing = async (user: User, session: string, status = 401): Promise<void> => {
       const { password } = await app().prisma.user.findUniqueOrThrow({ where: { id: user.id } });
 
       const asked = await changePassword(session);
@@ -98,8 +99,7 @@ describeWithDatabase('proving again who one is', () => {
         .set('Authorization', session)
         .send({ confirmation: 'DELETE' });
 
-      expect(asked.body).toMatchObject(REFUSED);
-      expect(erased.body).toMatchObject(REFUSED);
+      expect([asked.status, erased.status]).toEqual([status, status]);
       await expect(
         app().prisma.user.findUniqueOrThrow({ where: { id: user.id } }),
       ).resolves.toMatchObject({ password, deletedAt: null });
@@ -157,7 +157,7 @@ describeWithDatabase('proving again who one is', () => {
         data: { authenticatedAt: new Date(Date.now() - 40 * 60_000) },
       });
       const stolen = bearerOf(opened);
-      await changesNothing(user, stolen);
+      await changesNothing(user, stolen, 403);
 
       await changePassword(stolen, { currentPassword: PASSWORD }).expect(200);
 
@@ -200,7 +200,7 @@ describeWithDatabase('proving again who one is', () => {
     it('is refused to a token from before sessions were named', async () => {
       const user = await account();
 
-      await changesNothing(user, `Bearer ${app().tokenOf(user)}`);
+      await changesNothing(user, `Bearer ${app().tokenOf(user)}`, 403);
     });
   });
 
@@ -211,7 +211,7 @@ describeWithDatabase('proving again who one is', () => {
       await changePassword(`Bearer ${response.body.access_token}`).expect(200);
     };
 
-    it('takes the password, and leaves the other sessions open', async () => {
+    it('takes the password, and leaves the other devices signed in', async () => {
       const user = await account();
       await app().prisma.refreshToken.create({
         data: { userId: user.id, token: 'another-device', expiresAt: new Date('2999-01-01') },
@@ -219,7 +219,7 @@ describeWithDatabase('proving again who one is', () => {
 
       const response = await prove(await sessionOf(user, 60), { password: PASSWORD });
 
-      await expect(app().prisma.refreshToken.count()).resolves.toBe(3);
+      await expect(app().prisma.refreshToken.count()).resolves.toBe(2);
       await provenBy(response);
     });
 

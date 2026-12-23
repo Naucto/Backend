@@ -14,6 +14,7 @@ const KEPT_WHILE_SUSPENDED = [
   'AnalyticsIngestController.link',
   'AuthController.changePassword',
   'AuthController.logout',
+  'AuthController.logoutOthers',
   'AuthController.reauthenticate',
   'LinkedAccountsController.unlink',
   'MultiplayerController.leave',

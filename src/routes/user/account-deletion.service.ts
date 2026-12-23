@@ -11,6 +11,8 @@ import {
   ActivityChangedEvent,
   FRIENDSHIP_CHANGED,
   FriendshipChangedEvent,
+  SESSIONS_ENDED,
+  SessionsEndedEvent,
 } from '../../common/domain-events';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AnalyticsErasureService } from '../analytics/analytics-erasure.service';
@@ -244,6 +246,7 @@ export class AccountDeletionService {
       };
     });
 
+    this.eventEmitter.emit(SESSIONS_ENDED, new SessionsEndedEvent(userId));
     for (const friendId of friendIds) {
       this.eventEmitter.emit(FRIENDSHIP_CHANGED, new FriendshipChangedEvent(userId, friendId));
     }

@@ -409,20 +409,79 @@ describeWithDatabase('an account that changes while somebody signs in to it', ()
       ).resolves.toMatchObject({ password: 'reset' });
     });
 
-    it('ends the one a renewal was opening when the person signs out', async () => {
-      const user = await account();
-      const { bearer } = await open();
+    describe('signing out', () => {
+      const HOLD = `SELECT 1 FROM "User" WHERE id = $1 FOR UPDATE`;
+      const RENEWAL = [HOLD, `UPDATE "RefreshToken" SET token = 'renewed' WHERE "userId" = $1`];
+      const SIGN_IN = [
+        HOLD,
+        `INSERT INTO "RefreshToken" ("userId", token, "expiresAt") VALUES ($1, 'another', now() + interval '7 days')`,
+      ];
+      const ask = (path: string, bearer: string) => (): request.Test =>
+        http().post(path).set('Authorization', bearer);
 
-      await askedDuring(
+      it('ends the session its own renewal was writing', async () => {
+        const user = await account();
+        const { bearer } = await open();
+
+        await askedDuring(RENEWAL, user, ask('/auth/logout', bearer));
+
+        await expect(app().prisma.refreshToken.count()).resolves.toBe(0);
+      });
+
+      it.each([
+        ['sign-in', SIGN_IN],
         [
-          `SELECT 1 FROM "User" WHERE id = $1 FOR UPDATE`,
-          `INSERT INTO "RefreshToken" ("userId", token, "expiresAt") VALUES ($1, 'renewed', now() + interval '7 days')`,
+          'renewal',
+          [
+            ...SIGN_IN,
+            `UPDATE "RefreshToken" SET token = 'renewed' WHERE token = 'another' AND "userId" = $1`,
+          ],
         ],
-        user,
-        () => http().post('/auth/logout').set('Authorization', bearer),
+      ])(
+        'ends another device with the others, whose %s was under way',
+        async (_case, statements) => {
+          const user = await account();
+          const { bearer } = await open();
+
+          const response = await askedDuring(statements, user, ask('/auth/logout/others', bearer));
+
+          expect(response.status).toBe(204);
+          await expect(
+            app().prisma.refreshToken.count({ where: { token: { in: ['another', 'renewed'] } } }),
+          ).resolves.toBe(0);
+          await expect(app().prisma.refreshToken.count()).resolves.toBe(1);
+        },
       );
 
-      await expect(app().prisma.refreshToken.count()).resolves.toBe(0);
+      it('renews none of the others once they are out', async () => {
+        const user = await account();
+        const { cookie } = await open();
+
+        const response = await askedDuring(
+          [HOLD, `DELETE FROM "RefreshToken" WHERE "userId" = $1`],
+          user,
+          () => http().post('/auth/refresh').set('Cookie', cookie),
+        );
+
+        expect(response.status).toBe(401);
+        await expect(app().prisma.refreshToken.count()).resolves.toBe(0);
+      });
+
+      it('signs out nobody from a session that ended or an account being erased', async () => {
+        const user = await account();
+        const { bearer } = await open();
+
+        const response = await askedDuring(
+          [
+            `UPDATE "User" SET "deletedAt" = now() WHERE id = $1`,
+            `DELETE FROM "RefreshToken" WHERE "userId" = $1`,
+          ],
+          user,
+          ask('/auth/logout/others', bearer),
+        );
+
+        expect(response.status).toBe(401);
+      });
     });
   });
 });

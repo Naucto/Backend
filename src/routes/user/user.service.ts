@@ -2,6 +2,7 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import { AnalyticsFactType, PersonalColour, Prisma, SessionJoinPolicy, User } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 
+import { inOpenSession } from '../../auth/access/open-session';
 import { RecentAuthentication } from '../../auth/access/recent-authentication';
 import { parseRole, RoleName } from '../../auth/access/roles';
 import { normalizeEmail } from '../../common/email-address';
@@ -338,8 +339,11 @@ export class UserService {
     return this.prisma.user.findMany(query);
   }
 
-  async findOne(id: string): Promise<User> {
-    const user = await this.prisma.user.findUnique({ where: { id } });
+  /** With a session, found only while that session of theirs is open. */
+  async findOne(id: string, sessionId?: string): Promise<User> {
+    const user = await this.prisma.user.findUnique({
+      where: { id, ...inOpenSession(sessionId) },
+    });
 
     if (!user) {
       throw new NotFoundException(`User with ID ${id} not found`);

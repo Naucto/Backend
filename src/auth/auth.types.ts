@@ -19,7 +19,7 @@ export interface JwtPayload {
 /** What a verified access token says beyond whose it is. Reaches a guard as `request.authInfo`. */
 export interface TokenInfo {
   staff: boolean;
-  /** The session it was issued for, open or not; undefined on a token that does not say. */
+  /** The session it was issued for, open; undefined on a token that does not say. */
   sessionId?: string | undefined;
   /** The grant of the assistant that sent it, on the routes an assistant calls. */
   assistantGrant?: AssistantGrant;

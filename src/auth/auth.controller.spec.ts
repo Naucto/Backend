@@ -38,7 +38,7 @@ describe('AuthController', () => {
             refreshToken: jest.fn(),
             changePassword: jest.fn(),
             requestPasswordReset: jest.fn().mockResolvedValue(undefined),
-            revokeAllRefreshTokens: jest.fn().mockResolvedValue(undefined),
+            signOut: jest.fn().mockResolvedValue(undefined),
             getRefreshTokenMaxAgeMs: jest.fn().mockReturnValue(7 * 24 * 60 * 60 * 1000),
           },
         },
@@ -46,7 +46,10 @@ describe('AuthController', () => {
           provide: APP_GUARD,
           useValue: {
             canActivate: (context: ExecutionContext): boolean => {
-              context.switchToHttp().getRequest().user = { id: uuidOf(7) };
+              Object.assign(context.switchToHttp().getRequest(), {
+                user: { id: uuidOf(7) },
+                authInfo: { sessionId: uuidOf(9) },
+              });
               return true;
             },
           },
@@ -187,14 +190,17 @@ describe('AuthController', () => {
     });
   });
 
-  it('should revoke every session for the user and clear the refresh cookie', async () => {
-    const mockReq = { user: { id: uuidOf(7) } } as unknown as RequestWithUser;
+  it('should end the session the token names and clear the refresh cookie', async () => {
+    const mockReq = {
+      user: { id: uuidOf(7) },
+      authInfo: { sessionId: uuidOf(9) },
+    } as unknown as RequestWithUser;
     const mockRes: Partial<Response> = {
       clearCookie: jest.fn(),
     };
     const result = await controller.logout(mockReq, mockRes as Response);
 
-    expect(authService.revokeAllRefreshTokens).toHaveBeenCalledWith(uuidOf(7));
+    expect(authService.signOut).toHaveBeenCalledWith(uuidOf(7), uuidOf(9));
     expect(mockRes.clearCookie).toHaveBeenCalledWith(
       'refresh_token',
       expect.objectContaining({
@@ -206,7 +212,11 @@ describe('AuthController', () => {
   });
 
   it('should clear the cookie even though the request never carries it', async () => {
-    const mockReq = { user: { id: uuidOf(7) }, cookies: {} } as unknown as RequestWithUser;
+    const mockReq = {
+      user: { id: uuidOf(7) },
+      authInfo: {},
+      cookies: {},
+    } as unknown as RequestWithUser;
     const mockRes: Partial<Response> = {
       clearCookie: jest.fn(),
     };
@@ -236,7 +246,7 @@ describe('AuthController', () => {
         .post('/auth/logout')
         .expect(HttpStatus.OK, { success: true });
 
-      expect(authService.revokeAllRefreshTokens).toHaveBeenCalledWith(uuidOf(7));
+      expect(authService.signOut).toHaveBeenCalledWith(uuidOf(7), uuidOf(9));
     });
 
     it('should refuse a caller who asks for too many mails, whatever address each names', async () => {

@@ -184,7 +184,7 @@ describe('NotificationWebRTCServer', () => {
       const socket = await authenticate('token-of-7');
       server.sendToUser(uuidOf(7), notification);
 
-      expect(notificationsService.isActiveUser).toHaveBeenCalledWith(uuidOf(7));
+      expect(notificationsService.isActiveUser).toHaveBeenCalledWith(uuidOf(7), undefined);
       expect(socket.close).toHaveBeenCalled();
       expect(sent(socket)).toEqual([]);
       expect(presence.onSocketOpen).not.toHaveBeenCalled();

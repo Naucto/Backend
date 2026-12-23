@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Prisma, User } from '@prisma/client';
@@ -142,6 +143,8 @@ describe('AuthService', () => {
     requireOrPassword: jest.fn(),
   };
 
+  const eventEmitter = { emit: jest.fn() };
+
   let prismaService = makePrisma();
 
   async function buildModule(
@@ -161,6 +164,7 @@ describe('AuthService', () => {
         { provide: AccountMailService, useValue: accountMail },
         { provide: LinkedAccountsService, useValue: linkedAccounts },
         { provide: RecentAuthentication, useValue: recentAuthentication },
+        { provide: EventEmitter2, useValue: eventEmitter },
       ],
     }).compile();
     return module.get<AuthService>(AuthService);
@@ -235,7 +239,7 @@ describe('AuthService', () => {
       );
     });
 
-    it("should replace the user's sessions with the new one inside a single transaction", async () => {
+    it('should open a session beside the others, taking away only those that expired', async () => {
       const mockUser = userRow({ id: uuidOf(3) });
       userService.findByEmail.mockResolvedValue(mockUser);
       held.mockResolvedValue(mockUser);
@@ -243,14 +247,10 @@ describe('AuthService', () => {
       await authService.login('test@example.com', 'password');
 
       const { deleteMany, create } = prismaService.tx.refreshToken;
-      expect(deleteMany).toHaveBeenCalledWith({ where: { userId: uuidOf(3) } });
-      expect(create).toHaveBeenCalledWith({
-        data: expect.objectContaining({ userId: uuidOf(3) }),
-        select: { id: true },
-      });
-      expect(deleteMany.mock.invocationCallOrder[0]).toBeLessThan(
-        create.mock.invocationCallOrder[0] ?? 0,
-      );
+      expect(deleteMany.mock.calls).toEqual([
+        [{ where: { userId: uuidOf(3), expiresAt: { lte: expect.any(Date) } } }],
+      ]);
+      expect(create).toHaveBeenCalledTimes(1);
       expect(prismaService.refreshToken.create).not.toHaveBeenCalled();
     });
 
@@ -527,17 +527,6 @@ describe('AuthService', () => {
 
       await expect(svc.refreshToken('valid-token')).rejects.toThrow(UnauthorizedException);
       expect(prisma.tx.refreshToken.create).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('revokeAllRefreshTokens', () => {
-    it('should delete every refresh token of the user, and of nobody else', async () => {
-      await authService.revokeAllRefreshTokens(uuidOf(7));
-
-      expect(held).toHaveBeenCalledWith({ id: uuidOf(7) }, prismaService.tx);
-      expect(prismaService.tx.refreshToken.deleteMany).toHaveBeenCalledWith({
-        where: { userId: uuidOf(7) },
-      });
     });
   });
 

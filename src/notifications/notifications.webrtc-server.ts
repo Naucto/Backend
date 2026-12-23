@@ -30,6 +30,8 @@ import { NotificationPayload } from './notifications.types';
 
 type NotificationClientSocket = WebRTCClientSocket<{
   userId: string | null;
+  /** The session its token names, if it names one: the socket closes with it. */
+  sessionId?: string | undefined;
   connectionId: number;
 }>;
 
@@ -135,11 +137,36 @@ export class NotificationWebRTCServer extends EventBasedWebRTCServer<
     }
   }
 
+  /** Whether whoever holds the socket is still signed in; closes it otherwise. */
+  private async keepIfActive(
+    socket: NotificationClientSocket,
+    userId: string,
+    sessionId: string | undefined,
+  ): Promise<boolean> {
+    try {
+      if (await this.notificationsService.isActiveUser(userId, sessionId)) {
+        return true;
+      }
+    } catch (error) {
+      this.logger.warn(`account lookup failed for user ${userId}: ${error}`);
+    }
+    socket.close();
+    return false;
+  }
+
+  public async closeEndedSessions(userId: string): Promise<void> {
+    const clients = this.wss<NotificationServerSocket>().privateClients.get(userId) ?? [];
+    await Promise.all(
+      [...clients].map((client) => this.keepIfActive(client, userId, client.sessionId)),
+    );
+  }
+
   private async authenticate(socket: NotificationClientSocket, token: string): Promise<void> {
     let userId: unknown;
+    let sid: unknown;
 
     try {
-      userId = this.jwtService.verify<JwtPayload>(token).sub;
+      ({ sub: userId, sid } = this.jwtService.verify<JwtPayload>(token));
     } catch {
       socket.close();
       return;
@@ -150,19 +177,9 @@ export class NotificationWebRTCServer extends EventBasedWebRTCServer<
       socket.close();
       return;
     }
+    const sessionId = typeof sid === 'string' && isUUID(sid) ? sid : undefined;
 
-    let active: boolean;
-
-    try {
-      active = await this.notificationsService.isActiveUser(userId);
-    } catch (error) {
-      this.logger.warn(`account lookup failed for user ${userId}: ${error}`);
-      socket.close();
-      return;
-    }
-
-    if (!active) {
-      socket.close();
+    if (!(await this.keepIfActive(socket, userId, sessionId))) {
       return;
     }
 
@@ -171,7 +188,12 @@ export class NotificationWebRTCServer extends EventBasedWebRTCServer<
       return;
     }
 
-    this.registerClient(socket, userId);
+    this.registerClient(socket, userId, sessionId);
+    // Again now that the end of its session would find it: one that ended since the first look did
+    // not.
+    if (sessionId !== undefined && !(await this.keepIfActive(socket, userId, sessionId))) {
+      return;
+    }
 
     // A client restates its presence on receiving its notifications, and presence drops that
     // for a user it has not opened.
@@ -198,12 +220,17 @@ export class NotificationWebRTCServer extends EventBasedWebRTCServer<
     }
   }
 
-  private registerClient(socket: NotificationClientSocket, userId: string): void {
+  private registerClient(
+    socket: NotificationClientSocket,
+    userId: string,
+    sessionId: string | undefined,
+  ): void {
     const serverSocket = this.wss<NotificationServerSocket>();
 
     this.removeClient(socket);
 
     socket.userId = userId;
+    socket.sessionId = sessionId;
 
     const privateClients =
       serverSocket.privateClients.get(userId) ?? new Set<NotificationClientSocket>();

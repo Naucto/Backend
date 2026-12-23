@@ -37,6 +37,13 @@ export class SightChangedEvent {
   ) {}
 }
 
+export const SESSIONS_ENDED = 'sessions.ended';
+
+/** Some sessions of an account ended, all of them maybe: what each holds open closes with it. */
+export class SessionsEndedEvent {
+  constructor(readonly userId: string) {}
+}
+
 export const PROJECT_CHANGED = 'project.changed';
 
 export class ProjectChangedEvent {

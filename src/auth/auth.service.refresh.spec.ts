@@ -1,4 +1,5 @@
 import { UnauthorizedException } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 
@@ -29,6 +30,7 @@ interface StoredToken {
 interface TokenWhere {
   id?: string;
   userId?: string;
+  expiresAt?: { lte: Date };
 }
 
 /** The refresh-token table, with the unique column the real one has. */
@@ -56,7 +58,8 @@ class TokenStore {
       const kept = this.rows.filter(
         (row) =>
           (where.id !== undefined && row.id !== where.id) ||
-          (where.userId !== undefined && row.userId !== where.userId),
+          (where.userId !== undefined && row.userId !== where.userId) ||
+          (where.expiresAt !== undefined && row.expiresAt > where.expiresAt.lte),
       );
       const count = this.rows.length - kept.length;
       this.rows = kept;
@@ -93,6 +96,7 @@ describe('AuthService refresh tokens, against a store that behaves like the tabl
         { provide: AccountMailService, useValue: {} },
         { provide: UserService, useValue: {} },
         { provide: RecentAuthentication, useValue: {} },
+        { provide: EventEmitter2, useValue: { emit: jest.fn() } },
         {
           provide: LinkedAccountsService,
           useValue: { accountFor: async () => ({ account: USER }) },
@@ -125,7 +129,7 @@ describe('AuthService refresh tokens, against a store that behaves like the tabl
 
   it('refuses a token from before a logout, even once the user has signed in again', async () => {
     const captured = await signIn();
-    await service.revokeAllRefreshTokens(USER.id);
+    await service.signOut(USER.id, undefined);
     await signIn();
 
     await expect(service.refreshToken(captured)).rejects.toBeInstanceOf(UnauthorizedException);
