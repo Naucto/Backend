@@ -12,6 +12,8 @@ const FULL_CONFIG = {
 
 const KEY_ID = 'signing-key';
 const ISSUER = `https://login.microsoftonline.com/${FULL_CONFIG.MICROSOFT_TENANT_ID}/v2.0`;
+const PERSONAL_ISSUER =
+  'https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0';
 
 describe('MicrosoftAuthService', () => {
   it('disables itself (no throw) when configuration is missing', async () => {
@@ -46,19 +48,23 @@ describe('MicrosoftAuthService', () => {
         ...options,
       });
 
-    /** A service whose key set holds the tenant's one key, so no request leaves the process. */
+    /** A service whose key sets hold the one key, so no request leaves the process. */
     const serviceWithTenantKey = (): MicrosoftAuthService => {
       withEnv(FULL_CONFIG);
       const service = new MicrosoftAuthService();
-      const keySet = (service as unknown as { jwksClient: { getSigningKey: unknown } }).jwksClient;
-
-      keySet.getSigningKey = async (kid: string): Promise<{ getPublicKey: () => string }> => {
-        if (kid !== KEY_ID) {
-          throw new Error(`Unable to find a signing key that matches '${kid}'`);
-        }
-
-        return { getPublicKey: () => publicPem };
+      const { keysOf } = service as unknown as {
+        keysOf: Map<string, { getSigningKey: unknown }>;
       };
+
+      for (const keySet of keysOf.values()) {
+        keySet.getSigningKey = async (kid: string): Promise<{ getPublicKey: () => string }> => {
+          if (kid !== KEY_ID) {
+            throw new Error(`Unable to find a signing key that matches '${kid}'`);
+          }
+
+          return { getPublicKey: () => publicPem };
+        };
+      }
 
       return service;
     };
@@ -81,10 +87,35 @@ describe('MicrosoftAuthService', () => {
       });
     });
 
+    it('reads a personal account, by its address when it signs in with a phone number', async () => {
+      const token = idToken(
+        { preferred_username: '+33600000000', email: 'ada@outlook.com', name: 'Ada' },
+        { issuer: PERSONAL_ISSUER },
+      );
+
+      await expect(serviceWithTenantKey().authenticate(token)).resolves.toEqual({
+        email: 'ada@outlook.com',
+        name: 'Ada',
+      });
+    });
+
+    it.each([
+      ['has no address', '+33600000000'],
+      ['carries an address Microsoft does not host', 'ada@example.com'],
+      ['carries one that only looks like it', 'ada@outlook.com.example.com'],
+      ['carries one whose domain only ends like it', 'ada@notoutlook.com'],
+    ])('refuses a personal account that %s', async (_case, username) => {
+      const token = idToken({ preferred_username: username }, { issuer: PERSONAL_ISSUER });
+
+      await expect(serviceWithTenantKey().authenticate(token)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+    });
+
     it.each([
       ['a token minted for another application', { audience: 'someone-else' }],
       [
-        'a token minted by another tenant',
+        'a token minted by another organisation, whatever address it claims',
         { issuer: 'https://login.microsoftonline.com/other/v2.0' },
       ],
       ['a token signed by a key the tenant does not publish', { keyid: 'unknown-key' }],
