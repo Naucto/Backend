@@ -10,6 +10,7 @@ import * as dotenv from 'dotenv';
 import express, { NextFunction, Request, Response } from 'express';
 
 import { AppModule } from './app.module';
+import { readJsonBodiesOnly } from './common/json-bodies';
 import { ViolationValidationPipe } from './common/pipes/violation-validation.pipe';
 import { getOptionalEnv } from './config/env';
 import { frontendUrl } from './config/frontend';
@@ -31,6 +32,7 @@ if (isProduction) {
   const app = await NestFactory.create<NestExpressApplication>(
     AppModule,
     new ExpressAdapter(expressApp),
+    { bodyParser: false },
   );
 
   setupGracefulShutdown({ app });
@@ -41,6 +43,7 @@ if (isProduction) {
   // Browsers report usage as JSON sent as text/plain, which needs no preflight, so a report sent
   // as a page closes still leaves.
   useTextJsonParser(app);
+  readJsonBodiesOnly(app);
   app.useLogger(['log', 'error', 'warn', 'debug']);
 
   app.useGlobalPipes(

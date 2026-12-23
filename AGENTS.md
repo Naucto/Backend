@@ -827,6 +827,9 @@ See `SECURITY.md` for the disclosure policy. Rules for agents and contributors:
   passwords are hashed with `bcryptjs`. Don't log tokens/passwords, never return password hashes
   (use response DTOs / Prisma `select`), and keep routes behind access control — `@Public()` must be a
   deliberate choice.
+- The API reads JSON bodies alone (`common/json-bodies.ts`). A form needs no preflight, so any site
+  could post one, and sign its visitor in to an account of its choosing. A route that has to take
+  another kind reads it itself, as uploads do, and never opens a session from it.
 - **Database.** Use Prisma's query builder. Where it cannot say the query (the analytics
   rollups, an advisory lock), write a tagged `$queryRaw` / `$executeRaw` or
   `Prisma.sql`, which send every value as a parameter; `Prisma.raw` takes a constant of the code
