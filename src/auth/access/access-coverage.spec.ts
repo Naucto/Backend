@@ -1,5 +1,10 @@
 import { namesOf, ScannedRoute, scanRoutes } from '../../../test/routes';
-import { Access, ACCESS_KEY, ALLOWED_WHILE_SUSPENDED_KEY } from './access.decorators';
+import {
+  Access,
+  ACCESS_KEY,
+  ALLOWED_WHILE_SUSPENDED_KEY,
+  REQUIRES_RECENT_AUTH_KEY,
+} from './access.decorators';
 
 /**
  * Every write a suspended account keeps: leaving, withdrawing its own content, and looking after
@@ -10,6 +15,7 @@ const KEPT_WHILE_SUSPENDED = [
   'AuthController.changePassword',
   'AuthController.logout',
   'AuthController.reauthenticate',
+  'LinkedAccountsController.unlink',
   'MultiplayerController.leave',
   'NotificationsController.markAllAsRead',
   'NotificationsController.markAsRead',
@@ -24,8 +30,15 @@ const KEPT_WHILE_SUSPENDED = [
   'WorkSessionController.leave',
 ];
 
+/**
+ * Every route that asks who one is again once the last authentication is old. The ones that ask for
+ * a part of what they do, or take the password in its place, do it in their service.
+ */
+const ASKS_AGAIN = ['LinkedAccountsController.link', 'LinkedAccountsController.unlink'];
+
 interface AccessRoute extends ScannedRoute {
   allowedWhileSuspended: boolean;
+  requiresRecentAuth: boolean;
   /** What the handler declares or, failing that, its controller. */
   access: Access | undefined;
 }
@@ -34,6 +47,7 @@ const withAccess = (route: ScannedRoute): AccessRoute => ({
   ...route,
   allowedWhileSuspended:
     Reflect.getMetadata(ALLOWED_WHILE_SUSPENDED_KEY, route.targets.handler) === true,
+  requiresRecentAuth: Reflect.getMetadata(REQUIRES_RECENT_AUTH_KEY, route.targets.handler) === true,
   access:
     Reflect.getMetadata(ACCESS_KEY, route.targets.handler) ??
     Reflect.getMetadata(ACCESS_KEY, route.targets.controller),
@@ -67,6 +81,14 @@ describe('route access', () => {
     const kept = routes.filter((route) => route.allowedWhileSuspended);
 
     expect(kept.map((route) => route.handler).sort()).toEqual(KEPT_WHILE_SUSPENDED);
+  });
+
+  // Anywhere else there is nobody to ask: a staff token names no session of the site.
+  it('asks again on exactly the routes listed here, each for whoever is signed in', () => {
+    const asking = routes.filter((route) => route.requiresRecentAuth);
+
+    expect(asking.map((route) => route.handler).sort()).toEqual(ASKS_AGAIN);
+    expect(namesOf(asking.filter((route) => route.access?.kind !== 'auth'))).toEqual([]);
   });
 
   // A read is open to a suspended account anyway and a public route never asks who calls, so the

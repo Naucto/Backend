@@ -26,6 +26,7 @@ import { pngOf } from '../../../test/image-headers';
 import { uuidOf } from '../../../test/uuid';
 import { ACCESS_KEY } from '../../auth/access/access.decorators';
 import { AccessGuard } from '../../auth/access/access.guard';
+import { RecentAuthentication } from '../../auth/access/recent-authentication';
 import { ACCOUNT_SUSPENDED } from '../../auth/access/suspension';
 import { RequestWithOptionalUser } from '../../auth/auth.types';
 import { ProjectCollaboratorGuard, ProjectCreatorGuard } from '../../auth/guards/project.guard';
@@ -921,6 +922,7 @@ describe('POST /projects/import', () => {
         { provide: ProjectContentService, useValue: contentService },
         // The other routes of the controller check ownership; this one has no project yet.
         { provide: PrismaService, useValue: {} },
+        RecentAuthentication,
         { provide: APP_GUARD, useClass: AccessGuard },
       ],
     }).compile();

@@ -44,6 +44,7 @@ const userRow = (overrides: Partial<User> = {}): User => ({
   suspendedAt: null,
   suspendedUntil: null,
   emailVerifiedAt: new Date(),
+  linksByAddress: true,
   emailNotifications: true,
   role: USER,
   ...overrides,

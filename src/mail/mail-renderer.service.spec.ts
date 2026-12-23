@@ -64,6 +64,7 @@ describe('MailRenderer', () => {
   it('should say which outside account was linked, and when', () => {
     withEnv({ FRONTEND_URL: 'https://naucto.net' });
     const mail = renderer.linkedAccount('en', {
+      change: 'linked',
       name: 'Lena',
       provider: 'Microsoft',
       label: 'lena.marchand@outlook.com',
@@ -76,6 +77,20 @@ describe('MailRenderer', () => {
       'Hi Lena, lena.marchand@outlook.com can now sign in to your Naucto account. It was linked on 23 December 2026 at 14:10 UTC.',
     );
     expect(mail.html).toContain('href="https://naucto.net/settings"');
+  });
+
+  it('should say which outside account was unlinked', () => {
+    const mail = renderer.linkedAccount('en', {
+      change: 'unlinked',
+      name: 'Lena',
+      provider: 'GitHub',
+      label: 'lenamarchand',
+      at: new Date('2026-12-23T14:10:00Z'),
+      settingsUrl: 'https://naucto.net/settings',
+    });
+
+    expect(mail.subject).toBe('GitHub was unlinked from your account');
+    expect(mail.text).toContain('lenamarchand can no longer sign in to your Naucto account.');
   });
 
   it('should escape what users wrote, so a notification cannot carry markup', () => {
@@ -105,6 +120,7 @@ describe('MailRenderer', () => {
       renderer.resetPassword('en', { name: 'Ada', url: 'https://x', expiresInMinutes: 60 }),
       renderer.notification('en', { name: 'Ada', title: 'T', message: 'M', url: 'https://x' }),
       renderer.linkedAccount('en', {
+        change: 'linked',
         name: 'Ada',
         provider: 'Google',
         label: 'ada@example.com',

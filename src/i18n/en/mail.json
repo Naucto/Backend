@@ -31,6 +31,9 @@
     "linked": "{provider} was linked to your account",
     "linkedIntro": "Hi {name}, {label} can now sign in to your Naucto account. It was linked on {date} UTC.",
     "linkedNotYou": "If this was not you, unlink it in your settings, then change your password. That signs out every other device.",
+    "unlinked": "{provider} was unlinked from your account",
+    "unlinkedIntro": "Hi {name}, {label} can no longer sign in to your Naucto account. It was unlinked on {date} UTC.",
+    "unlinkedNotYou": "If this was not you, change your password. That signs out every other device.",
     "action": "Open my settings"
   },
   "notification": {

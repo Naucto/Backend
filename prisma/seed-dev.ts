@@ -92,6 +92,11 @@ const USERS: SeedUser[] = [
 const FRIENDS_OF_ALEXIS = ['louis', 'edgar', 'thea', 'ulysse', 'vincent', 'marie', 'robin'];
 /** A friend too: signed in as them, `alexis` is in the list and always offline. */
 const BLOCKED_BY_ALEXIS = ['robin'];
+
+const LINKED_TO_ALEXIS = [
+  { provider: 'google', label: 'alexis@naucto.local' },
+  { provider: 'github', label: 'alexis' },
+] as const;
 /**
  * Two drafts of `robin`, who `alexis` blocked. One was shared before: both still work on it, and only
  * `alexis` is told that they blocked somebody there. They were added to the other since: `robin` sees
@@ -204,6 +209,18 @@ async function findSeededUsers(): Promise<Map<string, string>> {
     throw new Error('The people are not all seeded yet: run seed:dev once without --only.');
   }
   return new Map(rows.map((row) => [row.username, row.id]));
+}
+
+/** Outside accounts nobody can sign in with, for the settings to list and unlink. */
+async function seedLinkedAccounts(alexis: string): Promise<void> {
+  for (const { provider, label } of LINKED_TO_ALEXIS) {
+    const link = { userId: alexis, label };
+    await prisma.linkedAccount.upsert({
+      where: { provider_subject: { provider, subject: `seed-${label}` } },
+      update: link,
+      create: { provider, subject: `seed-${label}`, ...link },
+    });
+  }
 }
 
 async function seedSocialGraph(ids: Map<string, string>, alexis: string): Promise<void> {
@@ -407,6 +424,7 @@ async function main(): Promise<void> {
     throw new Error('alexis or robin missing from the seeded users');
   }
 
+  await seedLinkedAccounts(alexis);
   await seedSocialGraph(ids, alexis);
   await seedDraftsWithRobin(robin, alexis);
   const sessions = await seedGameSessions(ids, alexis);

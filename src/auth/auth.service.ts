@@ -23,10 +23,11 @@ import { JwtPayload, OutsideAccount } from './auth.types';
 import { authLifetimes, timespanToMs } from './auth.utils';
 import { AuthResponseDto } from './dto/auth-response.dto';
 import { RegisterResponseDto } from './dto/email-flows.dto';
+import { LinkedAccountDto } from './dto/linked-account.dto';
 import { UserDto } from './dto/user.dto';
 import { EmailTokenService } from './email-token.service';
 import { holdAccount } from './hold-account';
-import { Evidence, LinkedAccountsService } from './linked-accounts.service';
+import { Evidence, LinkedAccountsService, toLinkedAccountDto } from './linked-accounts.service';
 import { GithubAuthService } from './providers/github-auth.service';
 import { GoogleAuthService, GoogleCredential } from './providers/google-auth.service';
 import { MicrosoftAuthService } from './providers/microsoft-auth.service';
@@ -253,6 +254,8 @@ export class AuthService {
    * The proof with the provider's part of it answered. A provider that refuses what it is given
    * refuses the proof: the caller stays signed in, which a 401 would deny.
    */
+  private async evidenceOf(proof: ProviderCredential): Promise<OutsideAccount>;
+  private async evidenceOf(proof: Proof): Promise<Evidence>;
   private async evidenceOf(proof: Proof): Promise<Evidence> {
     if ('password' in proof) {
       return proof;
@@ -304,6 +307,31 @@ export class AuthService {
         ),
       ),
     );
+  }
+
+  /** Links the outside account to this one, or answers the link when it already was. */
+  async linkAccount(
+    userId: string,
+    sessionId: string | undefined,
+    given: ProviderCredential,
+  ): Promise<LinkedAccountDto> {
+    const outside = await this.evidenceOf(given);
+    const { account, link, made } = await onceMoreIfTaken(() =>
+      this.prisma.$transaction(async (tx) => {
+        const held = await holdAccount({ id: userId }, tx);
+        if (!held) {
+          throw new UnauthorizedException('Account not found');
+        }
+        // Asked again now that the provider answered: a link made in a session the owner has just
+        // ended would be the way back in of whoever they threw out.
+        await this.recentAuthentication.require(userId, sessionId, tx);
+        return { account: held, ...(await this.linkedAccounts.add(userId, outside, tx)) };
+      }),
+    );
+    if (made) {
+      this.accountMail.sendLinked(account, link);
+    }
+    return toLinkedAccountDto(link);
   }
 
   async refreshToken(oldToken: string): Promise<AuthResponseDto> {

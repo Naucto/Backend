@@ -232,7 +232,11 @@ don't re-implement.
   `reauthenticate`). The token names the outside account and the one Naucto account a proof is taken
   of. It lives ten minutes, is spent by the link, survives a refused proof, and goes with a password
   reset. The page keeps it in memory: it never travels in an address.
-- **A mail says that an account was linked when the person asked for it**, here or in their settings.
+- **Unlinking is remembered** (`User.linksByAddress`): from then on no address links anything to that
+  account by itself, at a sign-in or in a proof, or the one unlinked would be let back in at its next
+  sign-in. The offer is what comes instead. The last way in cannot be unlinked, which the lock on the
+  account holds when two are at once.
+- **A mail says that an account was linked or unlinked when the person asked for it**, here or in their settings.
   A link a sign-in makes by itself, or with the account, is not mailed.
 - **Proving the address of an unconfirmed account throws out whoever set it up**: a vouched-for
   sign-in and a password reset both drop its sessions, its outside accounts and its old password.
@@ -258,6 +262,9 @@ the keyboard, so a sensitive change asks who they are again.
   Every answer with an access token says how long is left (`recent_for`).
 - `POST /auth/reauthenticate` takes the proof and answers a new session. The evidence has to open
   the account signed in to: what opens another one is refused (`PROOF_REFUSED`), never followed.
+- A route that is sensitive whole carries `@RequiresRecentAuth()` and is listed in
+  `access-coverage.spec.ts`. One sensitive for a part of what it does asks `RecentAuthentication` in
+  its service.
 - A request to change the password or delete the account may carry the current password instead
   (`requireOrPassword`). A wrong one is refused however recent the session is.
 
@@ -420,7 +427,7 @@ deployed frontend has to serve them.
 - **Links** are single-use `EmailToken` rows holding only the SHA-256 of the token (24 h to confirm,
   1 h to reset a password), one live per account and purpose, at most one mailed a minute.
   `forgot-password` and `resend-verification` answer 204 whatever the address.
-- **Security** (`AccountMailService`): an outside account linked is mailed whatever the account chose
+- **Security** (`AccountMailService`): an outside account linked or unlinked is mailed whatever the account chose
   for its notifications.
 - **Notifications** (`NotificationsService.createNotification`) are also mailed to a confirmed
   address unless the account turned `emailNotifications` off.

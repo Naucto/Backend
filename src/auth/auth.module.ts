@@ -12,6 +12,7 @@ import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { authLifetimes } from './auth.utils';
 import { EmailTokenService } from './email-token.service';
+import { LinkedAccountsController } from './linked-accounts.controller';
 import { LinkedAccountsService } from './linked-accounts.service';
 import { GithubAuthService } from './providers/github-auth.service';
 import { GoogleAuthService } from './providers/google-auth.service';
@@ -65,7 +66,7 @@ import { JwtStrategy } from './strategies/jwt.strategy';
     JwtStrategy,
     AssistantTokens,
   ],
-  exports: [JwtModule, AuthService, AssistantTokens],
-  controllers: [AuthController],
+  exports: [JwtModule, AuthService, AssistantTokens, RecentAuthenticationModule],
+  controllers: [AuthController, LinkedAccountsController],
 })
 export class AuthModule {}

@@ -7,6 +7,7 @@ import { uuidOf } from './uuid';
 
 const mockPrisma = {
   user: { upsert: jest.fn() },
+  linkedAccount: { upsert: jest.fn() },
   friendship: { upsert: jest.fn() },
   friendRequest: { upsert: jest.fn() },
   userBlock: { upsert: jest.fn(), update: jest.fn() },
