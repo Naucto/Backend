@@ -51,7 +51,9 @@ const userRow = (overrides: Partial<User> = {}): User => ({
   ...overrides,
 });
 
-type RefreshTokenMock = Record<'create' | 'deleteMany' | 'findUnique' | 'delete', jest.Mock>;
+const storedForm = (token: string): string => createHash('sha256').update(token).digest('hex');
+
+type RefreshTokenMock = Record<'create' | 'deleteMany' | 'findUnique', jest.Mock>;
 
 interface TxMock {
   refreshToken: RefreshTokenMock;
@@ -79,7 +81,6 @@ function makeRefreshTokenMock(overrides: Partial<RefreshTokenMock> = {}): Refres
     }),
     deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
     findUnique: jest.fn().mockResolvedValue(null),
-    delete: jest.fn().mockResolvedValue({ id: uuidOf(1) }),
     ...overrides,
   };
 }
@@ -475,15 +476,15 @@ describe('AuthService', () => {
 
     it('should throw UnauthorizedException if refresh token expired', async () => {
       const expiredDate = new Date(Date.now() - 1000 * 60 * 60);
-      const deleteOne = jest.fn().mockResolvedValue({ id: uuidOf(1) });
       const prisma = makePrisma({
         findUnique: jest.fn().mockResolvedValue(storedToken(expiredDate)),
-        delete: deleteOne,
       });
       const svc = await buildModule(prisma);
 
       await expect(svc.refreshToken('expired-token')).rejects.toThrow(UnauthorizedException);
-      expect(deleteOne).toHaveBeenCalledWith({ where: { id: uuidOf(1) } });
+      expect(prisma.refreshToken.deleteMany).toHaveBeenCalledWith({
+        where: { id: uuidOf(1), token: storedForm('expired-token') },
+      });
       expect(prisma.tx.refreshToken.create).not.toHaveBeenCalled();
     });
 
@@ -507,7 +508,7 @@ describe('AuthService', () => {
         expect.any(Object),
       );
       expect(prisma.tx.refreshToken.deleteMany).toHaveBeenCalledWith({
-        where: { id: uuidOf(1), token: createHash('sha256').update('valid-token').digest('hex') },
+        where: { id: uuidOf(1), token: storedForm('valid-token') },
       });
       expect(prisma.tx.refreshToken.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ userId: uuidOf(1) }),

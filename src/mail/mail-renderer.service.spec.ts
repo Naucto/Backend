@@ -91,6 +91,8 @@ describe('MailRenderer', () => {
 
     expect(mail.subject).toBe('GitHub was unlinked from your account');
     expect(mail.text).toContain('lenamarchand can no longer sign in to your Naucto account.');
+    // Whoever lost their way in, or never had a password, can still do this.
+    expect(mail.text).toContain('Forgot your password?');
   });
 
   it('should escape what users wrote, so a notification cannot carry markup', () => {

@@ -244,8 +244,9 @@ don't re-implement.
 - What a sign-in reads of an account is read with its row held (`holdAccount`), so a deletion, a
   reset or another sign-in cannot change it in between. **Whatever opens a session holds the account
   first**, a password and a renewal included, or it would outlive a reset that commits beside it.
-  An erasure and a mailed link take the account before those rows too, after the analytics locks:
-  another order would have two requests wait for each other.
+  An erasure and a mailed link take the account before those rows too. Whatever also takes the
+  analytics lock of the account (an erasure, linking a visitor, creating a project) takes it first of
+  all. Another order would have two requests wait for each other.
   Two first sign-ins at once meet on a unique key, and the loser decides again.
   `test/sign-in/held-account.spec.ts` puts requests in the orders this is for.
 - `test/sign-in/` plays every branch over HTTP on a real Postgres, as the twin runs do.
