@@ -13,6 +13,7 @@ import { AiGrant, Prisma } from '@prisma/client';
 import { isUUID } from 'class-validator';
 
 import { AssistantGrant, hashToken } from '../../auth/assistant/assistant-tokens';
+import { holdAccount } from '../../auth/hold-account';
 import { siteUrls } from '../../common/site-urls';
 import { getOptionalEnv } from '../../config/env';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -176,10 +177,14 @@ export class AiService {
     }
   }
 
-  private async issue(userId: string, clientName: string): Promise<AiTokenDto> {
+  private async issue(
+    userId: string,
+    clientName: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<AiTokenDto> {
     const access = token('at');
     const refresh = token('rt');
-    await this.prisma.aiGrant.create({
+    await tx.aiGrant.create({
       data: {
         userId,
         clientName,
@@ -220,21 +225,20 @@ export class AiService {
         ? new AiTokenError('slow_down', `Ask at most every ${String(POLL_SECONDS)} seconds`)
         : new AiTokenError('authorization_pending', 'Waiting for the owner to enter the code');
     }
-    // Deleted first, so two polls at once cannot both turn one approval into two grants.
-    const consumed = await this.prisma.aiDeviceCode.deleteMany({ where: { id: code.id } });
-    if (consumed.count !== 1) {
-      throw new AiTokenError('expired_token', 'The code was already used');
-    }
-    // An account erased between the approval and this poll takes its codes with it; one erased
-    // inside that window must not come back with a grant.
-    const account = await this.prisma.user.findUnique({
-      where: { id: code.userId },
-      select: { deletedAt: true },
+    const { id, userId, clientName } = code;
+    return this.prisma.$transaction(async (tx) => {
+      // Held, so that whatever disconnects the assistants of the account, an erasure included, finds
+      // the grant made here or has already taken the code.
+      if (!(await holdAccount({ id: userId }, tx))) {
+        throw new AiTokenError('access_denied', 'The account that approved this code is gone');
+      }
+      // Two polls at once cannot both turn one approval into two grants.
+      const consumed = await tx.aiDeviceCode.deleteMany({ where: { id } });
+      if (consumed.count !== 1) {
+        throw new AiTokenError('expired_token', 'The code was already used');
+      }
+      return this.issue(userId, clientName, tx);
     });
-    if (!account || account.deletedAt) {
-      throw new AiTokenError('access_denied', 'The account that approved this code is gone');
-    }
-    return this.issue(code.userId, code.clientName);
   }
 
   /** A refresh token swapped for new tokens; the old one stops working. */
@@ -296,6 +300,18 @@ export class AiService {
     if (revoked.count === 0) {
       throw new NotFoundException('No such connection');
     }
+  }
+
+  /** Cuts off every assistant of the account, and those approved that have not come for their tokens. */
+  async revokeAllGrants(userId: string): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await holdAccount({ id: userId }, tx);
+      await tx.aiDeviceCode.deleteMany({ where: { userId, approved: true } });
+      await tx.aiGrant.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    });
   }
 
   // ---- what a request reaches ----------------------------------------------------------------

@@ -786,8 +786,10 @@ on the client side only: the routes answer whatever the flag says.
   MCP server of `AI_RETURN_ORIGINS` or to loopback, since anyone can ask for a code. The public
   `/ai/oauth/*` routes are throttled per address, and expired codes are swept hourly. A grant
   reaches every project the account owns, never one it only collaborates on; `X-Naucto-Project`
-  names the project when there are several, and the server refuses to guess. Grants are listed and revoked at `/ai/grants`, and a
-  soft-deleted account loses them, and the codes it approved, in `AccountDeletionService`.
+  names the project when there are several, and the server refuses to guess. Grants are listed and revoked at `/ai/grants`,
+  one or all at once, and a soft-deleted account loses them in `AccountDeletionService`. Both take the
+  approved codes nobody exchanged yet as well, with the account held, as the exchange holds it. No
+  sign-out, unlink or password reset disconnects an assistant.
 - The assistant never writes the user's project. It writes its own copy (`AiWorkspace`): a
   `draft` and the `base` it started from, whole Yjs states, made from the latest save the first
   time it reads. Every write names the `revision` it read and a stale one answers 409. The server

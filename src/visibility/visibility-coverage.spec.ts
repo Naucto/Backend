@@ -18,7 +18,6 @@ const STAFF_FILES = [
 const DOES_NOT_ASK: Record<string, string[]> = {
   'reads the account that asks, or one named by a token, a guard or a job, and shows it to no other':
     [
-      'AiService.exchangeDevice',
       'AnalyticsFactService.record',
       'AnalyticsSamplerService.sample',
       'AuthService.resetPassword',

@@ -9,6 +9,13 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { UserService } from '../user/user.service';
 import { AiService, AiTokenError } from './ai.service';
 
+jest.mock('../../auth/hold-account', () => ({
+  holdAccount: async (where: { id: string }, tx: PrismaService) => {
+    const account = await tx.user.findUnique({ where });
+    return account && !account.deletedAt ? account : null;
+  },
+}));
+
 const OWNER = uuidOf(1);
 const hash = (text: string): string => createHash('sha256').update(text).digest('hex');
 
@@ -89,6 +96,7 @@ function memoryPrisma(): {
         projects.filter((row) => matches(row, where)),
       ),
     },
+    $transaction: jest.fn((work: (tx: unknown) => unknown) => work(prisma)),
   } as unknown as PrismaService;
   return { prisma, codes, grants, projects, users };
 }
