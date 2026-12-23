@@ -57,6 +57,7 @@ interface TxMock {
   user: { findUnique: jest.Mock; update: jest.Mock };
   emailToken: { deleteMany: jest.Mock };
   linkedAccount: { deleteMany: jest.Mock };
+  pendingLink: { deleteMany: jest.Mock };
 }
 
 interface PrismaMock {
@@ -88,6 +89,7 @@ function makePrisma(refreshTokenOverrides: Partial<RefreshTokenMock> = {}): Pris
     user: { findUnique: jest.fn(), update: jest.fn() },
     emailToken: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     linkedAccount: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    pendingLink: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
   };
 
   return {
@@ -380,7 +382,7 @@ describe('AuthService', () => {
       'should sign in to the account the %s one opens, in the transaction that finds it',
       async (provider, credential) => {
         const authenticate = jest.fn().mockResolvedValue(identity);
-        linkedAccounts.accountFor.mockResolvedValue(userRow({ id: uuidOf(4) }));
+        linkedAccounts.accountFor.mockResolvedValue({ account: userRow({ id: uuidOf(4) }) });
         const service = await buildModule(prismaService, { [provider]: { authenticate } });
 
         await expect(
@@ -413,7 +415,7 @@ describe('AuthService', () => {
       'should open no session on an unconfirmed address, and say whether a link was mailed (%p)',
       async (mailed) => {
         const unconfirmed = userRow({ email: 'ada@example.com', emailVerifiedAt: null });
-        linkedAccounts.accountFor.mockResolvedValue(unconfirmed);
+        linkedAccounts.accountFor.mockResolvedValue({ account: unconfirmed });
         accountMail.sendVerification.mockResolvedValue(mailed);
 
         await expect(signInWithGithub()).rejects.toMatchObject({
@@ -427,7 +429,9 @@ describe('AuthService', () => {
     );
 
     it('should decide once more when another sign-in took what this one was writing', async () => {
-      linkedAccounts.accountFor.mockRejectedValueOnce(taken).mockResolvedValueOnce(userRow());
+      linkedAccounts.accountFor
+        .mockRejectedValueOnce(taken)
+        .mockResolvedValueOnce({ account: userRow() });
 
       await expect(signInWithGithub()).resolves.toBeDefined();
       expect(linkedAccounts.accountFor).toHaveBeenCalledTimes(2);

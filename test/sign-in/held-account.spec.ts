@@ -22,7 +22,7 @@ const RESET = [
 // Everything here happens in an order two requests rarely fall into, and which lets somebody in
 // when they do.
 describeWithDatabase('an account that changes while somebody signs in to it', () => {
-  const { app, http, answer, signedInAs, account, link, linksOf } = useSignInWorld();
+  const { app, http, answer, signIn, signedInAs, account, link, linksOf, mails } = useSignInWorld();
 
   /**
    * What a request answers when the statements were run before it, and commit once it waits for them.
@@ -93,7 +93,7 @@ describeWithDatabase('an account that changes while somebody signs in to it', ()
 
     const response = await askedDuring(RESET, user, through('google'));
 
-    expect(response.status).toBe(401);
+    expect(response.status).toBe(409);
     await expect(app().prisma.refreshToken.count()).resolves.toBe(0);
   });
 
@@ -106,6 +106,56 @@ describeWithDatabase('an account that changes while somebody signs in to it', ()
 
     expect(response.status).toBe(401);
     await expect(app().prisma.refreshToken.count()).resolves.toBe(0);
+  });
+
+  // The proof is the Google account, which stays right whatever becomes of the password.
+  it.each([
+    [
+      'the offer goes with a reset',
+      [
+        `UPDATE "User" SET password = 'reset' WHERE id = $1`,
+        `DELETE FROM "PendingLink" WHERE "userId" = $1`,
+      ],
+      410,
+      'PENDING_LINK_EXPIRED',
+    ],
+    [
+      'the account is suspended',
+      [`UPDATE "User" SET "suspendedAt" = now() WHERE id = $1`],
+      403,
+      'ACCOUNT_SUSPENDED',
+    ],
+    [
+      'the account given as a proof is unlinked',
+      [
+        `SELECT 1 FROM "User" WHERE id = $1 FOR UPDATE`,
+        `DELETE FROM "LinkedAccount" WHERE "userId" = $1`,
+      ],
+      403,
+      'PROOF_REFUSED',
+    ],
+  ])('links nothing when %s', async (_case, statements, status, code) => {
+    const user = await account();
+    await link(user, 'google', 'ada-outside');
+    const { body } = await signIn(
+      'microsoft',
+      identity({ subject: 'waiting', vouched: false }),
+    ).expect(409);
+    answer('google', identity({ vouched: false }));
+
+    const response = await askedDuring(statements, user, () =>
+      http()
+        .post('/auth/pending-link')
+        .send({ pendingLink: body.pendingLink, proof: { google: GIVEN.google } }),
+    );
+
+    expect(response.status).toBe(status);
+    expect(response.body).toMatchObject({ code });
+    await expect(app().prisma.linkedAccount.count({ where: { subject: 'waiting' } })).resolves.toBe(
+      0,
+    );
+    await expect(app().prisma.refreshToken.count()).resolves.toBe(0);
+    expect(mails()).toEqual([]);
   });
 
   describe('takes its rows in one order', () => {
@@ -126,6 +176,7 @@ describeWithDatabase('an account that changes while somebody signs in to it', ()
         `DELETE FROM "RefreshToken" WHERE "userId" = $1`,
         `DELETE FROM "EmailToken" WHERE "userId" = $1`,
         `DELETE FROM "LinkedAccount" WHERE "userId" = $1`,
+        `DELETE FROM "PendingLink" WHERE "userId" = $1`,
       ]);
 
       expect(response.status).toBe(204);

@@ -11,7 +11,14 @@ import { CreateUserDto } from '../routes/user/dto/create-user.dto';
 import { UserService } from '../routes/user/user.service';
 import { Credentials, RecentAuthentication, recentFor } from './access/recent-authentication';
 import { AccountMailService } from './account-mail.service';
-import { emailNotVerified, invalidEmailToken, proofRefused, unconfirmedSignIn } from './auth.error';
+import {
+  accountLinkRequired,
+  emailNotVerified,
+  invalidEmailToken,
+  LinkOffer,
+  proofRefused,
+  unconfirmedSignIn,
+} from './auth.error';
 import { JwtPayload, OutsideAccount } from './auth.types';
 import { authLifetimes, timespanToMs } from './auth.utils';
 import { AuthResponseDto } from './dto/auth-response.dto';
@@ -48,7 +55,7 @@ interface SessionToOpen {
 }
 
 /** What came of a sign-in through a provider, once written. */
-type ProviderSignIn = { session: AuthResponseDto } | { unconfirmed: User };
+type ProviderSignIn = { session: AuthResponseDto } | { unconfirmed: User } | { offer: LinkOffer };
 
 /**
  * The form a refresh token is stored and looked up in. A plain digest: the token is already
@@ -210,6 +217,10 @@ export class AuthService {
     return { provider, ...(await this.oauthProviders[provider].authenticate(credential)) };
   }
 
+  private async refuseUnconfirmed(account: User): Promise<never> {
+    throw unconfirmedSignIn(account.email, await this.accountMail.sendVerification(account));
+  }
+
   /**
    * Signs in to the account the outside one opens, creating it on a first sign-in. Nobody is signed
    * in to an account whose address is still to be confirmed: they are mailed the link that does it.
@@ -218,7 +229,11 @@ export class AuthService {
     const outside = await this.identify(given);
     const outcome = await onceMoreIfTaken(() =>
       this.prisma.$transaction(async (tx): Promise<ProviderSignIn> => {
-        const account = await this.linkedAccounts.accountFor(outside, tx);
+        const decision = await this.linkedAccounts.accountFor(outside, tx);
+        if ('offer' in decision) {
+          return decision;
+        }
+        const { account } = decision;
         return account.emailVerifiedAt === null
           ? { unconfirmed: account }
           : { session: await this.generateTokens(account, { authenticatedAt: new Date() }, tx) };
@@ -228,8 +243,10 @@ export class AuthService {
       return outcome.session;
     }
 
-    const mailed = await this.accountMail.sendVerification(outcome.unconfirmed);
-    throw unconfirmedSignIn(outcome.unconfirmed.email, mailed);
+    if ('offer' in outcome) {
+      throw accountLinkRequired(outcome.offer);
+    }
+    return this.refuseUnconfirmed(outcome.unconfirmed);
   }
 
   /**
@@ -248,6 +265,28 @@ export class AuthService {
       }
       throw error;
     }
+  }
+
+  /** Links the outside account that waits under this token, and signs in, for whoever proves the Naucto one. */
+  async completePendingLink(token: string, proof: Proof): Promise<AuthResponseDto> {
+    const evidence = await this.evidenceOf(proof);
+    const { account, link, session } = await onceMoreIfTaken(() =>
+      this.prisma.$transaction(async (tx) => {
+        const completed = await this.linkedAccounts.complete(token, evidence, tx);
+        return {
+          ...completed,
+          session:
+            completed.link &&
+            (await this.generateTokens(completed.account, { authenticatedAt: new Date() }, tx)),
+        };
+      }),
+    );
+    if (!link || !session) {
+      return this.refuseUnconfirmed(account);
+    }
+
+    this.accountMail.sendLinked(account, link);
+    return session;
   }
 
   /**
@@ -420,6 +459,8 @@ export class AuthService {
         });
         await tx.linkedAccount.deleteMany({ where: { userId: user.id } });
       }
+      // An outside account that waited for the old password is not let in by the new one.
+      await tx.pendingLink.deleteMany({ where: { userId: user.id } });
       await tx.refreshToken.deleteMany({ where: { userId: user.id } });
 
       return this.generateTokens(user, { authenticatedAt: new Date() }, tx);

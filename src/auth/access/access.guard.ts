@@ -14,7 +14,7 @@ import {
   STAFF_SESSION_REQUIRED,
 } from './access.decorators';
 import { ADMIN, holdsRole, VIEWER } from './roles';
-import { ACCOUNT_SUSPENDED, currentSuspension, SuspensionState } from './suspension';
+import { accountSuspended, currentSuspension, SuspensionState } from './suspension';
 
 /** What a route that states nothing gets: forgetting to annotate one must not open it. */
 const DEFAULT_ACCESS: Access = { kind: 'role', role: ADMIN };
@@ -76,12 +76,7 @@ export class AccessGuard extends AuthGuard('jwt') {
             context.getHandler(),
           ) === true));
     if (!allowed) {
-      throw new CodedException(
-        HttpStatus.FORBIDDEN,
-        ACCOUNT_SUSPENDED,
-        'This account is suspended',
-        { until: suspension.until },
-      );
+      throw accountSuspended(suspension);
     }
   }
 

@@ -1,9 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsNotEmpty, IsObject, IsString, ValidateNested } from 'class-validator';
+import { IsNotEmpty, IsObject, IsString, MaxLength, ValidateNested } from 'class-validator';
 
 import { OneOf } from '../../common/decorators/one-of';
 import { SIGN_IN_METHODS } from '../sign-in-methods';
+import { TOKEN_MAX_LENGTH } from './email-flows.dto';
 import { GithubLoginDto, GoogleCodeDto, MicrosoftLoginDto } from './login.dto';
 
 /** What shows that an account is one's own: exactly one of its fields. */
@@ -42,4 +43,12 @@ export class ReauthenticateDto {
   @ValidateNested()
   @Type(() => ProofDto)
   proof!: ProofDto;
+}
+
+export class CompletePendingLinkDto extends ReauthenticateDto {
+  @ApiProperty({ description: 'What the sign-in through the provider answered' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(TOKEN_MAX_LENGTH)
+  pendingLink!: string;
 }

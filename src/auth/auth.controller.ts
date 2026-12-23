@@ -32,7 +32,9 @@ import { AuthService, Proof } from './auth.service';
 import { RequestWithUser } from './auth.types';
 import { REFRESH_COOKIE_NAME, refreshCookieOptions } from './auth.utils';
 import {
+  AccountLinkRequiredDto,
   AuthErrorResponseDto,
+  PendingLinkExpiredDto,
   ProofRefusedDto,
   REAUTHENTICATION_REQUIRED_RESPONSE,
   UnconfirmedSignInDto,
@@ -51,17 +53,35 @@ import {
 } from './dto/email-flows.dto';
 import { GithubLoginDto, GoogleCodeDto, LoginDto, MicrosoftLoginDto } from './dto/login.dto';
 import { PasswordPolicyDto } from './dto/password-policy.dto';
-import { ProofDto, ReauthenticateDto } from './dto/proof.dto';
+import { CompletePendingLinkDto, ProofDto, ReauthenticateDto } from './dto/proof.dto';
 import { PASSWORD_POLICY } from './password-policy';
 import { decryptRefreshToken, encryptRefreshToken } from './refresh-cookie.crypto';
 
 const MINUTE_MS = 60_000;
 
 const THROTTLE_SETTINGS = { identity: { limit: 5, ttl: MINUTE_MS } };
+/**
+ * Five guesses for each offer, so a class behind one address does not share them. An offer costs a
+ * sign-in through a provider, and the address bounds what somebody asking for many can try.
+ */
+const PENDING_LINK_THROTTLE = {
+  identity: {
+    ...THROTTLE_SETTINGS.identity,
+    getTracker: ({ body }: { body?: { pendingLink?: unknown } }): string =>
+      String(body?.pendingLink),
+  },
+  ip: { limit: 60, ttl: MINUTE_MS },
+};
 const UNCONFIRMED_SIGN_IN_RESPONSE = {
   status: HttpStatus.FORBIDDEN,
   description: 'Address of the account still to be confirmed (code EMAIL_NOT_VERIFIED)',
   type: UnconfirmedSignInDto,
+};
+const ACCOUNT_LINK_REQUIRED_RESPONSE = {
+  status: HttpStatus.CONFLICT,
+  description:
+    'An account has this address, which the provider does not vouch for: prove it is yours to link the two (code ACCOUNT_LINK_REQUIRED)',
+  type: AccountLinkRequiredDto,
 };
 const TOO_MANY_REQUESTS_RESPONSE = {
   status: HttpStatus.TOO_MANY_REQUESTS,
@@ -83,7 +103,12 @@ function proofOf({ password, google, github, microsoft }: ProofDto): Proof {
 }
 
 @ApiTags('auth')
-@ApiExtraModels(AuthErrorResponseDto, ValidationErrorResponseDto)
+@ApiExtraModels(
+  AuthErrorResponseDto,
+  ValidationErrorResponseDto,
+  ProofRefusedDto,
+  UnconfirmedSignInDto,
+)
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
@@ -258,6 +283,7 @@ export class AuthController {
   })
   @ApiResponse({ status: 401, description: 'Invalid Google code or code_verifier' })
   @ApiResponse(UNCONFIRMED_SIGN_IN_RESPONSE)
+  @ApiResponse(ACCOUNT_LINK_REQUIRED_RESPONSE)
   async loginWithGoogleCode(
     @Body() dto: GoogleCodeDto,
     @Res({ passthrough: true }) res: Response,
@@ -281,6 +307,7 @@ export class AuthController {
   })
   @ApiResponse({ status: 401, description: 'Invalid or expired GitHub code' })
   @ApiResponse(UNCONFIRMED_SIGN_IN_RESPONSE)
+  @ApiResponse(ACCOUNT_LINK_REQUIRED_RESPONSE)
   async loginWithGithub(
     @Body() githubLoginDto: GithubLoginDto,
     @Res({ passthrough: true }) res: Response,
@@ -310,6 +337,7 @@ export class AuthController {
     description: 'Invalid Microsoft ID token',
   })
   @ApiResponse(UNCONFIRMED_SIGN_IN_RESPONSE)
+  @ApiResponse(ACCOUNT_LINK_REQUIRED_RESPONSE)
   async loginWithMicrosoft(
     @Body() microsoftLoginDto: MicrosoftLoginDto,
     @Res({ passthrough: true }) res: Response,
@@ -320,6 +348,44 @@ export class AuthController {
         provider: 'microsoft',
         credential: microsoftLoginDto.token,
       }),
+    );
+  }
+
+  @Public()
+  @Post('pending-link')
+  @UseGuards(ThrottlerGuard)
+  @Throttle(PENDING_LINK_THROTTLE)
+  @ApiResponse(TOO_MANY_REQUESTS_RESPONSE)
+  @ApiOperation({
+    summary: 'Link the outside account a sign-in offered to link, and sign in',
+    description:
+      'Takes what the sign-in answered with ACCOUNT_LINK_REQUIRED, and a proof that the Naucto account is yours. A refused proof can be tried again with the same `pendingLink`.',
+  })
+  @ApiBody({ type: CompletePendingLinkDto })
+  @ApiResponse({ status: 201, description: 'Linked, signed in', type: AccessTokenResponseDto })
+  @ApiResponse({
+    status: 403,
+    description:
+      'Not a proof of that account (code PROOF_REFUSED), address still to be confirmed (code EMAIL_NOT_VERIFIED), or account suspended (code ACCOUNT_SUSPENDED)',
+    schema: {
+      oneOf: [
+        { $ref: getSchemaPath(ProofRefusedDto) },
+        { $ref: getSchemaPath(UnconfirmedSignInDto) },
+      ],
+    },
+  })
+  @ApiResponse({
+    status: 410,
+    description: 'Unknown, already used, replaced or too old (code PENDING_LINK_EXPIRED)',
+    type: PendingLinkExpiredDto,
+  })
+  async completePendingLink(
+    @Body() dto: CompletePendingLinkDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<AccessTokenResponseDto> {
+    return this.issue(
+      res,
+      await this.authService.completePendingLink(dto.pendingLink, proofOf(dto.proof)),
     );
   }
 

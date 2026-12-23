@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { JwtService } from '@nestjs/jwt';
+import { ThrottlerStorageService } from '@nestjs/throttler';
 import { SignInProvider, User } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import request from 'supertest';
@@ -66,9 +67,20 @@ export interface SignInWorld {
 export function useSignInWorld(): SignInWorld {
   const app = useTwinApp();
   let sent: MailMessage[] = [];
+  let test = 0;
 
   beforeEach(() => {
     sent = [];
+    // Every request comes from the one address, whose tries would add up from one test to the next.
+    const prefix = `${String(++test)}:`;
+    const { increment } = ThrottlerStorageService.prototype;
+    jest.spyOn(ThrottlerStorageService.prototype, 'increment').mockImplementation(function (
+      this: ThrottlerStorageService,
+      key,
+      ...limits
+    ) {
+      return increment.call(this, prefix + key, ...limits);
+    });
     jest
       .spyOn(app().nest.get(MailService, { strict: false }), 'sendInBackground')
       .mockImplementation((message) => void sent.push(message));

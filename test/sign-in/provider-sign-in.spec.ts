@@ -198,7 +198,8 @@ describeWithDatabase('signing in through a provider', () => {
 
       const response = await signIn('microsoft', unvouched());
 
-      expect(response.status).toBe(401);
+      expect(response.status).toBe(409);
+      expect(response.headers['set-cookie']).toBeUndefined();
       await expect(linksOf(user.id)).resolves.toEqual([]);
       await expect(app().prisma.refreshToken.count()).resolves.toBe(0);
     });
@@ -228,7 +229,7 @@ describeWithDatabase('signing in through a provider', () => {
 
       await expect(linksOf(id)).resolves.toEqual([]);
       const response = await signIn('microsoft', unvouched());
-      expect(response.status).toBe(401);
+      expect(response.status).toBe(409);
     });
   });
 

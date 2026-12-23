@@ -1,3 +1,7 @@
+import { HttpStatus } from '@nestjs/common';
+
+import { CodedException } from '../../common/coded.exception';
+
 /** The code of the 403 a suspended account gets where suspension refuses it. */
 export const ACCOUNT_SUSPENDED = 'ACCOUNT_SUSPENDED';
 
@@ -29,4 +33,10 @@ export function currentSuspension(
     return null;
   }
   return { since: account.suspendedAt, until };
+}
+
+export function accountSuspended({ until }: Suspension): CodedException {
+  return new CodedException(HttpStatus.FORBIDDEN, ACCOUNT_SUSPENDED, 'This account is suspended', {
+    until,
+  });
 }

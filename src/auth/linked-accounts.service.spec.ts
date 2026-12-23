@@ -18,6 +18,7 @@ describe('LinkedAccountsService', () => {
           where.username !== undefined && handleTaken ? { id: uuidOf(1) } : null,
       },
       linkedAccount: { findUnique: async () => null, create: jest.fn() },
+      pendingLink: { deleteMany: jest.fn() },
     } as unknown as Prisma.TransactionClient;
 
     await service.accountFor(

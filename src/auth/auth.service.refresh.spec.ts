@@ -103,7 +103,10 @@ describe('AuthService refresh tokens, against a store that behaves like the tabl
         { provide: AccountMailService, useValue: {} },
         { provide: UserService, useValue: {} },
         { provide: RecentAuthentication, useValue: {} },
-        { provide: LinkedAccountsService, useValue: { accountFor: async () => USER } },
+        {
+          provide: LinkedAccountsService,
+          useValue: { accountFor: async () => ({ account: USER }) },
+        },
         { provide: GoogleAuthService, useValue: {} },
         { provide: GithubAuthService, useValue: { authenticate: async () => ({}) } },
         { provide: MicrosoftAuthService, useValue: {} },

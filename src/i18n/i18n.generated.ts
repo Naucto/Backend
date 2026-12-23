@@ -33,6 +33,13 @@ export type I18nTranslations = {
             "expiry": string;
             "ignore": string;
         };
+        "linkedAccount": {
+            "tag": string;
+            "linked": string;
+            "linkedIntro": string;
+            "linkedNotYou": string;
+            "action": string;
+        };
         "notification": {
             "tag": string;
             "action": string;

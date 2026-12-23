@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { EmailTokenPurpose, SignInProvider } from '@prisma/client';
+import { EmailTokenPurpose, LinkedAccount, SignInProvider } from '@prisma/client';
 
 import { frontendLink } from '../config/frontend';
 import { MailService } from '../mail/mail.service';
@@ -11,6 +11,7 @@ import { EMAIL_TOKEN_LIFETIME_MS, EmailTokenService } from './email-token.servic
 /** Web app routes the mailed links open; the page reads `token` and posts it back. */
 export const VERIFY_EMAIL_PATH = '/verify-email';
 export const RESET_PASSWORD_PATH = '/reset-password';
+const SETTINGS_PATH = '/settings';
 
 /** The providers under the names they go by. */
 const PROVIDER_NAMES: Record<SignInProvider, string> = {
@@ -27,8 +28,9 @@ interface Recipient {
 }
 
 /**
- * Issues the single-use links of an account and mails them. A link is not issued, and nothing is
- * sent, while the previous one of the same purpose is less than a cooldown old.
+ * What an account is told about its own security, whatever it chose for its notifications. A
+ * single-use link is not issued, and nothing is sent, while the previous one of the same purpose is
+ * less than a cooldown old.
  */
 @Injectable()
 export class AccountMailService {
@@ -71,6 +73,18 @@ export class AccountMailService {
       name: user.nickname ?? user.username,
       url: frontendLink(RESET_PASSWORD_PATH, { token }),
       expiresInMinutes: EMAIL_TOKEN_LIFETIME_MS.RESET_PASSWORD / (60 * 1000),
+    });
+    this.mail.sendInBackground({ to: user.email, ...rendered });
+  }
+
+  /** For a link somebody made by an act of their own, never for one a sign-in made by itself. */
+  sendLinked(user: Recipient, link: LinkedAccount): void {
+    const rendered = this.renderer.linkedAccount(DEFAULT_MAIL_LOCALE, {
+      name: user.nickname ?? user.username,
+      provider: PROVIDER_NAMES[link.provider],
+      label: link.label,
+      at: link.createdAt,
+      settingsUrl: frontendLink(SETTINGS_PATH),
     });
     this.mail.sendInBackground({ to: user.email, ...rendered });
   }

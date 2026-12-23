@@ -6,7 +6,7 @@ import { violation } from '../../common/validation/violation';
 import { PASSWORD_POLICY } from '../password-policy';
 
 /** Long enough for any token we mint, short enough that nobody posts a megabyte through it. */
-const TOKEN_MAX_LENGTH = 128;
+export const TOKEN_MAX_LENGTH = 128;
 
 export class EmailAddressDto {
   @ApiProperty({ description: 'Address of the account', example: 'user@example.com' })

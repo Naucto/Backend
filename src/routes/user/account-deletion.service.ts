@@ -44,6 +44,7 @@ export const USER_RELATION_FATES: Record<UserRelation, 'deleted' | 'unlinked' | 
     refreshTokens: 'deleted',
     emailTokens: 'deleted',
     linkedAccounts: 'deleted',
+    pendingLinks: 'deleted',
     notifications: 'deleted',
     hostingSession: 'deleted',
     // Unpublished projects go, published ones only when the user asks.
@@ -191,6 +192,7 @@ export class AccountDeletionService {
       });
       await tx.emailToken.deleteMany({ where: { userId } });
       await tx.linkedAccount.deleteMany({ where: { userId } });
+      await tx.pendingLink.deleteMany({ where: { userId } });
       await tx.friendship.deleteMany({
         where: { OR: [{ userAId: userId }, { userBId: userId }] },
       });

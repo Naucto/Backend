@@ -40,6 +40,7 @@ describe('AccountDeletionService', () => {
     refreshToken: { deleteMany: jest.fn() },
     emailToken: { deleteMany: jest.fn() },
     linkedAccount: { deleteMany: jest.fn() },
+    pendingLink: { deleteMany: jest.fn() },
     friendship: { deleteMany: jest.fn(), findMany: jest.fn() },
     friendRequest: { deleteMany: jest.fn() },
     userBlock: { deleteMany: jest.fn() },
@@ -106,7 +107,7 @@ describe('AccountDeletionService', () => {
     const orderOf = (mock: jest.Mock): number => mock.mock.invocationCallOrder[0]!;
     expect(held).toHaveBeenCalledWith({ id: uuidOf(7) }, prisma);
     expect(orderOf(analyticsErasure.eraseWithin)).toBeLessThan(orderOf(held));
-    for (const table of ['refreshToken', 'emailToken', 'linkedAccount'] as const) {
+    for (const table of ['refreshToken', 'emailToken', 'linkedAccount', 'pendingLink'] as const) {
       expect(orderOf(held)).toBeLessThan(orderOf(prisma[table].deleteMany));
     }
   });
@@ -210,6 +211,7 @@ describe('AccountDeletionService', () => {
     expect(prisma.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: uuidOf(7) } });
     expect(prisma.emailToken.deleteMany).toHaveBeenCalledWith({ where: { userId: uuidOf(7) } });
     expect(prisma.linkedAccount.deleteMany).toHaveBeenCalledWith({ where: { userId: uuidOf(7) } });
+    expect(prisma.pendingLink.deleteMany).toHaveBeenCalledWith({ where: { userId: uuidOf(7) } });
     expect(prisma.friendship.deleteMany).toHaveBeenCalledWith({
       where: { OR: [{ userAId: uuidOf(7) }, { userBId: uuidOf(7) }] },
     });

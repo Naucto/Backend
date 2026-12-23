@@ -18,8 +18,11 @@ export interface AccountMethods {
 /** The providers an account could be made with before links to them were recorded. */
 const UNRECORDED: readonly SignInMethod[] = ['google', 'github'];
 
-/** What an account can sign in with, so what its owner can prove themselves with. */
-export function signInMethodsOf(account: AccountMethods): SignInMethod[] {
+/**
+ * What an account can sign in with, so what its owner can prove themselves with. `linking` is the
+ * provider of an outside account that waits to be linked, which is no way in yet.
+ */
+export function signInMethodsOf(account: AccountMethods, linking?: SignInProvider): SignInMethod[] {
   const recorded = SIGN_IN_METHODS.filter((method) =>
     method === 'password'
       ? account.password !== null
@@ -27,5 +30,5 @@ export function signInMethodsOf(account: AccountMethods): SignInMethod[] {
   );
   // An account with neither has not signed in since links are recorded: which one it uses is not
   // known, and its next sign-in writes it.
-  return recorded.length > 0 ? recorded : [...UNRECORDED];
+  return recorded.length > 0 ? recorded : UNRECORDED.filter((method) => method !== linking);
 }
