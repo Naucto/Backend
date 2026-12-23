@@ -8,6 +8,7 @@ import { JwtService } from '@nestjs/jwt';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Prisma, User } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
+import { createHash } from 'crypto';
 
 import { withEnv } from '../../test/env';
 import { uuidOf } from '../../test/uuid';
@@ -504,7 +505,9 @@ describe('AuthService', () => {
         { sub: uuidOf(1), email: 'user@example.com' },
         expect.any(Object),
       );
-      expect(prisma.tx.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { id: uuidOf(1) } });
+      expect(prisma.tx.refreshToken.deleteMany).toHaveBeenCalledWith({
+        where: { id: uuidOf(1), token: createHash('sha256').update('valid-token').digest('hex') },
+      });
       expect(prisma.tx.refreshToken.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ userId: uuidOf(1) }),
         select: { id: true },
@@ -582,9 +585,10 @@ describe('AuthService', () => {
       expect(deleteMany).toHaveBeenCalledWith({ where: { userId: uuidOf(1) } });
       // The proof keeps its age: a change made late in it does not make the session younger.
       expect(create).toHaveBeenCalledWith({
-        data: expect.objectContaining({ id: uuidOf(9), userId: uuidOf(1), authenticatedAt }),
+        data: expect.objectContaining({ userId: uuidOf(1), authenticatedAt }),
         select: { id: true },
       });
+      expect(create.mock.calls[0][0].data).not.toHaveProperty('id');
       expect(prismaService.refreshToken.deleteMany).not.toHaveBeenCalled();
     });
   });

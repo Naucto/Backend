@@ -39,7 +39,11 @@ import {
   REAUTHENTICATION_REQUIRED_RESPONSE,
   UnconfirmedSignInDto,
 } from './dto/auth-error-response.dto';
-import { AccessTokenResponseDto, AuthResponseDto } from './dto/auth-response.dto';
+import {
+  AccessTokenResponseDto,
+  AuthResponseDto,
+  PasswordChangedDto,
+} from './dto/auth-response.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import {
   EmailAddressDto,
@@ -448,25 +452,27 @@ export class AuthController {
   @ApiOperation({
     summary: 'Change the password, or set one on an account that has none',
     description:
-      'Asks for a recent authentication, or for the current password in its place. Ends every other session.',
+      'Asks for a recent authentication, or for the current password in its place. Ends every session, and opens the one it answers.',
   })
   @ApiBody({ type: ChangePasswordDto })
-  @ApiResponse({ status: 200, description: 'Password updated successfully' })
+  @ApiResponse({
+    status: 200,
+    description: 'Password changed; the access token it was asked with names a session that ended',
+    type: PasswordChangedDto,
+  })
   @ApiResponse({ status: 401, description: 'Current password incorrect' })
   @ApiResponse(REAUTHENTICATION_REQUIRED_RESPONSE)
   async changePassword(
     @Body() dto: ChangePasswordDto,
     @Req() req: RequestWithUser,
     @Res({ passthrough: true }) res: Response,
-  ): Promise<{ success: boolean }> {
-    const { refresh_token } = await this.authService.changePassword(req.user.id, dto.newPassword, {
+  ): Promise<PasswordChangedDto> {
+    const pair = await this.authService.changePassword(req.user.id, dto.newPassword, {
       password: dto.currentPassword,
       sessionId: req.authInfo.sessionId,
     });
 
-    this.setRefreshCookie(res, refresh_token);
-
-    return { success: true };
+    return { success: true, ...this.issue(res, pair) };
   }
 
   /**
