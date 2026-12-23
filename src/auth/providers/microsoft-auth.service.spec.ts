@@ -48,19 +48,23 @@ describe('MicrosoftAuthService', () => {
         ...options,
       });
 
-    /** A service whose key set holds the tenant's one key, so no request leaves the process. */
+    /** A service whose key sets hold the one key, so no request leaves the process. */
     const serviceWithTenantKey = (): MicrosoftAuthService => {
       withEnv(FULL_CONFIG);
       const service = new MicrosoftAuthService();
-      const keySet = (service as unknown as { jwksClient: { getSigningKey: unknown } }).jwksClient;
-
-      keySet.getSigningKey = async (kid: string): Promise<{ getPublicKey: () => string }> => {
-        if (kid !== KEY_ID) {
-          throw new Error(`Unable to find a signing key that matches '${kid}'`);
-        }
-
-        return { getPublicKey: () => publicPem };
+      const { keysOf } = service as unknown as {
+        keysOf: Map<string, { getSigningKey: unknown }>;
       };
+
+      for (const keySet of keysOf.values()) {
+        keySet.getSigningKey = async (kid: string): Promise<{ getPublicKey: () => string }> => {
+          if (kid !== KEY_ID) {
+            throw new Error(`Unable to find a signing key that matches '${kid}'`);
+          }
+
+          return { getPublicKey: () => publicPem };
+        };
+      }
 
       return service;
     };
@@ -95,8 +99,13 @@ describe('MicrosoftAuthService', () => {
       });
     });
 
-    it('refuses a personal account that has no address', async () => {
-      const token = idToken({ preferred_username: '+33600000000' }, { issuer: PERSONAL_ISSUER });
+    it.each([
+      ['has no address', '+33600000000'],
+      ['carries an address Microsoft does not host', 'ada@example.com'],
+      ['carries one that only looks like it', 'ada@outlook.com.example.com'],
+      ['carries one whose domain only ends like it', 'ada@notoutlook.com'],
+    ])('refuses a personal account that %s', async (_case, username) => {
+      const token = idToken({ preferred_username: username }, { issuer: PERSONAL_ISSUER });
 
       await expect(serviceWithTenantKey().authenticate(token)).rejects.toBeInstanceOf(
         UnauthorizedException,
