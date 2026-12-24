@@ -1,6 +1,6 @@
 {
   "name": "naucto-backend",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "REST and WebSocket API of the Naucto fantasy console",
   "private": true,
   "license": "GPLv3",
